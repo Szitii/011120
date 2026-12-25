@@ -42,7 +42,7 @@ it("writes every due diary as its Owner, one at a time, and keeps going after a 
   assert.equal(await scheduler.round(), 0, "rounds never overlap");
   release();
   assert.equal(await round, 2);
-  assert.deepEqual(queries, [["select public.due_let_in(public.diary_due($1,$2),$3::jsonb,$4) as payload", 100, false, LEGAL_VERSIONS, 5]]);
+  assert.deepEqual(queries, [["select public.due_let_in(public.diary_due($1,$2,$3::jsonb),$3::jsonb,$4) as payload", 100, false, LEGAL_VERSIONS, 5]]);
   assert.deepEqual(written, [["c1", "s1"], ["c2", "s2"]]);
   assert.deepEqual(logs, ["Background diary for c1 failed: model down"]);
 });
@@ -84,4 +84,32 @@ it("runs rounds on a timer until stopped", async () => {
   assert.ok(seen >= 1);
   await new Promise(resolve => setTimeout(resolve, 20));
   assert.equal(queries.length, seen, "no round after stop");
+});
+
+it("finishes the one being written when it is stopped, and takes up no further one", async () => {
+  const { scheduler, queries, written, release } = setup([{ payload: due }]);
+  const stop = scheduler.start(5);
+  while (written.length === 0) await new Promise(resolve => setTimeout(resolve, 5));
+  await new Promise(resolve => setTimeout(resolve, 15)); // the timer went off again meanwhile: that is not the round to wait for
+  let done = false;
+  const stopped = stop().then(() => { done = true; });
+  await new Promise(resolve => setTimeout(resolve, 10));
+  assert.equal(done, false, "still being written");
+  release();
+  await stopped;
+  assert.deepEqual([queries.length, written], [1, [["c1", "s1"]]], "the next server writes the other");
+});
+
+it("tells those whose refused stay due who is let in, and says when a round was full", async () => {
+  const queries: string[] = [], logs: string[] = [];
+  const server = { query: async (text: string) => { queries.push(text); return { rows: [{ payload: due }] }; } } as unknown as SqlExecutor;
+  const round = (kind: "chat_reminder_due" | "chat_reach_due" | "memory_due" | "life_due" | "diary_due" | "agent_auto_due" | "chat_first_word_due", batch: number) => new BackgroundScheduler({ server, portFor: () => ({}) as ChatPort,
+    due: kind, what: "x", platform: true, batch, write: async () => undefined, log: line => logs.push(line) }).round();
+  const told = ["chat_reminder_due", "chat_reach_due", "memory_due", "life_due", "diary_due", "agent_auto_due"] as const;
+  for (const kind of [...told, "chat_first_word_due"] as const) assert.equal(await round(kind, 3), 2);
+  assert.deepEqual(queries, [...told.map(kind => `select public.due_let_in(public.${kind}($1,$2,$3::jsonb),$3::jsonb,$4) as payload`),
+    "select public.due_let_in(public.chat_first_word_due($1,$2),$3::jsonb,$4) as payload"]);
+  assert.deepEqual(logs, []);
+  await round("memory_due", 2);
+  assert.deepEqual(logs, ["Background x: 2 in one round, as many as it takes; the others wait for the next"]);
 });

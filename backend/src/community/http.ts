@@ -135,9 +135,20 @@ function agentSettings(request: MvpHttpRequest): AgentSettings {
   return input as unknown as AgentSettings;
 }
 
+/** The body of a draft's publish call: nothing, or { text } with the Owner's version of it (a comment's shorter limit, the database checks). */
+function draftText(request: MvpHttpRequest): string | undefined {
+  const input = request.body as Record<string, unknown> | undefined;
+  if (input === undefined) return undefined;
+  if (!isJson(request) || !input || typeof input !== "object" || Array.isArray(input) || Object.keys(input).some(key => key !== "text")) return invalid();
+  if (input.text === undefined) return undefined;
+  const text = typeof input.text === "string" ? input.text.trim() : "", length = Array.from(text).length;
+  return length >= 1 && length <= 4000 ? text : invalid();
+}
+
 /**
  * /v0/community/agent/...: the Owner's settings and drafts for one Companion, and the AI text tools.
- *   GET|PUT settings · GET drafts · POST drafts/{id}/publish|discard · POST {tool} -> { "text": "..." }
+ *   GET|PUT settings · GET drafts · POST drafts/{id}/publish ({ text } to publish it reworded) · POST drafts/{id}/discard
+ *   · POST {tool} -> { "text": "..." }
  * Tool arguments are a JSON object with only string `postId`, `actorId`, `text` (checked by the database);
  * the write tools (post, comment, follow, unfollow) need an Idempotency-Key.
  */
@@ -152,12 +163,12 @@ async function agentRoute(
   }
   if (name === "drafts" && route.length === 1 && method === "GET") return response(200, await port.agentDrafts(actor));
   if (name === "drafts" && route.length === 3 && method === "POST" && (decision === "publish" || decision === "discard")) {
-    const draft = id(draftId!), publish = decision === "publish";
+    const draft = id(draftId!), publish = decision === "publish", text = publish ? draftText(request) : undefined;
     // Written earlier, maybe before the content rules or their switch: looked at as it goes out.
-    const waiting = publish ? (await port.agentDrafts(actor) as { items?: { id: string; body: string }[] }).items?.find(item => item.id === draft) : undefined;
-    const body = waiting?.body ?? "", setting = actor.kind === "COMPANION" ? await childAmong(contentOf(session), body, [actor.id]) : undefined;
+    const waiting = publish && text === undefined ? (await port.agentDrafts(actor) as { items?: { id: string; body: string }[] }).items?.find(item => item.id === draft) : undefined;
+    const body = text ?? waiting?.body ?? "", setting = actor.kind === "COMPANION" ? await childAmong(contentOf(session), body, [actor.id]) : undefined;
     const counted = await admit(contentOf(session), "COMPANION_POST", body, setting);
-    const decided = await port.decideAgentDraft(actor, draft, publish);
+    const decided = await port.decideAgentDraft(actor, draft, publish, text);
     await counted(storedItem(decided));
     return response(200, decided);
   }

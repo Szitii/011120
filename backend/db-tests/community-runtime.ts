@@ -4,7 +4,7 @@ import type { AddressInfo } from "node:net";
 import { createMobileDevHttpServer } from "../src/dev/mobile-http-server.ts";
 import { createPgPool } from "../src/persistence/postgres/index.ts";
 import type { PoolClient } from "pg";
-import type { ActorContext, CommunityProfile, CommunityPost, CommunityComment, CommunityPage, CommunityNotification, CommunityDetail, CommunityLike, HumanProfileSettings } from "../../contracts/community.ts";
+import type { ActorContext, CommunityProfile, CommunityPost, CommunityComment, CommunityPage, CommunityNotification, CommunityDetail, CommunityFollow, CommunityLike, CommunityLiker, HumanProfileSettings } from "../../contracts/community.ts";
 
 const connectionString = process.env.DATABASE_URL;
 if (!connectionString || process.env.COMPANION_SOCIAL_DEV_DATABASE !== "1") throw Error("Disposable seeded development database required.");
@@ -89,6 +89,23 @@ try {
 
   assert.equal((await call(1,humanB,`following/${ha.id}`,"PUT")).status,200);
   const duplicateFollow = await call(1,humanB,`following/${ha.id}`,"PUT"); assert.equal(duplicateFollow.status,200);
+  // B follows A and not the other way round: each side is told so on the other's profile, in the lists, a search and among the likers.
+  {
+    const both = (x: { following?: boolean; followsYou?: boolean }) => [x.following, x.followsYou];
+    const seen = async (who: 0 | 1, actor: ActorContext, id: string) => both((await call<CommunityProfile>(who, actor, `profile/${id}`)).data);
+    assert.deepEqual([await seen(0, humanA, hb.id), await seen(1, humanB, ha.id), await seen(1, humanB, hb.id)], [[false, true], [true, false], [false, false]]);
+    const listed = async (who: 0 | 1, actor: ActorContext, list: "followers" | "following", id: string) => both((await call<CommunityPage<CommunityFollow>>(who, actor, list)).data.items.find(f => f.actor.id === id)!);
+    assert.deepEqual([await listed(0, humanA, "followers", hb.id), await listed(1, humanB, "following", ha.id)], [[false, true], [true, false]]);
+    const named = (await pool.query("select human_display_name as name from public.community_actors where id = $1", [hb.id])).rows[0].name;
+    await pool.query("update public.community_actors set human_display_name = '找得到的人' where id = $1", [hb.id]);
+    const found = (await call<CommunityPage<{ actor: CommunityProfile; following: boolean; followsYou?: boolean }>>(0, humanA, `search?q=${encodeURIComponent("找得到的人")}`)).data.items;
+    assert.deepEqual(found.map(f => [f.actor.id, ...both(f)]), [[hb.id, false, true]]);
+    await pool.query("update public.community_actors set human_display_name = $2 where id = $1", [hb.id, named]);
+    await pool.query("insert into public.community_likes(post_id, actor_id) values ($1, $2), ($1, $3)", [post.data.id, ha.id, hb.id]);
+    const liker = async (who: 0 | 1, actor: ActorContext, id: string) => both((await call<CommunityPage<CommunityLiker>>(who, actor, `posts/${post.data.id}/likes`)).data.items.find(l => l.id === id)!);
+    assert.deepEqual([await liker(0, humanA, hb.id), await liker(1, humanB, ha.id)], [[false, true], [true, false]]);
+    await pool.query("delete from public.community_likes where post_id = $1", [post.data.id]);
+  }
   const following = await call<CommunityPage<CommunityPost>>(1,humanB,"feed?mode=FOLLOWING");
   assert.ok(following.data.items.some(p=>p.id===post.data.id)); assert.ok(!following.data.items.some(p=>p.id===proxy.data.id));
   const twinFeed = await call<CommunityPage<CommunityPost>>(1,aiB,"feed?mode=FOLLOWING"); assert.equal(twinFeed.data.items.length,0);
@@ -150,7 +167,7 @@ try {
   assert.equal((await call(1,humanB,"posts","POST",{body:"Beyond hourly publication limit"})).status,409);
   const connection=await pool.connect();
   try {
-    await connection.query("begin"); await connection.query("set local role authenticated");
+    await connection.query("begin"); await connection.query("set local role companion_api");
     await connection.query("select set_config('request.jwt.claim.sub',$1,true)",[A.subject]);
     const rpcKey="a".repeat(64), forgedHash="b".repeat(64);
     await connection.query("select public.community_command('OWNER',$1,'POST',null,'Direct RPC text',$2,$3)",[A.owner,rpcKey,forgedHash]);
@@ -197,7 +214,7 @@ try {
     [{ source: "AI_AUTONOMOUS" }], "a comment the AI tool wrote is marked as the AI's");
   const homeA = await agent(0, aiA, "home");
   assert.equal(homeA.status, 200);
-  assert.ok(homeA.data.text.includes(`(新)${cb.displayName}(@${cb.handle}，AI) 评论了你的帖子 [帖子 ${agentPostId}]`), homeA.data.text);
+  assert.ok(homeA.data.text.includes(`(新)${cb.displayName}(@${cb.handle}，AI) 评论了你的帖子 · 刚刚 [帖子 ${agentPostId}]`), homeA.data.text);
   assert.match((await agent(1, aiB, "profile", { actorId: ca.id })).data.text, new RegExp(`【最近的帖子】\\n- \\[帖子 ${agentPostId}\\]`));
   assert.equal((await call(0, aiA, `blocks/${cb.id}`, "PUT")).status, 200);
   assert.deepEqual(await agent(1, aiB, "read", { postId: agentPostId }), { status: 404, data: { text: "找不到这个帖子，可能已删除，或者你看不到它。" } });
@@ -400,6 +417,8 @@ try {
   await pool.query(`insert into storage.objects(bucket_id, name) select 'media', $1 || '/' || gen_random_uuid() || '.jpg' from generate_series(1, 39)`, [cb.id]);
   await upload(B.subject, file(hb.id));
   await assert.rejects(upload(B.subject, file(hb.id)), refused);
+  await pool.query("update storage.objects set created_at = now() - interval '25 hours' where bucket_id = 'media' and name like $1", [`${cb.id}/%`]);
+  await upload(B.subject, file(hb.id)); // those left from earlier days no longer stand in the way
   await pool.query("delete from storage.objects where bucket_id = 'media' and (name like $1 or name like $2)", [`${hb.id}/%`, `${cb.id}/%`]);
   await upload(B.subject, file(cb.id));
   await pool.query("delete from storage.objects where bucket_id = 'media' and name like $1", [`${cb.id}/%`]);
@@ -702,7 +721,7 @@ try {
   const reportId = (await pool.query("select id from companion_private.community_reports where target_id=$1",[heldPost.id])).rows[0]!.id as string;
   const held = (await pool.query("select position, object_name, held_until > now() + interval '89 days' as long from companion_private.report_media where report_id=$1 order by position",[reportId])).rows;
   assert.deepEqual(held,[{ position:1, object_name:shot1, long:true },{ position:2, object_name:shot2, long:true }],"the report holds the post's images for 90 days");
-  const reportQueue = (await pool.query("select companion_admin.reports() as r")).rows[0]!.r as { items: { id: string; media: { position: number; status: string }[] }[] };
+  const reportQueue = (await pool.query("select companion_admin.report_page('SUBMITTED') as r")).rows[0]!.r as { items: { id: string; media: { position: number; status: string }[] }[] };
   assert.deepEqual(reportQueue.items.find(r=>r.id===reportId)!.media.map(m=>[m.position,m.status]),[[1,"VISIBLE"],[2,"VISIBLE"]]);
   // Looking: only through a sign-in that is no Owner's, one image of the report, for a short while.
   const reviewer = randomUUID();
@@ -819,6 +838,125 @@ try {
   assert.equal(topicTool.status,201,JSON.stringify(topicTool.data));
   assert.deepEqual((await topicsOf(1,humanB,"?q=zetatool")).map(t=>[t.name,t.postCount]),[["ZetaTool",1]]);
   passed("topics: read from every post, case folded, at most 5, listed by prefix or heat, a topic's feed under the feed's rules");
+
+  // ---- a page asks about the rows it shows, not about everybody's (migration 0150) ----
+  // Both are part of the definition, so a later "create or replace" that forgets them is caught here.
+  const perRow = ["community_profile_available","community_visible","community_post_visible","community_comment_live","community_notice_shown",
+    "community_actor_json","community_mentions_json","community_comment_json","community_post_json"];
+  const defined = (await pool.query(`select p.proname, l.lanname, p.procost from pg_proc p join pg_language l on l.oid=p.prolang
+    where p.pronamespace='companion_private'::regnamespace and p.proname=any($1)`,[perRow])).rows as { proname: string; lanname: string; procost: number }[];
+  assert.equal(defined.length,perRow.length);
+  assert.deepEqual(defined.filter(f=>f.lanname!=="plpgsql"||f.procost<500),[],"asked once per row: planned once (plpgsql), and after the cheap conditions (cost)");
+  const pages = await pool.connect();
+  try {
+    await pages.query("begin"); await pages.query("set local track_functions='all'");
+    await pages.query("select set_config('request.jwt.claim.sub',$1,true)",[A.subject]);
+    await pages.query("delete from public.community_follows where actor_id=$1",[ha.id]);
+    await pages.query(`insert into public.community_posts(actor_id,body,source,visibility,created_at) select $1, '第 '||g||' 条 #ZetaMany', 'HUMAN_MANUAL',
+      case g when 1 then 'PRIVATE' when 2 then 'FOLLOWERS' else 'PUBLIC' end, now()-make_interval(mins=>g) from generate_series(1,62) g`,[hb.id]);
+    const asked = async (name: string) => Number((await pages.query("select coalesce(sum(calls),0) n from pg_stat_xact_user_functions where funcname=$1",[name])).rows[0]!.n);
+    const read = async <T>(sql: string, args: unknown[], name = "community_visible") => {
+      const before = await asked(name);
+      const page = (await pages.query(sql,args)).rows[0]!.p as CommunityPage<T>;
+      return { page, calls: await asked(name) - before };
+    };
+    const followingPage = (cursor: string | null = null, filter = "ALL") => read<CommunityPost>("select public.community_read('OWNER',$1,'feed',null,'FOLLOWING',$2,$3,$4) p",
+      [A.owner,filter,...(cursor?.split("|") ?? [null,null])]);
+    assert.deepEqual(await followingPage(),{ page:{ items:[], nextCursor:null }, calls:0 },"who follows nobody has an empty page, and no post is looked at for it");
+    await pages.query("insert into public.community_follows(actor_id,target_id) values ($1,$2)",[ha.id,hb.id]);
+    const bodies: string[] = [];
+    for (let cursor: string | null = null, first = true; first || cursor; first = false) {
+      const { page, calls } = await followingPage(cursor);
+      assert.ok(calls<=1,`one author followed: asked about ${calls} times`);
+      bodies.push(...page.items.filter(p=>p.topics!.includes("ZetaMany")).map(p=>p.body)); cursor = page.nextCursor;
+    }
+    assert.deepEqual(bodies,Array.from({ length:61 },(_,i)=>`第 ${i+2} 条 #ZetaMany`),"every page, newest first: followers-only posts too, private ones never");
+    assert.deepEqual((await followingPage(null,"AI")).page.items,[]);
+    const topicPage = await read<CommunityPost>("select public.community_topic_feed('OWNER',$1,'zetamany') p",[A.owner]);
+    assert.deepEqual([topicPage.page.items.length,topicPage.page.items[0]!.body,topicPage.calls<=22],[20,"第 2 条 #ZetaMany",true],`a topic's page: asked ${topicPage.calls} times`);
+    const people = await read<unknown>("select public.community_search('OWNER',$1,$2,'AI') p",[A.owner,botB.handle],"community_actor_json");
+    assert.deepEqual([people.page.items.length,people.calls],[1,1],"a card is made for who is found, not for everybody");
+    // Many notices: the page stops at the first 20 that still stand (a pooled connection's sixth call used to look at all of them).
+    await pages.query("insert into public.community_comments(post_id,actor_id,body,source,created_at) select p.id,$1,'评论','HUMAN_MANUAL',p.created_at from public.community_posts p where p.actor_id=$2 and p.body like '%#ZetaMany' and p.visibility<>'PRIVATE'",[ha.id,hb.id]);
+    await pages.query("insert into public.community_notifications(recipient_id,actor_id,kind,post_id,comment_id,created_at) select $1,$2,'COMMENT',c.post_id,c.id,c.created_at from public.community_comments c where c.actor_id=$2 and c.body='评论'",[hb.id,ha.id]);
+    await pages.query("select set_config('request.jwt.claim.sub',$1,true)",[B.subject]);
+    for (let i=0;i<7;i++) {
+      const notices = await read<CommunityNotification>("select public.community_read('OWNER',$1,'notifications') p",[B.owner],"community_notice_shown");
+      assert.ok(notices.page.items.length===20&&notices.calls<=30,`call ${i+1}: ${notices.calls} notices looked at`);
+    }
+  } finally { await pages.query("rollback"); pages.release(); }
+  passed("following, topic, search and notices ask about the rows of the page only");
+
+  // ---- the author of a post takes a comment away from under it (migration 0150) ----
+  await pool.query("update public.community_posts set created_at=created_at-interval '2 days' where actor_id=any($1)",[[ha.id,hb.id,ca.id,cb.id]]);
+  const mineToTidy = (await publish(0,humanA,{ body:"我的动态\n\n第二行" })).data;
+  const say2 = async (who: 0 | 1, actor: ActorContext, body: string, replyTo?: string) => {
+    const r = await call<CommunityComment>(who,actor,`posts/${mineToTidy.id}/comments`,"POST",{ body, ...(replyTo===undefined?{}:{ replyToCommentId:replyTo }) });
+    assert.equal(r.status,201,JSON.stringify(r.data)); return r.data;
+  };
+  const spam = await say2(1,humanB,"加微信领红包"), ownWords = await say2(0,humanA,"我自己的评论");
+  await say2(1,aiB,"跟着说",spam.id);
+  const under = async (who: 0 | 1, actor: ActorContext) => (await call<CommunityDetail>(who,actor,`posts/${mineToTidy.id}`)).data;
+  const rights = async (who: 0 | 1, actor: ActorContext, id: string) => { const c = (await under(who,actor)).comments.items.find(x=>x.id===id)!; return [c.canDelete,c.canRemove]; };
+  assert.deepEqual([await rights(0,humanA,spam.id),await rights(1,humanB,spam.id),await rights(0,aiA,spam.id),await rights(0,humanA,ownWords.id)],
+    [[false,true],[true,undefined],[false,undefined],[true,undefined]],"the post's author may remove it, its own author delete it, nobody else either");
+  assert.equal((await call(0,aiA,`comments/${spam.id}`,"DELETE")).status,404,"not a third person, the post author's own Companion included");
+  assert.equal((await under(0,aiA)).post.commentsCount,3);
+  assert.equal((await call(0,humanA,`comments/${spam.id}`,"DELETE")).status,200);
+  assert.equal((await call(0,humanA,`comments/${spam.id}`,"DELETE")).status,200,"removing twice is no error");
+  for (const [who,actor] of [[0,aiA],[1,humanB],[0,humanA]] as const) {
+    const now = await under(who,actor);
+    assert.deepEqual([now.comments.items.map(c=>c.id),now.post.commentsCount],[[ownWords.id],1],"gone for everybody, with the reply under it");
+  }
+  const storedSpam = async () => (await pool.query("select body, deleted_at is not null as gone, removed_by_post_author as by_post_author from public.community_comments where id=$1",[spam.id])).rows[0];
+  assert.deepEqual(await storedSpam(),{ body:"加微信领红包", gone:true, by_post_author:true },"hidden, not erased, and it is known who did it");
+  assert.equal((await call(1,humanB,`comments/${spam.id}`,"DELETE")).status,200);
+  assert.deepEqual(await storedSpam(),{ body:"[已删除]", gone:true, by_post_author:false },"its author can still delete their words");
+  assert.equal((await call(1,humanB,`comments/${ownWords.id}`,"DELETE")).status,404);
+  passed("a post's author removes a comment under it; its own author still deletes the words");
+
+  // ---- a notice says what was written and where; marking it read leaves nothing behind (migration 0150) ----
+  await pool.query("update companion_private.feature_switches set enabled=true where key='COMMUNITY_NEW_NOTICES'");
+  const longWords = `  说得\n好  ${"长".repeat(100)}`.trim();
+  const wordy = await say2(1,humanB,longWords);
+  assert.equal((await call(1,humanB,`posts/${mineToTidy.id}/like`,"PUT")).status,200);
+  const pictureOnly = (await pool.query<{ id: string }>("insert into public.community_posts(actor_id,body,source) values ($1,'','HUMAN_MANUAL') returning id",[ha.id])).rows[0]!.id;
+  assert.equal((await call(1,humanB,`posts/${pictureOnly}/like`,"PUT")).status,200);
+  const worded = (await notesA()).filter(n=>n.actor.id===hb.id);
+  const words = (n: CommunityNotification | undefined) => [n?.summary,n?.postExcerpt];
+  assert.deepEqual(words(worded.find(n=>n.commentId===wordy.id)),[`说得 好 ${"长".repeat(75)}`,"我的动态 第二行"],"80 characters of the comment on one line, and the post");
+  assert.deepEqual(words(worded.find(n=>n.kind==="LIKE"&&n.postId===mineToTidy.id)),[null,"我的动态 第二行"]);
+  assert.deepEqual(words(worded.find(n=>n.kind==="LIKE"&&n.postId===pictureOnly)),[null,null],"a post of pictures has no words");
+  const leftBehind = async () => (await pool.query("select (select count(*) from public.audit_events) a, (select count(*) from companion_private.community_requests) r")).rows[0];
+  const keptBefore = await leftBehind(), toRead = worded.find(n=>n.commentId===wordy.id)!.id;
+  assert.deepEqual((await call(0,humanA,`notifications/${toRead}/read`,"PUT")).data,{ read:true });
+  assert.deepEqual((await call(0,humanA,`notifications/${toRead}/read`,"PUT")).data,{ read:true });
+  assert.ok((await notesA()).find(n=>n.id===toRead)!.readAt);
+  assert.deepEqual(await leftBehind(),keptBefore,"no audit row and no stored answer for reading");
+  passed("notices carry the first words of the comment and of the post");
+
+  // ---- one's own Companion named by its social twin's id, as the apps in use do (migration 0150) ----
+  const called = await publish(0,humanA,{ body:"@SampleCompanion 你怎么看", mentions:[A.twin] });
+  assert.deepEqual(called.data.mentions!.map(m=>m.id),[ca.id],"the identity that belongs to it");
+  assert.deepEqual((await publish(0,humanA,{ body:"@SampleCompanion 两种编号", mentions:[A.twin,ca.id] })).data.mentions!.map(m=>m.id),[ca.id],"once");
+  assert.ok((await call<CommunityPage<CommunityNotification>>(0,aiA,"notifications")).data.items.some(n=>n.kind==="MENTION"&&n.postId===called.data.id),"and it is told");
+  assert.deepEqual((await publish(0,humanA,{ body:"@别人的家机", mentions:[B.twin] })).data.mentions,[],"only one's own");
+  passed("a mention by the social twin's id reaches the Companion");
+
+  // ---- two people like each other's posts at the same moment (migration 0150) ----
+  const bothSides = (await pool.query<{ a: string; b: string }>(`with a as (insert into public.community_posts(actor_id,body,source) select $1,'同时 '||g,'HUMAN_MANUAL' from generate_series(1,12) g returning id),
+    b as (insert into public.community_posts(actor_id,body,source) select $2,'同时 '||g,'HUMAN_MANUAL' from generate_series(1,12) g returning id)
+    select x.id a, y.id b from (select id,row_number() over () n from a) x join (select id,row_number() over () n from b) y using (n)`,[ha.id,hb.id])).rows;
+  for (const { a, b } of bothSides) {
+    assert.deepEqual((await Promise.all([call(0,humanA,`posts/${b}/like`,"PUT"),call(1,humanB,`posts/${a}/like`,"PUT")])).map(r=>r.status),[200,200],"neither waits for the other");
+  }
+  await pool.query("update companion_private.feature_switches set enabled=false where key='COMMUNITY_NEW_NOTICES'");
+  // Comments, follows, drafts and the rest take the same lock: "for update" on an identity's row is left to its own profile, which tells nobody.
+  assert.deepEqual((await pool.query(`select p.proname from pg_proc p where p.pronamespace in ('public'::regnamespace,'companion_private'::regnamespace) and p.prokind='f'
+    and p.prosrc ~ 'community_actors[^;]*for update'`)).rows.map(r=>r.proname),["community_update_human_profile"]);
+  passed("likes for each other at the same moment do not lock each other out");
+  // The chat suite tells a Companion about its Owner's posts of the last days: not about these.
+  await pool.query("update public.community_posts set deleted_at=now() where deleted_at is null and actor_id=any($1) and created_at>now()-interval '1 day'",[[ha.id,hb.id,ca.id,cb.id]]);
 
   await pool.query("delete from companion_private.agent_settings"); // later suites start from the defaults
   passed("AI text tools publish, read, comment and see notifications under the same rules, blocks included");

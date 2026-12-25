@@ -42,6 +42,8 @@ try {
     });
     return { status: response.status, data: await response.json() as T };
   }
+  // The Companion's clock hangs on its community identity, which is made when its profile there is first read.
+  assert.equal((await call(0, `community/profile?actorKind=COMPANION&actorId=${A.companion}`)).status, 200);
   /** Reads the chat until no reply is on the way, like the app polling. */
   async function settle(chatId: string): Promise<ChatPage> {
     for (let attempt = 0; attempt < 300; attempt += 1) {
@@ -60,8 +62,8 @@ try {
   async function ownerClock(hour: number) {
     const offset = ((hour - new Date().getUTCHours() + 36) % 24) - 12;
     const zone = offset === 0 ? "Etc/GMT" : `Etc/GMT${offset > 0 ? "-" : "+"}${Math.abs(offset)}`;
-    await pool.query(`insert into companion_private.agent_settings(actor_id, time_zone) select ${actor}, $1
-      on conflict (actor_id) do update set time_zone = excluded.time_zone`, [zone]);
+    await pool.query(`insert into companion_private.agent_settings(actor_id, time_zone, revision) select ${actor}, $1, 2
+      on conflict (actor_id) do update set time_zone = excluded.time_zone, revision = greatest(agent_settings.revision, 2)`, [zone]);
     const context = await pool.query("select companion_private.chat_owner_context($1, $2)->>'timeZone' as zone", [A.owner, A.companion]);
     assert.equal(context.rows[0].zone, zone, "the Companion's clock follows its community settings");
     return zone;
@@ -264,13 +266,29 @@ try {
 
   // ---- what sets nothing, and the limits ----
   await pool.query("delete from companion_private.chat_reminders where companion_id = $1", [A.companion]);
-  for (const mark of [`[提醒:${inHours(-1)} 已经过去了]`, `[提醒:${inHours(367 * 24)} 太远了]`, "[提醒:2026-13-40 25:61 不是时间]"]) {
+  // What was promised and could not be set is said, after the reply.
+  for (const [mark, why] of [[`[提醒:${inHours(-1)} 已经过去了]`, "「已经过去了」的提醒没有设上：时间已经过了，或者马上就到。"],
+    [`[提醒:${inHours(367 * 24)} 太远了]`, "「太远了」的提醒没有设上：只能设一年以内的。"],
+    ["[提醒:2026-13-40 25:61 不是时间]", "「不是时间」的提醒没有设上：时间没看明白，再跟我说一次几点好吗？"],
+    ["[提醒:每天 08:00 吃药]", "「每天 08:00 吃药」的提醒没有设上：时间没看明白，再跟我说一次几点好吗？"],
+    [`[提醒:${inHours(3)}]`, "提醒没有设上：没写清到时候提醒什么，再跟我说一次好吗？"]] as const) {
     page = await answer("好", mark);
-    assert.deepEqual([page.items[0]!.body, page.items[0]!.reminder, await waiting()], ["好", null, []], mark);
+    assert.deepEqual([page.items.slice(0, 2).map(m => [m.companionId, m.body, m.reminder]), await waiting()], [[[A.companion, why, null], [A.companion, "好", null]], []], mark);
   }
   page = await answer("好", `[提醒:${inHours(3)} 第一次]`);
-  page = await answer("记着呢", `[提醒:${inHours(3)} 同一分钟再说一次]`);
-  assert.deepEqual([(await waiting()).map(r => r.note), page.items[0]!.reminder], [["第一次"], null], "it already has one for that minute");
+  // (A clock that reached the next minute meanwhile would make it another time.)
+  const same = localStamp(new Date((await waiting())[0]!.dueAt), zoneAtNight);
+  page = await answer("记着呢", `[提醒:${same} 第一次]`);
+  assert.deepEqual([(await waiting()).map(r => r.note), page.items[0]!.body, page.items[0]!.reminder], [["第一次"], "记着呢", null], "the same thing for the same minute is set once, and there is nothing to say about it");
+  page = await answer("也记下了", `[提醒:${same} 带伞]`, `[提醒:${inHours(4)} 打 13800138000 给房东]`);
+  assert.deepEqual([(await waiting()).map(r => r.note).sort(), page.items[0]!.body, page.items[0]!.reminder?.note], [["带伞", "打 13800138000 给房东", "第一次"].sort(), "也记下了", "带伞"],
+    "another thing for that minute is one more; several in one reply; a phone number stays in it");
+  // Both of that minute are delivered, one after the other.
+  await pool.query("update companion_private.chat_reminders set due_at = now() - interval '1 minute' where status = 'WAITING' and note <> '打 13800138000 给房东'");
+  assert.deepEqual([await reminderScheduler.round(), await reminderScheduler.round(), await reminderScheduler.round()], [1, 1, 0]);
+  assert.deepEqual((await settle(chat.id)).items.slice(0, 2).map(m => m.body).sort(), ["（开发环境假回复）到时间啦：带伞", "（开发环境假回复）到时间啦：第一次"].sort());
+  await pool.query("delete from companion_private.chat_reminders where companion_id = $1", [A.companion]);
+  page = await answer("好", `[提醒:${inHours(3)} 第一次]`);
   // A claim handed in by hand: an id that is not one and a time that is not one are skipped, the reply is kept.
   await pool.query("update companion_private.feature_switches set enabled = true where key = 'COMPANION_WEB'");
   await portA.send(chat.id, "随便", [], keyHash());
@@ -279,14 +297,24 @@ try {
     "and with the operators' switch for it on, the turn says the web may be searched");
   await pool.query("update companion_private.feature_switches set enabled = false where key = 'COMPANION_WEB'");
   assert.equal(await portA.finish(claim.replyId, claim.claimId, "SENT", ["好"], undefined, undefined,
-    { set: { at: "明天早上", note: "不是时间" }, cancel: ["not-a-uuid", randomUUID()] }), true);
+    { set: [{ at: "明天早上", note: "不是时间" }], cancel: ["not-a-uuid", randomUUID()] }), true);
   assert.deepEqual((await waiting()).map(r => r.note), ["第一次"]);
+  // The server before this one sends the one reminder by itself. Twelve messages after an action leave room for the last one.
+  await settle(chat.id);
+  await portA.send(chat.id, "再来", [], keyHash());
+  const older = (await portA.claim(chat.id))!;
+  assert.equal(await portA.finish(older.replyId, older.claimId, "SENT", Array.from({ length: 12 }, (_, i) => `第 ${i + 1} 条`), undefined, "HUG",
+    { set: { at: "2020-01-01 08:00", note: "早就过了" } as never }), true);
+  page = await settle(chat.id);
+  assert.deepEqual([page.items[0]!.body, page.items[1]!.body, page.items[13]!.action], ["「早就过了」的提醒没有设上：时间已经过了，或者马上就到。", "第 12 条", "HUG"]);
+  await assert.rejects(portA.finish(older.replyId, older.claimId, "SENT", ["好"], undefined, undefined, { set: ["不是一条"] as never }), { code: "INVALID_INPUT" });
   await pool.query(`insert into companion_private.chat_reminders(chat_id, companion_id, note, due_at)
     select $1, $2, '占位 ' || g, now() + make_interval(days => g) from generate_series(1, 19) g`, [chat.id, A.companion]);
   page = await answer("好", `[提醒:${inHours(5)} 第二十一个]`);
-  assert.deepEqual([(await waiting()).length, page.items[0]!.reminder], [20, null], "at most 20 wait");
+  assert.deepEqual([(await waiting()).length, page.items[0]!.body, page.items[1]!.reminder],
+    [20, "「第二十一个」的提醒没有设上：还没到时间的提醒已经有 20 个了，先取消一个吧。", null], "at most 20 wait");
   await pool.query("delete from companion_private.chat_reminders where note like '占位%'");
-  passed("a time that cannot be read or is out of range, a second one for the same minute and a 21st set nothing; the reply is kept");
+  passed("a time that cannot be read or is out of range and a 21st set nothing, the reply is kept and says so; two things for one minute are two reminders");
 
   // ---- cancelling, missing, and the switch ----
   page = await answer("不叫了", "[取消提醒:1]");

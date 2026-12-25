@@ -35,7 +35,7 @@ it("keeps the built-in wording in step with what the server reads back", () => {
   assert.deepEqual(splitVoice("[语音:开心] 早呀"), { text: "早呀", voice: "happy" });
   assert.deepEqual(splitAction(["[动作:抱抱]"]), { messages: [""], action: "HUG" });
   assert.deepEqual(splitReminders(["[提醒:2026-11-27 08:00 叫主人起床]", "[取消提醒:1]"], [{ id: "r" }]),
-    { messages: ["", ""], set: { at: "2026-11-27 08:00", note: "叫主人起床" }, cancel: ["r"] });
+    { messages: ["", ""], set: [{ at: "2026-11-27 08:00", note: "叫主人起床" }], cancel: ["r"] });
   assert.deepEqual(splitMood(["[心情:开心 主人升职了]", "[心情:有点委屈 主人说我笨]"]),
     { messages: ["", ""], mood: { mood: "委屈", strength: 1, cause: "主人说我笨" } });
   for (const word of ["开心", "兴奋", "害羞", "平静", "担心", "难过", "委屈", "生气"]) {

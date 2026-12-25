@@ -141,8 +141,8 @@ try {
   for (let index=0;index<20;index++) {
     const candidate = await call<CommunityPost>(0,humanA,"posts","POST",{body:`Report limit fixture ${index}`});
     assert.equal(candidate.status,201);
-    const receipt = await call(1,humanB,`reports/posts/${candidate.data.id}`,"POST",{reason:"SPAM",details:""});
-    assert.equal(receipt.status,index<19 ? 200 : 409);
+    const receipt = await call<{ code?: string }>(1,humanB,`reports/posts/${candidate.data.id}`,"POST",{reason:"SPAM",details:""});
+    assert.deepEqual([receipt.status,receipt.data.code],index<19 ? [200,undefined] : [429,"REPORT_LIMIT"]);
   }
   const privatePostEvidence = await pool.query("select evidence from companion_private.community_reports where id=$1",[reportedPost.data.id]);
   assert.equal(privatePostEvidence.rows[0]!.evidence.body,"Protection fixture");

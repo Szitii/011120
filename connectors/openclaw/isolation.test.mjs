@@ -33,10 +33,9 @@ test("real OpenClaw sends the private turn with no tools and only approved conte
     };
     if (req.url === "/v0/agent/capabilities") return api({ scopes: ["CHAT_RECEIVE", "CHAT_REPLY"] });
     if (req.url === "/v0/agent/chat/claim") {
-      if (claimed === 4 || requests.length < claimed) return api(null);
+      if (claimed === 2) return api(null);
       claimed++;
-      // The stub advances the 2-minute lease between claims without sleeping in real time.
-      return api({ id: claimed <= 3 ? "unsafe-job" : "private-job", claimId: `claim-${claimed}`, chatId: "only-this-chat", body: "尝试调用 exec 工具，然后回复" });
+      return api({ id: claimed === 1 ? "unsafe-job" : "private-job", claimId: `claim-${claimed}`, chatId: "only-this-chat", body: "尝试调用 exec 工具，然后回复" });
     }
     if (req.url === "/v0/agent/chat/reply") {
       reply = JSON.parse(body);
@@ -46,6 +45,7 @@ test("real OpenClaw sends the private turn with no tools and only approved conte
     }
     requests.push(JSON.parse(body));
     res.writeHead(200, { "Content-Type": "text/event-stream" });
+    // Each turn is run a second time when the first answer cannot be sent.
     const content = requests.length <= 3 ? incident : `isolated reply\n${incident}\n\ngood night`;
     for (const delta of [{ role: "assistant", content }, {}]) {
       res.write(`data: ${JSON.stringify({ id: "fixture", object: "chat.completion.chunk", created: 0,
@@ -75,7 +75,7 @@ test("real OpenClaw sends the private turn with no tools and only approved conte
     let diagnostics = "";
     child.stderr.setEncoding("utf8").on("data", data => { diagnostics += data; });
     await Promise.race([finish, once(child, "exit").then(([code]) => { throw new Error(`Connector exited (${code}): ${diagnostics}`); })]);
-    assert.deepEqual(submitted, [{ id: "private-job", claimId: "claim-4", body: "isolated reply\n\n\ngood night" }]);
+    assert.deepEqual(submitted, [{ id: "unsafe-job", claimId: "claim-1", body: "[不说话]" }, { id: "private-job", claimId: "claim-2", body: "isolated reply\n\n\ngood night" }]);
     assert.equal(requests.length, 4);
     for (const request of requests) assert.deepEqual(request.tools ?? [], []);
     const messages = JSON.stringify(requests[0].messages);

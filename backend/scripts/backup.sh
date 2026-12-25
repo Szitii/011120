@@ -60,6 +60,11 @@ if [ "$tables" -lt 20 ]; then
 fi
 mv "$file.part" "$file"
 echo "备份完成：${file}（$(du -h "$file" | cut -f1 | tr -d ' ')，$tables 张表的数据）"
+# 在数据库里记一笔：管理后台靠它发现备份停了。表还没建就不记；没记成也不算备份失败。
+if [ "$(ask "select to_regclass('companion_private.backup_runs') is not null" || true)" = t ]; then
+  psql -X -q -v ON_ERROR_STOP=1 -v label="$LABEL" <<<"insert into companion_private.backup_runs(label) values (:'label');" ||
+    echo "⚠️ 备份是好的，但没能在数据库里记一笔，管理后台过两天会说没有备份。" >&2
+fi
 delete_old "$DIR"
 
 copy_dir="${BACKUP_COPY_DIR:-$(head -1 "$HOME/.011120-backup-copy-dir" 2>/dev/null || true)}"

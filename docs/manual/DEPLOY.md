@@ -2,7 +2,7 @@
 
 2026-11-23 上线。数据库和登录：Supabase 托管，东京（`ap-northeast-1`）。API 服务器：Fly.io 应用 `companion-social-api`，东京（`nrt`），地址 `https://companion-social-api.fly.dev`。管理后台：Fly.io 应用 `companion-social-admin`，只在 Tailscale 网络里能打开（见 `ADMIN_CONSOLE.md`）。网页版（同一个 App，在浏览器里打开）备好了，还没有部署，见下面的"网页版"。
 
-**线上现在是 0.10.1（2026-12-25 部署，服务器和管理后台都是）。** 新 App 还没有发，还没做完的见["0.10.0 上线以后"](#0100-上线以后)。下次部署前先改大版本号，见下面的"版本号"。
+**线上现在是 0.10.1（2026-12-25 部署，服务器和管理后台都是）。** 下一次部署的是 0.11.0，写好了、还没有部署，见["部署 0.11.0"](#部署-0110)；以前没做完的见["0.10.0 上线以后"](#0100-上线以后)。新 App 还没有发。
 
 ## 平时要做的
 
@@ -12,7 +12,7 @@
 2. 备份线上数据库（`backend/scripts/backup.sh`，见下面的"备份和恢复"）。没有加密用的钥匙会在这里停下，什么都还没动。
 3. 补执行还没执行的迁移（`backend/scripts/migrate.sh`）。
 4. `fly deploy`。新服务器先在旧的旁边启动，`/healthz` 说它起来了、连得上数据库，请求才切过去，然后旧的停掉（`fly.toml` 里的 `bluegreen`）：App 感觉不到中断；启动不了的版本不会顶掉正在跑的版本。
-5. 确认线上回答的是这个版本、数据库是 `UP`，给这次的提交打版本标签，说"部署完成"。
+5. 确认线上回答的是这个版本、数据库是 `UP`，给这次的提交打版本标签并推到 GitHub，说"部署完成"。
 
 **然后部署管理后台**：它是另一个应用，上面的脚本不管它。每次发新版本都接着运行这一条，一定在服务器之后（新后台要用新的迁移）：
 
@@ -24,7 +24,7 @@ cd ~/GE/011120-deploy && fly deploy -c fly.admin.toml --ha=false
 
 镜像在 Fly 的服务器上构建，本机不需要 Docker。看日志：`fly logs -a companion-social-api`。
 
-**服务器好不好**：`https://companion-social-api.fly.dev/healthz` 返回 `{"ok":true,"mode":"supabase-auth","version":"…","database":"UP"}`。`database` 是服务器刚才问数据库有没有回答（最多每 5 秒问一次）。数据库连续 90 秒没回答，或者服务器刚启动还从没连上过，`ok` 变成 `false`、状态码 503，Fly 就不再把请求交给这台机器。谁在盯它，见下面的"出事了怎么知道"。
+**服务器好不好**：`https://companion-social-api.fly.dev/healthz` 返回 `{"ok":true,"mode":"supabase-auth","version":"…","database":"UP","signIn":"UP","model":"UP"}`。`database` 是服务器刚才问数据库有没有回答（最多每 5 秒问一次）。数据库连续 90 秒没回答，或者服务器刚启动还从没连上过，`ok` 变成 `false`、状态码 503，Fly 就不再把请求交给这台机器。`database` 是 `READ_ONLY`（能读不能写）、`signIn`（Supabase 的登录服务）是 `DOWN`、`model`（平台模型的厂商连着三次没有好好回答，答好一次就恢复）是 `DOWN` 时 `ok` 不变，因为换一台机器也一样，但自动检查会报。谁在盯它，见下面的"出事了怎么知道"。
 
 **有新迁移时，先在真的数据上试一遍**：把 `~/GE/011120` 更新到最新的 main，运行 `bash ~/GE/011120/backend/scripts/restore-drill.sh`。它把最近一份备份恢复到本机一个临时的库，再把备份之后的新迁移跑一遍，不连线上。没说"演练通过"就不要部署。部署避开每天 20:00 的那次备份。
 
@@ -34,19 +34,45 @@ App 的版本号是另一处：`frontend/app.json` 的 `version`。安装包、�
 
 `MIN_APP_VERSION`（可选，比如 `0.10.0`）：比它旧的 App 打开时先看到一整页"请更新家机社区"。网页版刷新就好，安装包要到 TestFlight 或应用商店更新。那一页可以点"这次先继续用"，服务器也不拒绝旧 App。只在旧版本真的有问题时设，并且先确认新版本已经装得到。0.10.0 以前的 App 没有这一页，只在设置里有一行提示。
 
-**家机为什么只回了文字**：每轮回复在日志里留一行 `{"event":"chat_reply",...}`（只有编号、渠道、耗时和结果，没有正文）。用 `fly logs -a companion-social-api | grep chat_reply` 找到那一轮的 `replyId`，看 `voice`：每条消息一个结果。`SPOKEN` 已合成；`NO_VOICE` 主人没选音色；`VOICE_UNAVAILABLE` 选的音色这台服务器合成不了（音色表里没有，或没有语音密钥）；`NO_MARK` 模型自己选了打字；`MERGED` 超过三行被并成一条；`REDACTED` 安全扫描改过；`TOO_LONG` 超过 120 字；`OVER_LIMIT` 今天的语音条数用完；`PLATFORM_LIMIT` 全平台今天的花费快到上限了，先停语音；`LIMIT_UNKNOWN` 没查到剩余条数；`SPEECH_TIMEOUT`、`SPEECH_FAILED_…` 是语音供应商超时或失败（后面是它的状态码）。`unstored` 是数据库不收这条回复的原因（错误码和 SQLSTATE），这一轮当场算失败，主人可以马上重试。`stored` 为 false 而 `voice` 里有 `SPOKEN`：合成了但回复没存下来。`channel` 是 PLATFORM、BYOK 或 EXTERNAL。
+**家机为什么只回了文字**：每轮回复在日志里留一行 `{"event":"chat_reply",...}`（只有编号、渠道、耗时和结果，没有正文）。用 `fly logs -a companion-social-api | grep chat_reply` 找到那一轮的 `replyId`，看 `voice`：每条消息一个结果。`SPOKEN` 已合成；`NO_VOICE` 主人没选音色；`VOICE_UNAVAILABLE` 选的音色这台服务器合成不了（音色表里没有，或没有语音密钥）；`NO_MARK` 模型自己选了打字；`MERGED` 超过三行被并成一条；`REDACTED` 安全扫描改过；`TOO_LONG` 超过 120 字；`OVER_LIMIT` 今天的语音条数用完；`PLATFORM_LIMIT` 全平台今天的花费快到上限了，先停语音；`LIMIT_UNKNOWN` 没查到剩余条数；`SPEECH_TIMEOUT`、`SPEECH_FAILED_…` 是语音供应商超时或失败（后面是它的状态码）。`unstored` 是数据库不收这条回复的原因（错误码和 SQLSTATE），这一轮当场算失败，主人可以马上重试。`stored` 为 false 而 `voice` 里有 `SPOKEN`：合成了但回复没存下来。`inputTokens`、`cachedTokens`（0.11.0 起）是写出这条回复的那次调用收了多少输入 token、其中多少命中厂商的缓存；没有 `cachedTokens` 就是厂商没说。整月的命中率看后台“花费”页。`channel` 是 PLATFORM、BYOK 或 EXTERNAL。
+
+**模型出了什么事**：`chat_reply`、`chat_memory` 和 `chat_background`（日记、动态、生活，`what` 是 `diary`、`post`、`life`）这几行里的 `fault`（0.11.0 起），只有固定的词：
+
+| `fault` | 意思 |
+|---|---|
+| `HTTP_<状态码>` | 厂商的回答：401 是 Key 失效，402 没钱，429 限流，5xx 是厂商出错 |
+| `TIMEOUT`、`NETWORK…` | 没按时回答、没连上 |
+| `CUT_OFF`、`EMPTY`、`TOO_LONG` | 写到上限被截断、空回答、太长 |
+| `REFUSED` | 厂商因为内容不肯答 |
+| `STOPPED` | 日记、动态、生活写出来了，被安全检查或内容底线拦下 |
+| `SPENT` | 这一轮三次都没写完，没有再问模型 |
+| `DATABASE_…` | 数据库没有接住，后面是 SQLSTATE |
+| `QUOTA`、`DISABLED`、`UNAVAILABLE` | 额度用完、开关关着、没有模型。不算故障 |
+| `STALE` | 用户撤回了那句、删了聊天或家机。不算故障 |
+| `AGENT_OFFLINE` | 用户自己的 Agent 不在 |
+| 其他 | 我们自己代码的错，写成错误名和出错的行，比如 `TypeError@replies.ts:812` |
+
+- `outcome` 是 `SENT` 也可能有 `fault`：第二次才写成，或者用户收到的是关心的话、提醒的原文。`SENT` 而 `fault` 是 `DATABASE_…`：回复发出去了，但模型读出来的危机没有记进后台，去查数据库函数 `chat_crisis_flag`。
+- `what` 是 `reply` 的 `chat_background`：连领取回复都没成功，多半是数据库函数坏了，`id` 是会话号；用户会一直看到“正在输入”。
+- 平台自己的模型失败（不算故障的除外）同时记进后台“App 崩溃”页的服务器错误，写成 `platform model, reply: HTTP_503`。
 
 **家机为什么自己发了消息**：同一行 `chat_reply` 里的 `replyTo` 是这一轮在回应谁。`OWNER`、`COMPANION` 是平常的回复；`SELF` 是主人打开了"主动找你"、家机自己找主人；`REMINDER` 是到点提醒。`SELF` 的 `outcome` 是 `PASSED` 表示家机决定不说（或者出了错，主动发的消息出错时不显示任何东西）。两件事各有一个定时检查，互不耽误：提醒每 1 分钟查一次（环境变量 `REMINDER_SCHEDULER_MINUTES`），主动找主人每 5 分钟查一次（`REACH_SCHEDULER_MINUTES`）。**要停用请关管理台里的功能开关"家机主动找主人"**，不要把这两个变量设成 0：设成 0 只是不再检查，家机在聊天里照样会答应主人设提醒，却没有人去发。
 
-**家机自己的生活**：每 10 分钟查一次哪些家机今天的生活该写了（环境变量 `LIFE_SCHEDULER_MINUTES`，设成 0 不再查）。要停用请关管理台里的功能开关"家机自己的生活"。写失败会在日志里留一行 `Background day of its own life for … failed`，一小时后再试。
+**家机自己的生活**：每 10 分钟查一次哪些家机今天的生活该写了（环境变量 `LIFE_SCHEDULER_MINUTES`，设成 0 不再查）。要停用请关管理台里的功能开关"家机自己的生活"。写失败会在日志里留一行 `{"event":"chat_background","what":"life","outcome":"FAILED","fault":…}`，一小时后再试。日记、动态也一样。
 
 **家机先开口**：每 1 分钟查一次哪些新家机还没说第一句（`FIRST_WORD_SCHEDULER_MINUTES`，设成 0 就只在主人点开聊天时说）。要停用请关管理台里的功能开关"家机先开口"。
 
 **家机有没有联网搜**：`chat_reply` 那一行的 `web`。`OFF` 这次没给模型联网（开关关着、不是回答主人、或者模型不支持）；数字是搜了几次；`REFUSED` 是模型厂商不接受搜索工具，回复是不联网写出来的（见 `CHAT_MODELS.md` 的"联网搜索"）。
 
-**家机这次记了什么**：每次提炼长期记忆在日志里留一行 `{"event":"chat_memory",...}`（没有记忆的内容）。`outcome` 是 `DONE` 或 `FAILED`；`read` 是读了几条消息；`kept` 是模型给出、并通过安全扫描的句数；`added` 是新增的条数，`replaced` 是替换掉旧记忆的条数；`summary` 是有没有写小结。`kept` 比 `added + replaced` 多，说明有一句和已有的记忆一字不差，或者 200 条满了、这一句不如现有的重要。还没到该记的时候、主人关了自动记忆时不留这一行。什么时候记、一次记多少见 `CHAT_MODELS.md` 的"自动记忆什么时候记"；其中"聊完安静下来就记一次"靠每 5 分钟查一次（`MEMORY_SCHEDULER_MINUTES`，设成 0 就只在主人说话时按句数和字数记）。
+**家机这次记了什么**：每次提炼长期记忆在日志里留一行 `{"event":"chat_memory",...}`（没有记忆的内容）。`outcome` 是 `DONE` 或 `FAILED`；`read` 是读了几条消息；`kept` 是模型给出、并通过安全扫描的句数；`added` 是新增的条数，`replaced` 是替换掉旧记忆的条数；`summary` 是有没有写小结。`kept` 比 `added + replaced` 多，说明有一句和已有的记忆一字不差，或者 200 条满了、这一句不如现有的重要。还没到该记的时候、主人关了自动记忆时不留这一行。`FAILED` 总带 `fault`；`outcome` 是 `DONE` 而 `fault` 是 `REFUSED` 或 `HTTP_400`：厂商不肯读这一批，算读过，跳到后面。什么时候记、一次记多少见 `CHAT_MODELS.md` 的"自动记忆什么时候记"；其中"聊完安静下来就记一次"靠每 5 分钟查一次（`MEMORY_SCHEDULER_MINUTES`，设成 0 就只在主人说话时按句数和字数记）。
 
 **模型读出来的危机**：`chat_reply` 那一行有 `crisis`（`HIGH` 或 `CONCERN`），表示词表没认出来、写回复的模型读出来了。经常出现同一类说法时，把它改写成一句（不要抄原话）加进 `backend/eval/crisis/labelled.txt`，再改词表 `backend/src/chat/crisis.ts`。
+
+**日志里还有**（0.11.0 起）：
+
+- `{"event":"slow_statement","function":"community_read","ms":1840}`：一条数据库语句超过 1 秒，没有用户内容。偶尔一条不用管；同一个函数反复出现，把函数名交给开发。
+- `Background memory: 50 in one round, as many as it takes; the others wait for the next`（前面的词会换）：这一轮后台写作写满了，开始排队。偶尔一次没关系，每轮都有就该加大批量或加机器。一轮的数量：动态、主动找你、家机自己的生活、整理记忆 50 个（同时 3 个），日记和提醒 100 个（同时 5 个），写在 `backend/src/http/supabase-mobile-server.ts`。
+- `{"event":"pictures_left","count":45,"waiting":45}`：用户删聊天、撤回或删家机时，图片存储两次都没删成。`count` 是剩下几张，`waiting` 是已经排给清理程序的。清理程序就是下面的 `MEDIA_CLEANER`；没配置时一直排着，配置以后会自动删掉。
 
 **请求太多、数据库太慢时会怎样**：
 
@@ -55,17 +81,26 @@ App 的版本号是另一处：`frontend/app.json` 的 `version`。安装包、�
 - 同时最多 1000 个请求，再多的在 Fly 那边排队（`fly.toml` 的 `[http_service.concurrency]`）。
 - 以后要是在 Fly 前面再加一层代理（比如 Cloudflare），`Fly-Client-IP` 会变成那层代理的地址，所有没登录的人会算成同一个，`limits.ts` 里按地址的那部分要先改。
 
-**新迁移**：从 `202611270069` 起，每个迁移执行完会把自己的文件名写进 `companion_private.schema_migrations`（文件末尾的 `insert into companion_private.schema_migrations(name) values ('<文件名>');`），`migrate.sh` 只看这张表，按文件名顺序补执行没记录的：新增迁移不用登记到任何清单，合并进 main 就会在下次部署时执行。每个迁移文件自己是一个事务，作为一条消息整个发出去：中途出错整个文件不生效，网络慢也不会把正在用的表锁很久。要改的表正被别的东西占着时最多等 3 秒，等不到就停下，过几分钟再运行一次。没有那一行 `insert` 的迁移会被拒绝执行。更早的迁移没有记录，线上都已经执行过。
+**新迁移**：从 `202611270069` 起，每个迁移执行完会把自己的文件名写进 `companion_private.schema_migrations`（文件末尾的 `insert into companion_private.schema_migrations(name) values ('<文件名>');`），`migrate.sh` 只看这张表，按文件名顺序补执行没记录的：新增迁移不用登记到任何清单，合并进 main 就会在下次部署时执行。每个迁移文件自己是一个事务，作为一条消息整个发出去：中途出错整个文件不生效，网络慢也不会把正在用的表锁很久。要改的表正被别的东西占着时最多等 3 秒，等不到就停下，过几分钟再运行一次。没有那一行 `insert` 的迁移会被拒绝执行。更早的迁移没有记录，线上都已经执行过。改过数据库函数的，要连同 `backend/supabase/current/` 一起提交，做法见 [AGENTS.md](../../AGENTS.md) 的“迁移”。
 
 先执行迁移，再部署新代码：迁移执行完到新服务器接手之间（一两分钟），旧代码跑在新结构上。所以迁移不能删掉或改掉旧代码还在用的函数、列；要删，分两次部署：先发不再用它的代码，下一次再发删除的迁移。
 
 **加内测账号**：Supabase 后台 Authentication → Users → Add user → Create new user，填邮箱和密码，勾自动确认，密码私下给对方。App 用邮箱 + 密码登录，不发邮件，所以现在不需要域名和发信服务。
 
-**开放自助注册**（现在关着，App 的注册页会说"当前暂未开放自助注册"）：App 这边做好了，**新 App 发出去以后才能打开**：现在的 App 没有地方填验证码。流程是填邮箱、密码、出生日期，勾两个同意，再输入邮件里的验证码。打开之前要先在 Supabase 后台做三件事：
+**内测的人忘记密码**：没配发信服务之前，App 里的"忘记密码"收不到验证码，由维护者替 TA 换一个，私下给对方。在 Supabase 后台的 SQL Editor 里运行（这一句还没有在线上用过，先拿一个测试账号试；应该说改了 1 行）：
+
+```sql
+update auth.users set encrypted_password = extensions.crypt('<新密码，至少 8 位>', extensions.gen_salt('bf', 10)), updated_at = now() where email = '<对方的邮箱>';
+```
+
+**开放自助注册**（现在关着，App 的注册页会说"当前暂未开放自助注册"）：App 这边做好了，**新 App 发出去以后才能打开**：现在的 App 没有地方填验证码。流程是填邮箱、密码、出生日期，勾两个同意，再输入邮件里的验证码。打开之前要先在 Supabase 后台做四件事：
 
 1. 配好发信服务（Custom SMTP），否则验证邮件发不出去。
-2. 把 "Confirm signup" 邮件模板改成显示验证码 `{{ .Token }}`，不要放确认链接：我们没有落地网页，点链接会跳到打不开的地方。
-3. 打开 "Allow new users to sign up"，马上用一个真实邮箱从头走一遍；不对就先关回去。
+2. 调大每小时能发多少封邮件：Authentication → Rate Limits。刚配好发信服务时是**每小时 30 封**，整个项目一起算，注册和找回密码都占它：一小时里第 31 个人就收不到验证码。按开放那天可能来的人数调大，保存后再看一眼那个数；发信服务商自己的限额也要够。
+3. 把 "Confirm signup" 和 "Reset password" **两个**邮件模板都改成显示验证码 `{{ .Token }}`，不要放链接：App 只收 6 到 8 位数字的验证码，我们也没有落地网页，点链接会跳到打不开的地方。
+4. 打开 "Allow new users to sign up"，马上用一个真实邮箱把**注册和找回密码各从头走一遍**；不对就先关回去。
+
+开放注册的那一批里，登录、注册、找回密码三处先接上人机验证（比如 Turnstile，请求带 `captchaToken`），新 App 发出去以后再在 Supabase 后台打开对应的保护。
 
 对外开放还有法规上的前提，见 `docs/FRONTEND_BACKEND_HANDOFF.md` 第 4 节。
 
@@ -75,19 +110,19 @@ App 的版本号是另一处：`frontend/app.json` 的 `version`。安装包、�
 
 **音色克隆（开关 `VOICE_CLONE`，默认关）**：底座已经在了（迁移 0133、`POST /v0/voices`），但克隆那一段是照 MiniMax 的文档写的，**还没对着真的服务跑过**。要不要做这个功能还没有定（`docs/PRODUCT_DIRECTION.md` 第 9 节的“待定”），定了要做，打开开关之前按顺序做：
 
-1. 先试一次（会花钱：每个克隆出来的音色在第一次开口时收一次费，写这段时是 1.5 美元，另加念的字数）。准备一段 10 秒到 5 分钟、一个人说话、没有音乐的录音，在仓库根目录运行 `MINIMAX_API_KEY=... npm run voice:try -- ~/Desktop/me.m4a`。它会克隆、用这个音色念十句带情绪的话、把 mp3 存在录音旁边的 `me.m4a.clone/` 里，念完把音色从服务商那边删掉。想留着继续比较就加 `--keep`，以后用 `--forget <编号>` 删。
+1. 先试一次（会花钱：每个克隆出来的音色在第一次开口时收一次费，写这段时是 1.5 美元，另加念的字数）。准备一段 10 秒到 5 分钟、一个人说话、没有音乐的录音，在仓库根目录运行 `MINIMAX_API_KEY=... npm run voice:try -- ~/Desktop/me.m4a`。它会克隆、用这个音色念十句带情绪的话、把 mp3 存在录音旁边的 `me.m4a.clone/` 里，念完把音色从服务商那边删掉。想留着继续比较就加 `--keep`，以后用 `--forget <编号>` 删。它会删两次，第二次应当打印 `deleting it a second time is taken as done, as it should be`；打印的是别的错误码，就把它写进 `backend/src/chat/voices.ts` 的 `NO_SUCH_VOICE`，不然没做成的音色会每小时重试、一直删不掉。
 2. 看它打印的内容：克隆有没有成功。文档里有一个"没有克隆权限，请检查账号认证"的错误（2038），包月套餐能不能克隆要以这一步为准。
 3. 听一下像不像、情绪对不对。现在只接了 MiniMax；盲听榜上有比它更像的（字节 Seed TTS、阿里 Qwen-Audio、Fish Audio），换服务商要再写一个适配。
-4. 想清楚谁付这 1.5 美元：现在**没有记到主人头上，也没有进账本**。每人最多几个在 `companion_private.chat_quota.own_voices`（默认 2）；服务商账号能放的音色个数也有上限（MiniMax Starter 是 10 个）。
+4. 想清楚谁付这 1.5 美元：现在**没有记到主人头上，也没有进账本**。每人最多几个在 `companion_private.chat_quota.own_voices`（默认 2），30 天内最多做几个在 `own_voice_makes_per_month`（默认 3，删掉的也算，0.11.0 起）；平台当天花费到上限时不做新的；服务商账号能放的音色个数也有上限（MiniMax Starter 是 10 个）。
 5. 都没问题再到管理台打开 `VOICE_CLONE`。
 
-没删干净的音色：主人删除音色时，服务商那边删除失败的，会留在 `companion_private.owner_voices` 里，`status` 是 `REMOVED`。隔一阵看一眼 `select v.id, v.provider_voice, v.removed_at from companion_private.owner_voices v join public.owners o on o.id = v.owner_id where v.status = 'REMOVED' and o.status <> 'DELETED'`，用 `npm run voice:try -- --forget <provider_voice>` 在服务商那边删掉，再把这一行删了。**注销账号的音色不要手动删**：它们留着，等“数据处理”页决定删除那个账号以后，由服务器去删。
+没删干净的音色（0.11.0 起不用人管）：删除时服务商正好出错的，或者做的时候没等到回音的，留在 `companion_private.owner_voices` 里（`status` 是 `REMOVED`，或超过 10 分钟的 `CLONING`），API 服务器每小时再去删，和清空注销账号同一轮，所以 `ACCOUNT_PURGE_MINUTES` 不要设成 0；日志里 `closed_voice_failed` 是这次没删成。**已注销账号的音色照旧等“数据处理”页的决定**，不要手动删。
 
 **系统推送**：API 服务器每 5 秒看一次有没有要发的通知，经 Expo 的推送服务（`exp.host`）发出去，不需要密钥。管理后台的"系统推送"开关关着时什么都不发。两个可选的环境变量：`PUSH_SCHEDULER_SECONDS`（几秒看一次，`0` 是不发）；`EXPO_ACCESS_TOKEN`（只有在 Expo 项目里打开了"enhanced push security"才需要，用 `fly secrets set` 设）。发出约 15 分钟后再问 Expo 一次，苹果或谷歌有没有收下（每分钟看一次有没有要问的，24 小时后不再问）；结果在管理后台"系统"页。日志里只有 `Push request failed`、`Push refused by Expo`、`Push not delivered` 这类一行字，没有手机令牌和通知内容。`Push not delivered: InvalidCredentials` 是推送凭证不对或过期了，要前端重新配置。
 
 **注销账号的内容什么时候删**：由人在管理后台的“数据处理”页一个一个决定，程序不会自己挑账号删（见 `ADMIN_CONSOLE.md` 的“数据处理”）。决定了的，API 服务器每小时看一次（`ACCOUNT_PURGE_MINUTES`，默认 60，0 是不看），一批一批地清空；中途重启不要紧，下一轮接着删。同一次检查还会删掉满 7 天没有确认的导入，所以别把它设成 0。日志里每清空一个账号一行 `account_purged`（账号编号和各表行数，没有内容），失败是 `account_purge_failed`。
 
-图片文件要另外给它一个清理用的登录账号，才能从存储里删掉。没设也不影响服务器，文件留着等，除了上传的人自己，谁也打不开，数量在"数据处理"页。它和管理后台看图的审核账号是同一种，**可以直接用同一个**（怎么建见 `ADMIN_CONSOLE.md` 的"被举报帖子里的图片"），不能是 App 里的用户账号。从标准输入导入，密码不进命令历史：
+图片文件要另外给它一个清理用的登录账号，才能从存储里删掉（决定删除的账号的图片，和用户删聊天时没删成的图片，都靠它）。没设也不影响服务器，文件留着等，除了上传的人自己，谁也打不开，数量在"数据处理"页。它和管理后台看图的审核账号是同一种，**可以直接用同一个**（怎么建见 `ADMIN_CONSOLE.md` 的"被举报帖子里的图片"），不能是 App 里的用户账号。从标准输入导入，密码不进命令历史：
 
 ```sh
 fly secrets import -a companion-social-api
@@ -103,7 +138,7 @@ MEDIA_CLEANER={"url":"https://<项目>.supabase.co","key":"<publishable key>","e
 - 发给用户：不用另外放下载。API 服务器自己发出这个文件夹（`GET /connector-<版本>.tgz`），新 App（[#317](https://github.com/Szitii/011120/pull/317)）显示的那条 `npx` 指令会从这个地址下载并运行，用户电脑上只要有 Node.js 24。现在的 App 显示的还是要先有一份仓库的旧指令。连接器更新后，用户要从 App 里重新复制一次指令。
 - 改了 `backend/src/chat/safety.ts` 或它用到的文件，要运行一次 `node connectors/copy-platform.mjs`，把连接器里那份副本更新掉，不然 `npm run check` 不过。
 
-**API 服务器认得的可选环境变量**（用 `fly secrets set` 设；定时的那些平时都不用设，要停用某个功能请关管理后台的开关）：
+**API 服务器认得的可选环境变量**（用 `fly secrets set` 设；定时的那些平时都不用设，要停用某个功能请关管理后台的开关）。管理后台自己的变量见 `ADMIN_CONSOLE.md`：
 
 | 变量 | 不设时 | 做什么 |
 |---|---|---|
@@ -116,7 +151,7 @@ MEDIA_CLEANER={"url":"https://<项目>.supabase.co","key":"<publishable key>","e
 | `LIFE_SCHEDULER_MINUTES` | 10 | 多久查一次该写"自己的生活"的 |
 | `ACCOUNT_PURGE_MINUTES` | 60 | 多久看一次决定了要删的注销账号，和满 7 天没有确认的导入；0 是两样都不看 |
 | `PUSH_SCHEDULER_SECONDS` | 5（秒） | 多久发一次排队的系统推送 |
-| `MEDIA_CLEANER` | 注销账号的图片文件留着等 | 清理用的登录账号，见上面 |
+| `MEDIA_CLEANER` | 注销账号的图片、没删成的聊天图片留着等 | 清理用的登录账号，见上面 |
 | `MIN_APP_VERSION` | 不提示 | 比它旧的 App 先看到更新页，见"版本号" |
 | `EXPO_ACCESS_TOKEN` | 不带 | 见"系统推送" |
 | `CHAT_MODELS_FILE`、`VOICES_FILE` | 镜像里的清单 | 换一份模型或音色清单 |
@@ -134,6 +169,40 @@ MEDIA_CLEANER={"url":"https://<项目>.supabase.co","key":"<publishable key>","e
 | 别的数据库错误 | 出错的那个迁移整个没生效。把"执行迁移："后面的名字和错误交给开发，改好再运行一次同一条命令，它会从没执行的那个接着来。开发只能改出错的这一个和它后面的；前面已经执行过的不能再改，要改就写新的 |
 | `fly` 的英文报错，在"执行了 … 个迁移"或"没有新的迁移"之后 | 打开 `https://companion-social-api.fly.dev/healthz`：还是旧的版本号，就是新服务器没有换上去，旧的还在跑，**不用退回**。看 `fly logs -a companion-social-api`，把错误交给开发，改好再运行一次同一条命令 |
 | 线上没有回答"新版本号、数据库 UP" | 这时服务器可能已经换了。看 `fly logs -a companion-social-api`；用户那边不正常就先[退回上一个版本](#退回上一个版本) |
+| 新版本已经在线上了，但标签没有推到 GitHub | 部署是成功的，不用重来。网络好了以后运行它给的那一条 `git push`（再部署一次也会补推）。补上之前，自动检查还以为线上是更早的版本 |
+
+## 部署 0.11.0
+
+写好了，还没有部署。迁移 0149–0158（没有 0157），前八个在灌了 200 万条消息的库上一共约 1.5 秒；后来给账本加的一列要把账本扫一遍，300 万行不到半秒；旧服务器在新结构上能跑（`upgrade-path.sh` 通过）。没有新的服务器环境变量（管理后台可以多设一个 `ADMIN_TEAM_OWNERS`，“漏斗”页就不算你们自己的账号，见 `ADMIN_CONSOLE.md`），没有新开关，不删、不改用户的数据。有什么变化见 `docs/FRONTEND_HANDOFF.md` 第 0.3 节。**没有调用过真的模型、语音和推送服务，没有在真手机上试过**。都做完以后把这一节删掉。
+
+**次序不能反：API 服务器（它执行迁移）→ 管理后台 → App。** 中间那一会儿，旧后台在新数据库上照常能用；先上新后台的话，“危机提醒”“用户”“图片”“日志”几页打不开。
+
+**部署以前**：
+
+1. 用真的备份演练一次（见上面“有新迁移时”）。
+2. 创始人看一眼隐私政策要不要改，三件事：服务器开始保存手机的时区；开始保存哪些会话设了免打扰（只有编号，跟着推送登记走，退出登录就删）；写日记时，平台模型会收到上一篇日记的前 200 字。法律文本没有改。
+
+**当天看**：
+
+1. `/healthz` 有 `"signIn":"UP"` 和 `"model":"UP"`。`signIn` 是 `DOWN` 而登录正常，说明登录服务的健康检查和文档写的不一样，告诉开发；它不影响机器接请求，只会让自动检查报警。
+2. 管理后台第一次打开，**以前所有的危机提醒都算“没处理”**，每一页顶上有红字：逐个看过，联系需要联系的，再点“已处理”。
+3. “客服对话”的“等回复”可能一下子变多：以前被系统通知挤出去的人回来了，这是对的。
+4. 后台“徽章”页的“结婚了”变成下架，等 App 有结婚入口再打开。“提示词”页的“什么时候设提醒”要是改过，把里面“一次最多设一个”手工改成“要提醒几件事就写几行”；没改过的自动用新的。
+5. 换 Supabase 套餐时，给后台设数据库和图片存储的上限（`ADMIN_CONSOLE.md` 的“系统”那一行）。
+6. 管理后台和网页版的镜像这次写死了 Tailscale 和 Node 的版本，本机没有 Docker，没有构建过：第一次构建看一眼。
+7. 部署前的那次备份在建表之前，不会记进“最近一次备份”，当天 20:00 那次起才有。然后在维护者电脑上更新 `~/GE/011120`，运行一次 `setup-mac.sh --check`。
+
+这一次停掉的还是旧服务器，仍会掐断手上的请求；从下一次部署起才是先做完再退出。
+
+**过几天**：
+
+1. 看“花费”页每个模型的缓存命中率：模拟算出来是 77%–88%（`CHAT_MODELS.md`），线上没有量过。低很多就告诉开发。
+2. 有真的 DeepSeek Key 时核对一次：内容被拒时返回的是不是 400 加 `Content Exists Risk`。
+3. 有哪家的真 Key，就用 App 0.11.0 的“自带 Key”各连一次、各聊一句：六家的默认模型名换过，大多默认会先思考。
+4. 用自己 Agent 的人，要从 App 里重新复制一次指令，换上新的连接器。点赞不用换也好了。
+5. 看一眼线上 `social_feed_items`、`life_events` 两张表有没有行。没有的话，下一版可以删 `/v0/world-items`、`/v0/life-continuity`。
+6. 发 App 0.11.0 以前，在真机上走一遍 `docs/FRONTEND_BACKEND_HANDOFF.md` 第 1.3 节。
+7. 仓库所有者：打开 Dependabot（["GitHub 上的规矩"](#github-上的规矩)第 6 步）。
 
 ## 0.10.0 上线以后
 
@@ -141,10 +210,10 @@ MEDIA_CLEANER={"url":"https://<项目>.supabase.co","key":"<publishable key>","e
 
 **还要做的**：
 
-1. 用 App 登录，和家机聊一句，收到回复。新建一个家机（要写几句人设，只有名字的不会先开口）、点开和它的私聊，过几秒它自己说第一句。
+1. 用 App 登录，和家机聊一句，收到回复。新建一个家机（0.11.0 以前要写几句人设，只有名字的不会先开口）、点开和它的私聊，过几秒它自己说第一句。
 2. 管理后台"新图片"页：第一次打开，已经公开的图都在里面，从头看一遍。看不到图是因为还没有审核账号，照 `ADMIN_CONSOLE.md` 的"被举报帖子里的图片"设一个。
 3. 头两三天每天看一眼"花费"和"App 崩溃"：家机现在每次回复带的聊天比以前多，记忆也记得更勤，花费会变，变多少还没有真实数字。"App 崩溃"现在只有服务器自己的错误，App 的要等新 App 发出去才报得上来。花费太多就先把"花费"页的每天上限调低，再找开发调 `companion_private.chat_quota` 里的数，不用发版。
-4. 把新的 App（0.10.0，2026-12-25 已合并）发出去。
+4. 把新的 App 发出去（0.10.0 已合并；0.11.0 合并以后就发 0.11.0）。
 5. 可以过几天再做的，按要紧的顺序：把 GitHub 的流程文件推上去，再照["GitHub 上的规矩"](#github-上的规矩)核对仓库的设置（要仓库所有者）；备份再放一份到别处；[网页版](#网页版)；设 `MEDIA_CLEANER`；图片的备份；[安装包](#安装包)；找一个有真的 OpenClaw 的人，用 App 里那条指令从头接一次；照 `CONNECT_AI_APPS.md` 用 Claude 和 ChatGPT 各真连一次。
 
 **连接密钥到期的家机会停止回复。** 以前到期后由平台模型接着回，0.10.0 起不再接手，要等主人在"接入方式"里重新生成密钥，或者断开连接。2026-12-24 以前的 App 只显示"这条回复没发出来，可以重试"，重试没有用；之后的会说明原因，提前 7 天提醒要等 #317。退回旧服务器也不会变回来，因为这条规则在数据库里。查有哪些已经到期或 7 天内到期（只读），先告诉这些主人：
@@ -183,7 +252,7 @@ cd ~/GE/011120 && bash backend/scripts/rollback.sh
 
 **它只换代码，不撤销迁移**，数据库留在新的结构上：
 
-- 退一个版本能用：迁移不许删改旧代码还在用的东西（见上面"新迁移"），`bash scripts/ci/upgrade-path.sh` 会拿线上那一版的服务器在新结构上跑一遍（流程文件推上 GitHub 之前，要自己跑）。从 0.10.0 退回 0.8.0 也这样跑过。
+- 退一个版本能用：迁移不许删改旧代码还在用的东西（见上面"新迁移"），`bash scripts/ci/upgrade-path.sh` 会拿线上那一版的服务器在新结构上跑一遍（流程文件推上 GitHub 之前，要自己跑）。从 0.11.0 退回 0.10.1 也这样跑过；部署 0.11.0 以后不能退回 0.9 或更早。
 - 退更多版本不保证，先在试用环境试。
 - 坏的是迁移本身（数据被改错了）：不要急着恢复备份，那会丢掉备份之后所有人的新数据。先退代码止住，再把部署前那份备份恢复到本机，找出被改坏的行，写一个新的迁移改回来。
 
@@ -233,6 +302,8 @@ cd ~/GE/011120 && bash backend/scripts/rollback.sh
 
 第一个安装包装上以后要看：图标和启动图、权限弹窗的中文说明、提醒到点会不会响、断网重开、故意触发一次程序错误后重新打开（要是没人接住的 JavaScript 错误，管理后台"App 崩溃"里应该出现；系统直接关掉 App 的那种报不上来）。系统推送另外还要有推送凭证，再打开后台的"系统推送"。这些在电脑上验不了。
 
+第一次打出包以后，把随包进去的原生库补进许可：iOS 看 `Podfile.lock`（SDWebImage、libavif、dav1d），安卓看 Gradle 的依赖清单（Glide）。`licences.json` 现在只有 npm 的包。安卓申请了 `SCHEDULE_EXACT_ALARM`（让提醒准时响），上架前到 Google Play 的政策页核对一次能不能用。
+
 图标和启动图是临时画的，换法在 `frontend/assets/brand/README.md`。
 
 ## 试用环境
@@ -255,16 +326,19 @@ cd ~/GE/011120 && bash backend/scripts/rollback.sh
 
 ## 出事了怎么知道
 
-- **服务器挂了、连不上数据库**：**流程文件还没推上 GitHub，现在不会自动问**（见["GitHub 上的规矩"](#github-上的规矩)），先自己打开 `/healthz` 看。推上去以后：`.github/workflows/uptime.yml` 每 15 分钟问一次 `/healthz`，连着 5 次（约 4 分钟）没有好好回答，这次运行就失败，GitHub 给**最后改过那行 `cron` 的人**发邮件（在 GitHub 的 Settings → Notifications → Actions 里要开着）。手动问一次：Actions 页 → uptime → Run workflow。它的局限：GitHub 忙的时候会晚、偶尔会漏；仓库 60 天没有提交，定时会被自动关掉；只有合并进 main 才生效；仓库改成私有后每月要用掉约 3000 分钟，会超出免费额度。要更快、能打电话的，另外用一个外部监控盯同一个地址，两样不冲突。
+- **服务器挂了、数据库连不上或者只读、登录服务不回答、平台模型不回答**：**流程文件还没推上 GitHub，现在不会自动问**（见["GitHub 上的规矩"](#github-上的规矩)），先自己打开 `/healthz` 看。推上去以后：`.github/workflows/uptime.yml` 每 15 分钟问一次 `/healthz`，连着 5 次（约 4 分钟）没有好好回答，这次运行就失败，GitHub 给**最后改过那行 `cron` 的人**发邮件（在 GitHub 的 Settings → Notifications → Actions 里要开着）。手动问一次：Actions 页 → uptime → Run workflow。它的局限：GitHub 忙的时候会晚、偶尔会漏；仓库 60 天没有提交，定时会被自动关掉；只有合并进 main 才生效；仓库改成私有后每月要用掉约 3000 分钟，会超出免费额度。要更快、能打电话的，另外用一个外部监控盯同一个地址，两样不冲突。
 - **App 出错、接口出错、后台任务失败**：管理后台"App 崩溃"页，要人去看，发版后头两天每天看一眼。App 自己的出错要新 App（[#317](https://github.com/Szitii/011120/pull/317)）发出去才会报上来。手机系统直接关掉 App 的（内存不够、原生代码崩溃、卡死）不在这一页，要看 App Store Connect 和 Play 管理中心。
 - **备份没做成**：维护者电脑上弹通知，`~/GE/011120-backups/daily.log` 有原因。
+- **备份停了**（电脑一直没开、定时任务没了，这时没有通知）：每次备份成功都会在数据库里记一笔，满两天没有新的，主管打开管理后台任何一页，顶上都有一行红字。在维护者电脑上运行 `setup-mac.sh --check` 也会说。
 - **要自己去看的**，每周一次：数据库快满（管理后台"系统"页有进度条，免费版 500 MB）、流量和存储用量（Supabase 后台 Usage）、模型厂商欠费（管理后台"模型与额度"页有余额）。
 
 ## 出事了先看哪里
 
-1. 打开 `https://companion-social-api.fly.dev/healthz`。没有回答：`fly status -a companion-social-api` 看机器，`fly logs` 看原因。`"database":"DOWN"`：看 Supabase 后台这个项目是不是暂停了、超了用量，和 status.supabase.com。
+1. 打开 `https://companion-social-api.fly.dev/healthz`。没有回答：`fly status -a companion-social-api` 看机器，`fly logs` 看原因。`"database":"DOWN"`：看 Supabase 后台这个项目是不是暂停了、超了用量，和 status.supabase.com。`"database":"READ_ONLY"`：数据库能读不能写，多半是空间满了；用户还能打开 App 看聊天，发消息、改设置、导出都会提示暂时不可用。到 Supabase 后台升级或清出空间，恢复以后不用重启。
 2. 刚部署过，并且 `/healthz` 回答的已经是新的版本号（或者部署脚本说了"部署完成"）：先[退回上一个版本](#退回上一个版本)，再找原因。回答的还是旧版本号：新版本没有换上去，不用退，看部署脚本停在哪一句。
-3. `/healthz` 是好的，但所有人都登录不了：Supabase 的登录服务出了问题（`/healthz` 不查它），看 status.supabase.com。
+3. `"signIn":"DOWN"`：服务器问不到 Supabase 的登录服务（最多每 30 秒问一次），这时每个请求都回 503。看 status.supabase.com；那边正常，就查 Fly 里的 `SUPABASE_URL` 和 `SUPABASE_PUBLISHABLE_KEY` 是不是填错了、旧钥匙是不是停用了。钥匙不对时用户不会被踢下线，改对就恢复。
+4. `"model":"DOWN"`：平台模型的厂商连着三次没有好好回答，用户发消息会显示没回成。`fly logs -a companion-social-api` 搜 `fault`：`HTTP_401` 是 Key 失效，`HTTP_402` 是没钱了，`HTTP_429` 是限流，5xx、`TIMEOUT`、`NETWORK` 是厂商那边的事。换 Key、换模型在管理后台"模型与额度"页。要有人再聊一句、答好了，才变回 `UP`。
+5. `/healthz` 都是好的，但所有人都用不了，或者用户报来一个编号：`fly logs -a companion-social-api`，搜 `api_error`。接口每回一次 500 或 503 有一行（功能自己说用不了的没有，比如 `VOICE_UNAVAILABLE`、`WEATHER_UNAVAILABLE`）；数据库因为约束或缺授权而拒绝的 400、403 也有（多半是迁移漏改了什么）。`traceId` 是给用户的编号，`route` 是哪个接口，`kind`、`code`、`sqlState`、`message` 是原因，`at` 是出错的数据库函数或代码位置。同一个原因的 503 每分钟最多写 20 行，`leftOut` 是上一分钟少写了几行。常见的 `sqlState`：`57014` 一条语句超过 10 秒，`42883` 函数不存在，`42501` 没有授权，`25006` 数据库只读，`53300` 连接数超了；没有 `sqlState` 而 `message` 是 `timeout exceeded when trying to connect`，是我们自己的连接池等满了 5 秒。
 
 ## 备份和恢复
 
@@ -460,7 +534,7 @@ fly ssh console -a companion-social-api -C 'node -p new(URL)(process.env.DATABAS
 2. `ADMIN_DB='<新项目的管理员连接串>' bash backend/scripts/migrate.sh --from-zero`：按顺序执行全部迁移，任何一个出错就停。不要执行 `backend/db-tests/` 里的文件。（要把备份恢复进去时跳过这一步，见"真的恢复"。）
 3. 建 `companion_api_login`（见上），`grant companion_api to companion_api_login`。
 4. `fly apps create companion-social-api`，`fly secrets import`（从标准输入读，密码不出现在命令里；连接串的末尾照"连数据库的这一段要加密"），`fly deploy --ha=false`。
-5. 检查：`/healthz` 返回 `{"ok":true,"mode":"supabase-auth","version":"…","database":"UP"}`；不带登录调用接口返回 401。
+5. 检查：`/healthz` 返回 `{"ok":true,"mode":"supabase-auth","version":"…","database":"UP","signIn":"UP","model":"UP"}`；不带登录调用接口返回 401。
 
 ## GitHub 上的规矩
 
@@ -468,12 +542,12 @@ fly ssh console -a companion-social-api -C 'node -p new(URL)(process.env.DATABAS
 
 | 检查 | 查什么 |
 |---|---|
-| `app-ui` | 在真的 Chrome 里把 App 点一遍（62 条流程，`frontend/e2e/`）：先对着扮演的接口，再把其中 11 条对着真的开发接口和数据库跑；网页版的镜像能不能构建 |
-| `domain` | 后端、连接器和前端的类型、测试、接口说明；依赖的已知漏洞（App 的只拦高危以上，放行名单和原因在 `scripts/ci/audit-app.mjs`）；iOS、Android、网页三种打包 |
+| `app-ui` | 在真的 Chrome 里把 App 点一遍（167 条流程，`frontend/e2e/`）：先对着扮演的接口，再把其中 12 条对着真的开发接口和数据库跑；网页版的镜像能不能构建 |
+| `domain` | 后端、连接器和前端的类型、测试、接口说明；依赖的已知漏洞（App 的只拦高危以上，放行名单和原因在 `scripts/ci/audit-app.mjs`）；App 依赖的许可（换了依赖先跑 `npm run licences --prefix frontend`，把 `frontend/src/settings/licences.json` 一起提交）；iOS、Android、网页三种打包 |
 | `secrets` | 文件和这个 PR 的每个提交里有没有像密钥的东西 |
 | `image` | 两个服务器镜像能不能构建、启动时缺不缺文件 |
-| `postgres-contract` | 从零执行全部迁移，权限契约，数据库测试 |
-| `postgres-upgrade` | 从线上那一版（最新的版本标签）开始，在有数据的库上执行之后的全部新迁移，合并了还没上线的也算；那一版的服务器在新结构上还能不能用；结构和从零建的一不一样。改动或删掉已经上线的迁移会在这里失败：写一个新的。合并了还没上线的可以改，改完本地的开发库和试用环境要重建。**只要 `migrate.sh` 在线上跑过，就算那次部署后来没成功、还没有版本标签，也不能再改**：线上只认文件名，改了不会再执行，也不会提醒 |
+| `postgres-contract` | 从零执行全部迁移；每个函数、每张表的权限；拿别人的编号调用每个函数；数据库测试，和测试里的真实回答对不对得上 OpenAPI；`backend/supabase/current/` 是不是最新 |
+| `postgres-upgrade` | 从线上那一版（最新的版本标签）开始，在有数据的库上执行之后的全部新迁移，合并了还没上线的也算；那一版的服务器在新结构上还能不能用；停在任意两个迁移中间时，有没有函数用到后面才有的函数；结构和从零建的一不一样。改动或删掉已经上线的迁移会在这里失败：写一个新的。合并了还没上线的可以改，改完本地的开发库和试用环境要重建。**只要 `migrate.sh` 在线上跑过，就算那次部署后来没成功、还没有版本标签，也不能再改**：线上只认文件名，改了不会再执行，也不会提醒 |
 | `backup-restore` | 备份、加密、清理和整个恢复，用编的数据；迁移碰上正被占着的表时会不会停下 |
 
 要让检查红着的 PR 合并不了，靠分支保护。只有仓库所有者（Szitii）能设，两分钟。**现在只能把 `domain` 和 `postgres-contract` 设成必须**：别的几项还没推上来，设了就永远等不到结果，所有 PR 都合并不了。推上来、在某个 PR 上跑过一次以后，再加后面几项：
@@ -484,6 +558,7 @@ fly ssh console -a companion-social-api -C 'node -p new(URL)(process.env.DATABAS
    `app-ui` 和 `backup-restore` 刚加上，还没有在 GitHub 上跑过，先不设成必须；跑稳了再加。
 4. 勾 **Do not allow bypassing the above settings**，Create。
 5. 顺手：Settings → Advanced Security（以前叫 Code security）→ Secret Protection 和 **Push protection** 都打开。公开仓库免费，像密钥的东西推都推不上来。
+6. 同一页 → **Dependabot alerts** 和 **Dependabot security updates** 都打开，也免费。依赖出了新的漏洞时，GitHub 会发提醒并自己开一个修它的 PR，不用等到有人改代码。
 
 用命令做 1–4（要用所有者的账号登录 `gh`；流程文件推上来、跑过以后，在 `contexts` 里加上 `"secrets", "image", "postgres-upgrade"` 再运行一次）：
 
@@ -499,11 +574,13 @@ JSON
 
 `.github/CODEOWNERS` 写着哪个目录归谁：PR 动到对方的目录时，GitHub 自动请对方看。
 
-服务器镜像用的 Node 固定在一个版本（`Dockerfile` 和 `Dockerfile.admin` 的第一行 `FROM`）：隔一两个月，或者 Node 发安全更新时，两个文件一起改大。
+**依赖的新版本**：`.github/dependabot.yml` 合并进 main 以后，GitHub 每周看一次，有新版本就开 PR：根目录的 npm 包一个，镜像的每样一个。App 的包要跟着 Expo 一起升，所以只开修漏洞的。照平常的 PR 看，检查绿了再合并；`pg`、Claude SDK 和历法库的版本由测试锁着，要在那个 PR 里一起改 `backend/test/persistence-contract.test.ts`。
+
+三个镜像用的版本都写死，同一个提交构建两次才是同一个东西：Node 在 `Dockerfile`、`Dockerfile.admin` 和 `Dockerfile.web`（两处），要一起改，测试会查；Tailscale 在 `Dockerfile.admin`。Node 只自动开小版本的 PR，换大版本由人决定。
 
 ## 说明
 
 - 机器设为永不休眠：聊天回复在请求返回之后才在后台生成，休眠会把它掐断。
-- 现在只开一台。代码可以多台同时跑：谁来写一条回复、一篇日记、发一条推送，都由数据库里的"认领"决定，两台不会写两遍（每次部署新旧两台就并排跑一小会儿）。要抗住一台机器出故障，`fly scale count 2 -a companion-social-api` 再开一台（每月多几美元）。每台服务器最多用 7 条数据库连接，因为 Supabase 的 Session pooler 默认给一个登录最多 15 条，两台正好放得下；要开第三台，先在 Supabase 后台把 Pool Size 调大。只存在单台机器内存里的东西有：每个主人 10 分钟 10 次的"测试连接"限制、本地 Agent 同一时间一个长轮询的限制、请求太多时的限流、天气和音色试听的缓存；两台时这些各算各的，不影响正确性。
+- 现在只开一台。代码可以多台同时跑：谁来写一条回复、一篇日记、发一条推送，都由数据库里的"认领"决定，两台不会写两遍（每次部署新旧两台就并排跑一小会儿）。要抗住一台机器出故障，**先**在 Supabase 后台把连接池的 Pool Size 调到 30，**再** `fly scale count 2 -a companion-social-api`（每月多几美元）。次序不能反：每台服务器最多用 7 条数据库连接，Supabase 的 Session pooler 默认给一个登录最多 15 条，而每次部署新旧并排，两台会有一会儿是四台、最多 28 条。不够时新机器连不上数据库，部署会失败，用户会看到"服务暂时不可用"。以后每多一台，Pool Size 再加 14。只存在单台机器内存里的东西有：每个主人 10 分钟 10 次的"测试连接"限制、本地 Agent 同一时间一个长轮询的限制、请求太多时的限流、天气和音色试听的缓存；两台时这些各算各的，不影响正确性。
 - Supabase 把 pgcrypto 装在 `extensions` schema，迁移里不要写 `public.digest`，用内置的 `sha256(convert_to(x,'UTF8'))`。本地测试环境（`backend/db-tests/bootstrap.sql`）也照这样装，写错会在测试里报错。
-- 重新部署时正在生成的回复：服务器收到停止信号后不再接新请求，把正在写的回复写完再退出，最多等 60 秒（`fly.toml` 的 `kill_timeout`）。没有回复在写时马上退出，部署时间不变。60 秒还没写完的那条不会丢：两分钟后 App 再取这个会话时，由新服务器重新生成。
+- 重新部署时手上的事：服务器收到停止信号后不再接新请求，定时任务也不再开始新的；正在回答的请求（问的人已经断开的也算）、正在写的回复、提醒、日记、动态和推送都先做完、存好再退出，最多等 50 秒（`fly.toml` 的 `kill_timeout` 是 60 秒，留 10 秒收尾）。平时几秒就退出；有本地 Agent 在等消息时最多多等 20 秒。日志里留一行 `Mobile API going down …`，写着有没有全做完、用了多久。没做完的回复不会丢：两分钟后 App 再取这个会话时，由新服务器重新生成。

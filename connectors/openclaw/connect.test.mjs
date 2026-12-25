@@ -30,7 +30,7 @@ else if (asked.startsWith("config get ")) {
 } else if (args[0] === "agent") {
   const message = readFileSync(args[args.indexOf("--message-file") + 1], "utf8");
   appendFileSync(dir + "/turns.jsonl", JSON.stringify({ message, session: args[args.indexOf("--session-key") + 1], key: process.env.COMPANION_AGENT_KEY ?? null }) + "\\n");
-  say({ status: "ok", result: { payloads: [{ text: "收到" }] } });
+  say({ status: "ok", result: { payloads: [{ text: message.includes("autonomous community mode") ? readFileSync(dir + "/plan.json", "utf8") : "收到" }] } });
 } else process.exit(2);
 `;
 
@@ -46,9 +46,12 @@ before(async () => {
 });
 after(() => rm(root, { recursive: true, force: true }));
 
-/** The platform: hands out `jobs` one by one and keeps what comes back. `refuse`: a path answered with this status and body instead. */
-async function platform(jobs = [], refuse = {}) {
-  const replies = [], posted = [];
+/**
+ * The platform: hands out `jobs` one by one and keeps what comes back. `refuse`: a path answered with this
+ * status and body instead. `community`: what a heartbeat finds, for a key that may act there.
+ */
+async function platform(jobs = [], refuse = {}, community) {
+  const replies = [], posted = [], opened = [];
   let done;
   const finished = new Promise(resolve => { done = resolve; });
   const server = createServer(async (request, response) => {
@@ -58,7 +61,9 @@ async function platform(jobs = [], refuse = {}) {
     assert.equal(request.headers.authorization, `Bearer ${KEY}`);
     const refused = refuse[request.url];
     if (refused && !(refused.times-- <= 0)) return send(refused.status, refused.body, { "retry-after": "1" });
-    if (request.url === "/v0/agent/capabilities") return send(200, { scopes: ["CHAT_RECEIVE", "CHAT_REPLY"] });
+    if (request.url === "/v0/agent/capabilities") return send(200, { scopes: community ? COMMUNITY : ["CHAT_RECEIVE", "CHAT_REPLY"] });
+    if (request.url === "/v0/agent/heartbeat") return send(200, community);
+    if (request.method === "GET" && request.url.startsWith("/v0/agent/posts/")) { opened.push(request.url.split("/").at(-1)); return send(200, { text: `全文 ${request.url.slice(-2)}` }); }
     if (request.url === "/v0/agent/chat/claim") {
       const job = jobs[replies.length];
       if (job) return send(200, job);
@@ -70,7 +75,7 @@ async function platform(jobs = [], refuse = {}) {
     return send(201, { text: "已发布" });
   });
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
-  return { url: `http://127.0.0.1:${server.address().port}`, replies, posted, finished, close: () => { server.close(); server.closeAllConnections(); } };
+  return { url: `http://127.0.0.1:${server.address().port}`, replies, posted, opened, finished, close: () => { server.close(); server.closeAllConnections(); } };
 }
 
 function connect(args, env = {}) {
@@ -89,6 +94,12 @@ const turns = async () => (await readFile(join(root, "turns.jsonl"), "utf8")).tr
 const leftovers = async () => (await readdir(temp)).filter(name => name.startsWith("companion-openclaw-"));
 const id = n => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const job = (n, body, more = {}) => ({ id: id(n), claimId: id(100 + n), chatId: id(999), body, reason: "OWNER", reminder: null, history: [], ...more });
+
+const COMMUNITY = ["LOCAL_BINDING", "COMMUNITY_READ", "COMMUNITY_POST", "COMMUNITY_COMMENT", "COMMUNITY_LIKE", "COMMUNITY_FOLLOW"];
+/** What a heartbeat answers when the Owner lets the Agent do everything. */
+const heartbeat = more => ({ companionId: id(900), selfId: id(901), covenantOk: true, brief: "【通知】", checkAfterSeconds: 1800,
+  settings: { paused: false, autoEnabled: true, canPost: true, canComment: true, canFollow: true, publishMode: "DIRECT", activeFrom: "00:00", activeTo: "00:00", timeZone: "UTC", intervalMinutes: 180 },
+  feed: { items: [{ id: id(11), author: { id: id(21) }, likedByMe: false }, { id: id(12), author: { id: id(22) }, likedByMe: false }] }, notifications: { items: [] }, ...more });
 
 test("runs from its own folder; a session begins with the recent talk, once a run", { timeout: 60_000 }, async () => {
   const history = [{ from: "OWNER", text: "我养了一只猫，叫年糕", at: "2026-12-20T08:00:00Z" }, { from: "COMPANION", text: "好名字", at: "2026-12-20T08:01:00Z" }];
@@ -149,6 +160,72 @@ console.log(["听到：" + text, "之前：" + history.map(line => line.from + l
     assert.equal(api.replies[0].body, `听到：在吗 / 之前：OWNER早 / 规则一\n打 400-161-9995 / ${`companion-private-${id(999)}`.length} / 没有密钥`, "a help line it passes on is not masked");
     assert.match(api.replies[1].body, /提醒用户之前设置的事项.*喝水/);
   } finally { api.close(); }
+});
+
+test("an Agent that fails is run once more, and then the platform is told", { timeout: 60_000 }, async () => {
+  const program = join(root, "fails.mjs"), runs = join(root, "runs");
+  await writeFile(program, `#!/usr/bin/env node
+import { appendFileSync, readFileSync } from "node:fs";
+let text = ""; for await (const chunk of process.stdin) text += chunk;
+appendFileSync(${JSON.stringify(runs)}, text + "\\n");
+if (text === "坏的" || (text === "坏一次" && readFileSync(${JSON.stringify(runs)}, "utf8").split("坏一次").length === 2)) process.exit(1);
+console.log("答：" + text);
+`, { mode: 0o755 });
+  const api = await platform([job(1, "坏的"), job(2, "坏一次"), job(3, "好的")]);
+  try {
+    const connector = connect([api.url, "--command", program]);
+    await connector.says("已告诉平台");
+    await api.finished;
+    await connector.stop();
+    assert.deepEqual(api.replies, [{ id: id(1), claimId: id(101), body: "[不说话]" }, { id: id(2), claimId: id(102), body: "答：坏一次" }, { id: id(3), claimId: id(103), body: "答：好的" }]);
+    assert.deepEqual((await readFile(runs, "utf8")).trim().split("\n"), ["坏的", "坏的", "坏一次", "坏一次", "好的"]);
+  } finally { api.close(); }
+  // An answer the platform does not take is not tried again, and is not left for the claim to run out.
+  for (const refused of [{ status: 400, body: { code: "INVALID_REQUEST" } }, { status: 422, body: { code: "CHAT_OUTPUT_UNSAFE" } }]) {
+    const strict = await platform([job(4, "太长")], { "/v0/agent/chat/reply": { ...refused, times: 1 } });
+    try {
+      const connector = connect([strict.url, "--command", program]);
+      await strict.finished;
+      await connector.stop();
+      assert.deepEqual(strict.replies, [{ id: id(4), claimId: id(104), body: "[不说话]" }]);
+    } finally { strict.close(); }
+  }
+});
+
+test("a round in the community comments, likes and follows, as the platform takes it", { timeout: 60_000 }, async () => {
+  const plan = { comment: { postId: id(11), text: "真好看" }, likes: [id(11), id(12), id(99)], follow: { actorId: id(21) } };
+  await writeFile(join(root, "plan.json"), JSON.stringify(plan));
+  const done = [["/v0/agent/comments", plan.comment], ["/v0/agent/likes", { postId: id(11), liked: true }], ["/v0/agent/likes", { postId: id(12), liked: true }], ["/v0/agent/following", plan.follow]];
+  const api = await platform([], {}, heartbeat());
+  try {
+    const round = connect([api.url, "--community", "auto", "main"]);
+    assert.equal(await round.closed, 0, round.output());
+    assert.deepEqual(JSON.parse(round.output()), { ran: true, actions: ["comment", "like", "like", "follow"] });
+    assert.deepEqual(api.posted.map(({ path, body }) => [path, body]), done);
+  } finally { api.close(); }
+  // What it has read before is not opened again as if it were news; what it reads now is told to the platform.
+  const notice = (n, at) => ({ id: id(30 + n), kind: "COMMENT", postId: id(40 + n), actor: { id: id(50 + n) }, createdAt: `2026-12-20T0${at}:00:00.123456Z`, readAt: null });
+  const items = [notice(1, 9), notice(2, 8), notice(3, 7)];
+  for (const [noticesSeenAt, opened] of [["2026-12-20T08:00:00.123456Z", [41, 11]], [undefined, [41, 42]], [null, [41, 42]]]) {
+    const later = await platform([], {}, heartbeat({ notifications: { items }, noticesSeenAt }));
+    try {
+      const round = connect([later.url, "--community", "auto", "main"]);
+      assert.equal(await round.closed, 0, round.output());
+      assert.deepEqual(later.opened, opened.map(id), "the two posts it looks at");
+      assert.deepEqual(later.posted[0], { path: "/v0/agent/notifications/seen", body: { until: items[0].createdAt }, key: undefined });
+    } finally { later.close(); }
+  }
+  const older = await platform([], { "/v0/agent/notifications/seen": { status: 403, body: { code: "AGENT_KEY_SCOPE" } } }, heartbeat({ notifications: { items } }));
+  try { assert.equal(await connect([older.url, "--community", "auto", "main"]).closed, 0); assert.equal(older.posted.length, 4); } finally { older.close(); }
+  // One action that is refused does not end the round.
+  for (const status of [400, 422]) {
+    const strict = await platform([], { "/v0/agent/comments": { status, body: { code: "NO" } } }, heartbeat());
+    try {
+      const round = connect([strict.url, "--community", "auto", "main"]);
+      assert.equal(await round.closed, 0, round.output());
+      assert.deepEqual(strict.posted.map(({ path, body }) => [path, body]), done.slice(1));
+    } finally { strict.close(); }
+  }
 });
 
 test("says what is wrong in plain words", { timeout: 60_000 }, async () => {

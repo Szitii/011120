@@ -223,7 +223,8 @@ export interface ChatMessage {
   /**
    * FAILED only. UNAVAILABLE: no model can answer yet ("coming soon"). DISABLED: the platform switched
    * its models off for now, or its daily spending cap is reached. QUOTA: today's free replies are used up
-   * (this Companion's, or those of all the Owner's Companions together). ERROR: something went wrong.
+   * (this Companion's, or those of all the Owner's Companions together); in a group where nobody had to
+   * answer, one Companion says so for all, and may still answer when asked by name or tried again. ERROR: something went wrong.
    */
   failure: "UNAVAILABLE" | "DISABLED" | "QUOTA" | "ERROR" | null;
   /**
@@ -232,7 +233,12 @@ export interface ChatMessage {
    * own side instead of trying again. null (or missing, from an older server) for any other failure.
    */
   connectionFailure?: ConnectionFailure | null;
-  /** true when POST .../retry may be used (failure ERROR). A BLOCKED reply is final. */
+  /**
+   * true when POST .../retry may be used. Go by this field, not by `failure`: from 0.11.0 it is also
+   * true for QUOTA and DISABLED, so a message left unanswered can be answered once there is budget
+   * again, and for UNAVAILABLE. False once an agent of the Owner's was connected or disconnected since:
+   * who was to answer is not who answers now. A BLOCKED reply is final.
+   */
   retryable: boolean;
   sentAt: string;
   /**
@@ -250,7 +256,8 @@ export interface ChatMessage {
   /**
    * A reminder the Companion set in this reply (the Owner asked "明天 8 点叫我"): show a small line
    * under the message, like "⏰ 明天 08:00 提醒：叫主人起床". null for every other message. What the
-   * Companion says is not proof that a reminder exists; this field is.
+   * Companion says is not proof that a reminder exists; this field is. Several set in one reply: the
+   * soonest (GET .../reminders has them all). One that could not be set is said in a message after the reply (from 0.11.0).
    * Always sent; optional here so app code written before it still compiles.
    */
   reminder?: ChatReminder | null;
@@ -396,7 +403,7 @@ export type HomeChange =
 export interface HomeWeek {
   from: string;
   to: string;
-  /** What the Owner said in the one-to-one chat, and on how many days. */
+  /** How many messages the Owner wrote in the one-to-one chat (no taps on 互动, nothing recalled), and on how many days they wrote or tapped. */
   ownerMessages: number;
   chatDays: number;
   diaryEntries: number;
@@ -464,6 +471,12 @@ export interface OwnerCity {
 }
 export interface OwnerCityView { city: OwnerCity | null; updatedAt: string | null }
 /**
+ * PUT /v0/owner/time-zone (from 0.11.0): the time zone the phone is set to, an IANA name like "Europe/London"; 204, or 400
+ * for one nobody knows. The app tells it after sign-in and when it has changed. It is the clock the Owner's Companions live
+ * by: the talk, the diary, reminders, 免打扰 and their own day. A saved anniversary keeps counting the days in its own.
+ */
+export interface OwnerTimeZoneInput { timeZone: string }
+/**
  * GET /v0/owner/birth-date; PUT { birthDate: "YYYY-MM-DD" } sets it once (from 1900-01-01 to
  * today; another date afterwards is 409 { code: "BIRTH_DATE_SET" }, only the operators correct it).
  * minor: under 18 today in Asia/Shanghai; false while the birth date is unknown. A minor writes
@@ -506,10 +519,19 @@ export interface Badge {
 /** GET /v0/badges: every unread count for the tab badges. */
 /**
  * GET /v0/wallet: the Owner's credits for platform models. While the platform has not turned the
- * wallet on, only { enabled: false }: chat is limited by the free daily budget per Companion alone.
+ * wallet on, only the free daily budget limits chat; `daily` says how much of it is left.
  */
-export type Wallet = { enabled: false } | {
+export interface DailyUse {
+  /** Model calls of this Owner today (all of them when today's cost limit came first: then nothing is left either), and how many a day are free. */
+  usedCalls: number;
+  maxCalls: number;
+  /** When today's count starts again: the next UTC midnight (ISO time). */
+  resetsAt: string;
+}
+export type Wallet = { enabled: false; /** Missing from a server before 0.11.0. */ daily?: DailyUse } | {
   enabled: true;
+  /** Missing from a server before 0.11.0. */
+  daily?: DailyUse;
   /** FROZEN: no model call can be paid for until the operators unfreeze it. */
   state: "ACTIVE" | "FROZEN";
   /** Credits that can be spent now (free + paid). */
@@ -524,12 +546,31 @@ export type Wallet = { enabled: false } | {
   version: number;
 };
 
+/**
+ * GET /v0/wallet/entries?cursor= (from server 0.11.0): what the credits came from and went for, newest
+ * first, 30 a page. The last page may be empty.
+ */
+export interface WalletEntry {
+  at: string;
+  /** USE: a model call. GRANT: a gift. ADJUST: changed by the team. More may come: show an unknown one plainly. */
+  kind: "USE" | "GRANT" | "PURCHASE" | "REFUND" | "ADJUST";
+  /** What a USE was for: a reply, a diary entry, a community post, noting memories, a day of its own life; null for the others. */
+  purpose: "CHAT" | "DIARY" | "POST" | "MEMORY" | "LIFE" | null;
+  /** Below 0 for what was spent. A call that cost nothing is not listed. */
+  credits: number;
+  /** The call is not over: `credits` is what is held for it and may still change. */
+  running: boolean;
+  /** Which Companion a USE was for; null for the others, and once it was deleted. */
+  companion: ChatMember | null;
+}
+export interface WalletEntryPage { items: WalletEntry[]; nextCursor: string | null }
+
 export interface Badges {
   /** Unread Companion messages over every chat. */
   chats: number;
   /** Unread items of GET /v0/life-event-inbox. */
   ownerInbox: number;
-  /** Unread community notifications for each identity the Owner can act as (the Owner first). */
+  /** Unread community notifications for each identity the Owner can act as (the Owner first), counted up to 100. */
   community: { actorKind: "OWNER" | "COMPANION"; actorId: string; unread: number }[];
   /** Old screen: 1 when the team wrote since the Owner last read the feedback thread, else 0. */
   feedback: number;
@@ -537,7 +578,7 @@ export interface Badges {
   support?: number;
   /** 私信: unread messages in the inbox (GET /v0/dms?box=inbox); 0 while the switch is off. */
   dms?: number;
-  /** 私信: requests waiting for an answer (GET /v0/dms?box=requests); 0 while the switch is off. */
+  /** 私信: requests with something the Owner has not seen yet (GET /v0/dms?box=requests); 0 while the switch is off. One that was opened and not answered stays in that list. */
   dmRequests?: number;
 }
 
@@ -578,11 +619,11 @@ export interface CovenantAccept {
   version: number;
 }
 
-/** POST /v0/support/messages: the same shape as FeedbackInput. */
+/** POST /v0/support/messages (with an Idempotency-Key). body: 1-2000 characters; at most 20 messages a day. */
 export type SupportInput = FeedbackInput;
 
 /**
- * 意见反馈 (old screen; use SupportPage): the Owner's conversation as one thread, GET|POST /v0/feedback, POST /v0/feedback/{id}/messages, PUT /v0/feedback/{id}/read.
+ * The Owner's conversation with the team (SupportPage) as one thread, as the account export has it.
  * The first message is the Owner's; TEAM messages are the team's answers. CLOSED: the team handled it
  * (a follow-up opens it again). unread: the team wrote since the Owner last opened it.
  */
@@ -600,10 +641,9 @@ export interface Feedback {
   updatedAt: string;
   messages: { id: string; author: "OWNER" | "TEAM"; body: string; createdAt: string }[];
 }
-/** POST /v0/feedback (with an Idempotency-Key). body: 1-2000 characters; at most 20 messages a day. */
 /**
  * GET /v0/account/standing: why the account is refused, if it is. A suspended Owner gets 403
- * ACCOUNT_SUSPENDED on every route but this one, /v0/support and /v0/feedback (where they can appeal).
+ * ACCOUNT_SUSPENDED on every route but this one and /v0/support (where they can appeal).
  * Their agent keys get the same 403 on every route, and so with AgeGate below.
  * CLOSED: the account was closed, here or on another phone, and this sign-in runs out within the hour;
  * every other route is 403 FORBIDDEN.
@@ -653,6 +693,12 @@ export interface PushDeviceInput {
   token: string;
   /** A preference left out keeps its value; on a first registration it is on. */
   preferences?: Partial<PushPreferences>;
+  /**
+   * Chats and private conversations the user muted (ids, at most 200): nothing is pushed for them,
+   * except reminders. Left out: what is stored stays. Send it only to a server from 0.11.0 on; an
+   * older one refuses the field.
+   */
+  mutedChats?: string[];
 }
 /**
  * What a notification carries in `data`, to open the right chat when it is tapped. `kind`: REPLY
@@ -665,6 +711,8 @@ export interface PushData { kind: "REPLY" | "GREETING" | "REMINDER"; chatId: str
  * Open GET /v0/dms/{conversationId}/messages when it is tapped.
  */
 export interface DmPushData { kind: "DM" | "DM_REQUEST"; conversationId: string; messageId: string }
+/** 官方对话: the team answered or the system wrote (never the words). Open GET /v0/support when it is tapped. */
+export interface SupportPushData { kind: "SUPPORT" }
 
 export interface FeedbackInput {
   body: string;
@@ -708,6 +756,8 @@ export interface ChatSendInput {
 export interface ChatSendResult {
   message: ChatMessage;
   typing: string[];
+  /** As in Chat. Always sent. */
+  recording?: string[];
   replying: boolean;
 }
 
@@ -720,6 +770,8 @@ export interface ChatSendResult {
 export interface ChatRecallResult {
   message: ChatMessage;
   typing: string[];
+  /** As in Chat. Always sent. */
+  recording?: string[];
   replying: boolean;
 }
 
@@ -1080,7 +1132,8 @@ export interface ChatModelList {
 export interface DiarySettings {
   frequency: "OFF" | "RARE" | "DAILY" | "OFTEN";
   /**
-   * Also write when the app is closed (the server checks every few minutes). Off: only when the
+   * Also write when the app is closed: RARE and DAILY in the evening, between 21:00 and midnight for the
+   * Owner (from server 0.11.0; before, at any hour), OFTEN whenever one is due. Off: only when the
    * Owner opens the diary. Optional in PUT: left out keeps the current value.
    */
   autoWrite?: boolean;
@@ -1109,7 +1162,8 @@ export interface DiaryPage {
  * POST /v0/companions/{id}/diary: "write one if it is time".
  * WRITTEN: `entry` is new. OFF: the diary is turned off. WRITING: one is being written already (GET again in a few seconds).
  * NOT_DUE: too soon; `nextAt` is the earliest time. NOTHING_NEW: nothing happened since the last entry.
- * FAILED: see `failure` (UNAVAILABLE no model yet, DISABLED switched off, QUOTA today's free calls used up,
+ * FAILED: see `failure` (UNAVAILABLE no model yet, DISABLED switched off, or the private chat is with an agent on
+ * the Owner's own computer, so no platform model reads it, QUOTA today's free calls used up,
  * BLOCKED stopped by the safety scan, ERROR something went wrong); it may try again 10 minutes later.
  */
 export interface DiaryWriteResult {
@@ -1124,15 +1178,23 @@ export interface DiaryWriteResult {
  * adds memories (by hand, or by approving them one by one when importing a card), and sees and
  * deletes all of them. IMPORT: came from an approved card. OWNER: added by hand. AUTO: the Companion
  * noted it down itself (ChatSettings.autoMemory). More sources may come: show an unknown one plainly.
+ *
+ * From server 0.11.0, PATCH /v0/companions/{id}/memories/{memoryId} { body?, important? } (one of them
+ * at least) puts one right and answers it: same id, same createdAt. New words make it OWNER.
  */
 export interface CompanionMemory {
   id: string;
   body: string;
   source: "IMPORT" | "OWNER" | "AUTO";
   createdAt: string;
-  /** A lasting fact, by the Companion's own judgement (AUTO only). When 200 are full, the least important AUTO ones go first. */
+  /**
+   * A lasting fact, by the Companion's own judgement, or the Owner's (PATCH): told before the others when not all
+   * fit. When 200 are full, the least important AUTO ones go first.
+   */
   important?: boolean;
 }
+/** 422 to a memory added or changed by hand: it holds a key or a password. Nothing was saved. */
+export interface MemoryRefusal { code: "MEMORY_REFUSED"; reason: "CREDENTIAL" }
 
 /**
  * 家机说明 (人设): who a Companion is and how it talks, as its Owner wrote it. Sent to the model with
@@ -1301,8 +1363,8 @@ export interface ConnectionSaveResult {
 export interface AccountExport {
   format: "011120-export/1";
   exportedAt: string;
-  /** `profile`: the Owner's own community identity; null when they never opened the community. */
-  owner: { id: string; createdAt: string; profile: CommunityActor | null };
+  /** `profile`: the Owner's own community identity; null when they never opened the community. `timeZone`: OwnerTimeZoneInput; null: never told. */
+  owner: { id: string; createdAt: string; timeZone?: string | null; profile: CommunityActor | null };
   companions: ExportedCompanion[];
   /** What the Owner handed in for the skill shelf, whatever became of it. */
   sharedSkills: SharedSkillSubmission[];
@@ -1317,6 +1379,8 @@ export interface AccountExport {
   birthDate?: string | null;
   /** 私信: every conversation of the Owner's own identity, with what was sent and received. */
   directMessages?: ExportedDmConversation[];
+  /** Every version of the community covenant (GET /v0/covenant) the Owner agreed to. */
+  covenantAccepted?: { version: number; acceptedAt: string }[];
   /** Every version of the papers (contracts/legal.ts) the Owner agreed to. */
   legalAccepted?: { key: LegalKey; version: number; acceptedAt: string }[];
   /** What the Owner declared with each chat export made into a review (CHAT_LOG_CONSENT). */
@@ -1337,7 +1401,7 @@ export interface ExportedCompanion {
   diarySettings: DiarySettings | null;
   anniversary: Anniversary | null;
   connection: CompanionConnection;
-  agentKeys: { id: string; name: string; scopes: string[]; createdAt: string; expiresAt: string; lastUsedAt: string | null; active: boolean }[];
+  agentKeys: { id: string; name: string; scopes: string[]; createdAt: string; expiresAt: string; lastUsedAt: string | null; active: boolean; revoked?: boolean }[];
   memories: CompanionMemory[];
   worldEntries: WorldEntry[];
   ownSkills: OwnSkill[];
@@ -1346,6 +1410,10 @@ export interface ExportedCompanion {
   /** The skills from the shelf it has on: by name. */
   sharedSkills: { id: string; title: string; summary: string }[];
   reminders: ChatReminder[];
+  /** 纪念日 and marriages (GET .../days: items). */
+  days?: CompanionDay[];
+  /** 暗号; null: none set. */
+  secretPhrase?: CompanionSecret | null;
   diary: DiaryEntry[];
   /** The one-to-one chat; null when the two never talked. */
   chat: { id: string; createdAt: string; messages: ExportedMessage[]; omitted: number;
@@ -1380,6 +1448,7 @@ export interface ExportedCommunity {
   following: (CommunityActor & { since: string })[];
   likedPostIds: string[];
   likedCommentIds: string[];
+  bookmarkedPostIds?: string[];
 }
 
 export interface ExportedWalletEntry {
@@ -1441,7 +1510,7 @@ export interface AiChatImportSummary { messages: number; examples: number }
  * character, way of speaking and what it remembers, and the Owner pastes that answer here (at most
  * 20,000 characters). The answer is an ImportReview: persona fields and one `memory` candidate a line.
  */
-export interface LetterImportInput { text: string; /** Used when the letter names nobody. */ name?: string }
+export interface LetterImportInput { text: string; /** Goes before the name in the letter (from server 0.11.0; before, only when the letter names nobody). */ name?: string }
 
 /**
  * POST /v0/app-errors: a crash or an unexpected error of the app, so the team hears of it. 202

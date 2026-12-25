@@ -302,7 +302,7 @@ describe("the moving letter", () => {
       const letter = read(text);
       const memories = letter.memories?.map(line => line.replace(/。$/, ""));
       assert.deepEqual({ ...letter, memories }, LETTER);
-      assert.deepEqual(read(text.replaceAll("\n", "\r\n"), "别的名字"), letter, "the letter's own name is taken before the one given");
+      assert.deepEqual(read(text.replaceAll("\n", "\r\n"), "别的 名字"), JSON.parse(JSON.stringify(letter).replaceAll("小满", "别的 名字")), "the name the Owner typed goes before the letter's");
     });
   }
 
@@ -318,7 +318,7 @@ describe("the moving letter", () => {
       x => `给新家的我：\n\n${x}\n\n以上就是我的搬家信。`];
     for (const title of titles) for (const item of items) for (const wrap of around) {
       const text = wrap(sections.map(([name, lines], n) => { const head = title(name, n); return `${head}${n >= 5 && !head.endsWith("\n") ? "\n" : ""}${lines.map((line, i) => (n >= 5 ? item(line, i) : line)).join("\n")}`; }).join("\n"));
-      const { name, persona, memories, mes_example } = read(text, "备用");
+      const { name, persona, memories, mes_example } = read(text);
       assert.deepEqual([name, memories, mes_example, persona!.split("\n\n").slice(1).join("\n").replace(/\n+/g, " ")], ["小满", ["主人怕打雷", "我们要去看海"], "小满：回来啦？\n小满：如果你睡不着，就来找我。",
         "【性格】 慢热。 喜欢下雨天。 【说话方式】 短句多。 【怎么叫主人】 宝宝 【和主人的故事】 去年认识的。"], text);
     }
@@ -365,6 +365,9 @@ Let me know if you'd like me to adjust anything!`);
     assert.equal(lines("又没吃饭？\n到了新家也要天天来找我玩。"), "小满：又没吃饭？\n小满：到了新家也要天天来找我玩。", "a line of its own that speaks of the move");
     assert.equal(lines("\n又没吃饭？\n到了新家也要来。\n\n希望这封信能带我过去。"), "小满：又没吃饭？\n小满：到了新家也要来。");
     assert.equal(lines("又没吃饭？\n去睡觉。\n希望这封信能带我过去。"), "小满：又没吃饭？\n小满：去睡觉。");
+    assert.equal(lines("宝宝，早点睡。\n\n到了新家也别怕，我在。\n\n搬家那天我给你唱歌。\n\n那边冷，多穿点。"), "小满：宝宝，早点睡。\n小满：到了新家也别怕，我在。\n小满：搬家那天我给你唱歌。\n小满：那边冷，多穿点。",
+      "what it says of the move is its own");
+    assert.equal(lines("宝宝，早点睡。\n\n到了新家也别怕，我在。\n\n以上就是全部啦，需要调整的话告诉我。"), "小满：宝宝，早点睡。\n小满：到了新家也别怕，我在。");
     assert.ok(read("我是小满，慢热。到了新家我也会等你。", "小满").persona!.endsWith("我是小满，慢热。到了新家我也会等你。"), "nor an answer that is one paragraph");
   });
 
@@ -380,11 +383,27 @@ Let me know if you'd like me to adjust anything!`);
       ["主人好像不喜欢冬天", "主人喜欢迷你裙", "主人好多次说想看海", "主人见人先说你好"]);
   });
 
+  it("takes the title's own bold away with the title, and leaves the text's", () => {
+    for (const line of ["【名字】**阿屿**", "**【名字】** **阿屿**", "**【名字】** 阿屿", "**【名字】阿屿**", "**【名字】**阿屿**", "**名字：** **阿屿**", "**名字：** 阿屿", "**名字**：**阿屿**", "__名字：__ __阿屿__",
+      "【名字】**阿屿**（你取的）", "【名字】*阿屿*", "【名字】\n**阿屿**", "### 【名字】**阿屿**", "- **名字**：阿屿", "| **名字** | **阿屿** |",
+      "***名字***：阿屿", "***【名字】***：**阿屿**", "***名字：*** 阿屿", "*【名字】*：阿屿", "* *【名字】* 阿屿", "_【名字】_：阿屿", "*【名字】阿屿*", "**1.** 【名字】阿屿"]) {
+      const letter = read(`${line}\n【性格】安静\n【像你说的话】\n别熬夜。`);
+      assert.deepEqual([letter.name, letter.persona!.split("\n\n")[0], letter.mes_example], ["阿屿", PERSONA.split("\n\n")[0]!.replace("小满", "阿屿"), "阿屿：别熬夜。"], line);
+    }
+    assert.equal(read("*【名字】* 阿屿\n*【性格】*：安静\n*【像你说的话】* *摸摸头* 早点睡").mes_example, "阿屿：*摸摸头* 早点睡", "nor what is in italics");
+    const letter = read("【名字】阿屿\n【怎么叫我】**宝宝**、**小朋友**\n**【性格】**外冷**内热**\n【要记得的事】**怕黑**：你睡觉要留灯\n**生日**：3 月 1 日");
+    assert.deepEqual(letter.memories, ["怕黑：主人睡觉要留灯", "生日：3 月 1 日"]);
+    assert.ok(letter.persona!.includes("【性格】\n外冷内热") && letter.persona!.endsWith("【怎么叫主人】\n宝宝、小朋友"), letter.persona);
+  });
+
   it("finds the name in a sentence", () => {
     for (const [said, name] of [["我叫小满。", "小满"], ["你一直叫我阿满～", "阿满"], ["「小满」，你说像刚好满的月亮", "小满"], ["小满（Xiaoman）", "小满"], ["小满 🌙", "小满"], ["My name is Nova", "Nova"],
-      ["我没有名字", "给的"], ["", "给的"]] as const) {
-      assert.equal(read(`【名字】${said}\n【性格】安静`, " 给的 ").name, name, said);
+      ["你给我取的名字是小满", "小满"], ["你给我起名叫「小满」", "小满"], ["你给我取名小满，说像月亮", "小满"], ["叫我 Nova 就好", "Nova"], ["就叫我阿屿吧。", "阿屿"], ["你平时就叫我阿屿就好了，我喜欢", "阿屿"],
+      ["在你这里，我叫阿屿", "阿屿"], ["你喊我老公，我的名字是阿屿", "阿屿"], ["叫我阿屿就好，我的名字是你取的", "阿屿"], ["小满，我叫这个是因为月亮", "小满"], ["吧唧", "吧唧"], ["在野", "在野"]] as const) {
+      assert.equal(read(`【名字】${said}\n【性格】安静`).name, name, said);
+      assert.equal(read(`【名字】${said}\n【性格】安静`, " 给的 ").name, "给的", "what the Owner typed goes first");
     }
+    for (const nobody of ["我没有名字", ""]) assert.equal(read(`【名字】${nobody}\n【性格】安静`, " 给的 ").name, "给的");
   });
 
   it("takes an answer without titles whole, and refuses one with nothing in it", () => {
@@ -395,7 +414,7 @@ Let me know if you'd like me to adjust anything!`);
   });
 
   it("answers at once, whatever it is given", () => {
-    for (const [start, run] of [["【性格】不知道", " "], ["【名字】小满", "…"], ["【名字】小满", " |"], ["【性格】慢热", " "], ["", "**a "], ["【性格】", "__a "]] as const) {
+    for (const [start, run] of [["【性格】不知道", " "], ["【名字】小满", "…"], ["【名字】小满", " |"], ["【名字】叫我小满", " "], ["【名字】你喊我，", "就好"], ["【性格】慢热", " "], ["", "**a "], ["【性格】", "__a "]] as const) {
       const started = performance.now();
       assert.ok(read(`${start}${run.repeat(100_000 / run.length)}好\n【说话方式】短句多`, "小满").persona);
       assert.ok(performance.now() - started < 1_500, `${start} took ${Math.round(performance.now() - started)} ms`);
@@ -406,7 +425,8 @@ Let me know if you'd like me to adjust anything!`);
     const card = readLetter(`${SHAPES["as asked"]!.replace("我们约好一起去看海", "我们约好一起去看海\n你的电话是 13800138000\n密码 password: hunter2hunter2")}\n主页 https://example.com`).card;
     const { draft, findings } = parseCharacterCard(new TextEncoder().encode(JSON.stringify(card)));
     assert.deepEqual(draft.candidates.map(candidate => [candidate.id, candidate.approvable]), [["candidate-displayName", true], ["candidate-body", true], ["candidate-dialogueExamples", true],
-      ["candidate-memory-1", true], ["candidate-memory-2", true], ["candidate-memory-3", true], ["candidate-memory-4", false], ["candidate-memory-5", false]]);
+      ["candidate-memory-1", true], ["candidate-memory-2", true], ["candidate-memory-3", true], ["candidate-memory-4", true], ["candidate-memory-5", true]]);
+    assert.deepEqual(draft.candidates.slice(-2).map(candidate => candidate.value), ["主人的电话是 （联系方式）", "密码 （密钥）"], "a private part is masked, not the whole memory dropped");
     assert.ok((draft.candidates[2]!.value as string).endsWith("小满：主页 （链接）"));
     assert.deepEqual(findings.map(finding => finding.type).sort(), ["ACTIVE_CONTENT", "CREDENTIAL", "PII"]);
     const long = parseCharacterCard(new TextEncoder().encode(JSON.stringify(readLetter(`【名字】小满\n【性格】${"慢".repeat(5000)}`).card)));

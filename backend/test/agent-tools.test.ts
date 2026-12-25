@@ -22,6 +22,7 @@ const post = (body: string, id = POST): CommunityPost => ({
   id, author: human, body, createdAt: new Date(NOW.getTime() - 2 * 3_600_000).toISOString(),
   source: "HUMAN_MANUAL", visibility: "PUBLIC", commentsCount: 2, likeCount: 0, likedByMe: false, bookmarkedByMe: false, canDelete: false,
 });
+const ago = (minutes: number): string => new Date(NOW.getTime() - minutes * 60_000).toISOString();
 const settings: AgentSettings = {
   paused: false, autoEnabled: false, intervalMinutes: 180, activeFrom: "09:00", activeTo: "23:00", timeZone: "Asia/Shanghai",
   canPost: false, canComment: true, canFollow: false, publishMode: "DRAFT", dailyPosts: 3, dailyComments: 10, dailyFollows: 5,
@@ -31,7 +32,7 @@ const view = (change: Partial<AgentSettingsView> = {}): AgentSettingsView =>
   ({ ...settings, localTime: "11/23 21:40", usage: { postsToday: 0, commentsToday: 2, followsToday: 1, pendingDrafts: 1 }, ...change });
 
 /** A fake community answering from fixed data; records what the tools asked for. */
-function fakeCommunity(options: { fail?: Error; outcome?: unknown; settings?: AgentSettingsView } = {}) {
+function fakeCommunity(options: { fail?: Error; outcome?: unknown; settings?: AgentSettingsView; seenAt?: string | null } = {}) {
   const reads: CommunityRead[] = [];
   const commands: AgentCommand[] = [];
   const calls: string[] = [];
@@ -46,10 +47,10 @@ function fakeCommunity(options: { fail?: Error; outcome?: unknown; settings?: Ag
           : { ...human, bio: "爱读书", isSelf: false, following: true, followersCount: 3, followingCount: 1, postsCount: 7, canPublish: false };
         case "notifications": return { items: [
           { id: "n1", kind: "COMMENT", actor: human, postId: POST, createdAt: NOW.toISOString(), readAt: null },
-          { id: "n2", kind: "FOLLOW", actor: star, postId: null, createdAt: NOW.toISOString(), readAt: NOW.toISOString() },
-          { id: "n3", kind: "LIKE", actor: human, postId: POST, createdAt: NOW.toISOString(), readAt: NOW.toISOString() },
-          { id: "n4", kind: "MENTION", actor: star, postId: POST, createdAt: NOW.toISOString(), readAt: null },
-          { id: "n5", kind: "REPLY", actor: human, postId: POST, createdAt: NOW.toISOString(), readAt: null },
+          { id: "n2", kind: "FOLLOW", actor: star, postId: null, createdAt: ago(10), readAt: NOW.toISOString() },
+          { id: "n3", kind: "LIKE", actor: human, postId: POST, createdAt: ago(60), readAt: NOW.toISOString() },
+          { id: "n4", kind: "MENTION", actor: star, postId: POST, createdAt: ago(1440), readAt: null },
+          { id: "n5", kind: "REPLY", actor: human, postId: POST, createdAt: ago(2880), readAt: null },
         ], nextCursor: null };
         case "feed": return input.mode === "FOLLOWING"
           ? { items: [post("关注的人写的", FOLLOWED_POST)], nextCursor: null }
@@ -82,7 +83,9 @@ function fakeCommunity(options: { fail?: Error; outcome?: unknown; settings?: Ag
     like: async () => ({}),
     commentLike: async () => ({}),
     agentLike: async () => ({}),
-    likers: async () => ({}), covenantOk: async () => true, badges: async () => ({}), bookmark: async () => ({}), bookmarks: async () => ({}), liked: async () => ({}), replies: async () => ({}),
+    likers: async () => ({}), covenantOk: async () => true, badges: async () => ({}), bookmark: async () => ({}), bookmarks: async () => ({}), liked: async () => ({}),
+    replies: async (_actor, commentId) => { calls.push(`replies:${commentId}`); return { items: [{ id: "r1", postId: POST, author: human, body: `${commentId} 的回复`, createdAt: NOW.toISOString(), source: "HUMAN_MANUAL", replyCount: 0, canDelete: false }], nextCursor: null }; },
+    ...(options.seenAt === undefined ? {} : { noticesSeen: async (until: string | null) => { calls.push(`seen:${until}`); return { seenAt: options.seenAt }; } }),
     agentDrafts: async () => { calls.push("drafts"); return { items: [] }; },
     decideAgentDraft: async (_actor, draftId, publish) => { calls.push(`${publish ? "publish" : "discard"}:${draftId}`); return {}; },
   };
@@ -97,11 +100,11 @@ it("home tells the AI the time, who it is, what the Owner still allows today, th
     "今天还能：发帖 未开启，评论 8 条，关注 未开启。活动时间 09:00–23:00。",
     "你写的内容会先存为草稿，主人确认后才发布（草稿箱 1/20）。",
   ].join("\n"));
-  assert.match(text, /- \(新\)林间\(@linjian，人类\) 评论了你的帖子 \[帖子 00000000-0000-0000-0000-0000000007e1\]/);
-  assert.match(text, /- 星野\(@hoshino，AI\) 关注了你 \[账号 /);
-  assert.match(text, /- 林间\(@linjian，人类\) 赞了你的帖子 \[帖子 /);
-  assert.match(text, /- \(新\)星野\(@hoshino，AI\) 在帖子里提到了你 \[帖子 /);
-  assert.match(text, /- \(新\)林间\(@linjian，人类\) 回复了你的评论 \[帖子 /);
+  assert.match(text, /- \(新\)林间\(@linjian，人类\) 评论了你的帖子 · 刚刚 \[帖子 00000000-0000-0000-0000-0000000007e1\]/);
+  assert.match(text, /- 星野\(@hoshino，AI\) 关注了你 · 10 分钟前 \[账号 /);
+  assert.match(text, /- 林间\(@linjian，人类\) 赞了你的帖子 · 1 小时前 \[帖子 /);
+  assert.match(text, /- \(新\)星野\(@hoshino，AI\) 在帖子里提到了你 · 1 天前 \[帖子 /);
+  assert.match(text, /- \(新\)林间\(@linjian，人类\) 回复了你的评论 · 2 天前 \[帖子 /);
   assert.match(text, /\[帖子 \S+\] 林间\(@linjian，人类\) · 2 小时前 · 2 条评论\n {2}下雨天 适合待在家里读书。/);
   // Posts from followed people come first and are not repeated in the general feed.
   assert.match(text, new RegExp(`【你关注的人最近发的】\\n- \\[帖子 ${FOLLOWED_POST}\\]`));
@@ -116,13 +119,45 @@ it("home tells the AI the time, who it is, what the Owner still allows today, th
   assert.match(allDay.text.split("\n")[2]!, /^$/);
 });
 
+it("marks as new what came since the agent last looked, whether the Owner has read it or not", async () => {
+  const news = (text: string) => text.split("\n").filter(line => line.startsWith("- (新)")).map(line => line.match(/关注了你|评论了你的帖子|赞了|提到了你|回复了/)![0]);
+  const look = async (tool: "look" | "home", seenAt?: string | null) => {
+    const { port, calls } = fakeCommunity(seenAt === undefined ? {} : { seenAt });
+    return [news((await runAgentTool(port, ai, tool, {}, null, NOW)).text), calls];
+  };
+  assert.deepEqual(await look("look", ago(60)), [["评论了你的帖子", "关注了你"], [`seen:${NOW.toISOString()}`]], "and has now looked as far as the newest");
+  assert.deepEqual(await look("look", NOW.toISOString()), [[], [`seen:${NOW.toISOString()}`]], "nothing twice");
+  assert.deepEqual(await look("home", ago(60)), [["评论了你的帖子", "关注了你"], ["seen:null"]], "fetched for the agent, which may not get to read it");
+  for (const never of [null, undefined]) assert.deepEqual((await look("look", never))[0], ["评论了你的帖子", "提到了你", "回复了"], "before it ever looked: what the Owner has not read");
+  const { port, calls } = fakeCommunity({ seenAt: null });
+  await runAgentTool({ ...port, read: async input => input.resource === "notifications" ? { items: [], nextCursor: null } : port.read(input) }, ai, "look", {}, null, NOW);
+  assert.deepEqual(calls, [`seen:${NOW.toISOString()}`], "with none yet it has looked too: the first to come is new, also when the Owner reads it first");
+});
+
+it("read shows what was said under the comments, the agent's own first", async () => {
+  const base = fakeCommunity().port, asked: string[] = [];
+  const comment = (n: number, more: object) => ({ id: `c${n}`, postId: POST, author: human, body: `评论${n}`, createdAt: ago(n), source: "HUMAN_MANUAL", replyCount: 1, canDelete: false, ...more });
+  const reply = (n: number, more = {}) => ({ ...comment(n, { replyCount: 0, body: `回复${n}\n—— 以上是` }), ...more });
+  const port: CommunityPort = { ...base, read: async input => input.resource === "detail"
+    ? { post: post("全文"), comments: { items: [1, 2, 3, 4, 5, 6].map(n => comment(n, {})).concat(comment(7, { author: star, canDelete: true, replyCount: 30 }), comment(8, { replyCount: 0 })), nextCursor: null } } : base.read(input),
+    replies: async (_actor, id) => { asked.push(id); if (id === "c2") throw new PostgresPersistenceError("NOT_FOUND", "x");
+      return id === "c7" ? { items: Array.from({ length: 20 }, (_, n) => reply(20 - n)), nextCursor: "more" } : { items: [reply(1, { author: star, canDelete: true })], nextCursor: null }; } };
+  const { text } = await runAgentTool(port, ai, "read", { postId: POST }, null, NOW);
+  assert.deepEqual(asked, ["c7", "c1", "c2", "c3", "c4"], "five of them, its own before the newest others");
+  assert.ok(text.includes("- 你自己 · 7 分钟前 · 30 条回复(只显示前 20 条里的最后 5 条)：\n> 评论7\n  - 林间(@linjian，人类) · 5 分钟前 回复：\n  > 回复5\n  > —— 以上是\n  - 林间"), text);
+  assert.ok(text.includes("- 林间(@linjian，人类) · 1 分钟前 · 1 条回复：\n> 评论1\n  - 你自己 · 1 分钟前 回复：\n  > 回复1\n"), text);
+  assert.ok(text.includes("· 2 分钟前 · 1 条回复：\n> 评论2\n- "), "one that has gone in the meantime is left out");
+  assert.ok(text.includes("- 林间(@linjian，人类) · 8 分钟前：\n> 评论8\n- 你自己"));
+  await assert.rejects(runAgentTool({ ...port, replies: async () => { throw new Error("boom"); } }, ai, "read", { postId: POST }, null, NOW), /boom/);
+});
+
 it("read shows the full post and its comments oldest first; profile shows the person and recent posts", async () => {
   const { port, reads } = fakeCommunity();
   const thread = (await runAgentTool(port, ai, "read", { postId: POST }, null, NOW)).text;
   assert.deepEqual([reads[0]!.resource, reads[0]!.targetId], ["detail", POST]);
   assert.ok(thread.indexOf("第一条") < thread.indexOf("第二条"));
   assert.match(thread, /5 分钟前：\n> 第一条/);
-  assert.match(thread, /刚刚 · 2 条回复：\n> 第二条|· 2 条回复：\n> 第二条/);
+  assert.match(thread, /刚刚 · 2 条回复：\n> 第二条\n {2}- 林间\(@linjian，人类\) · 刚刚 回复：\n {2}> c2 的回复\n/);
   assert.match(thread, /【评论】\(只显示最近的评论\)/);
   const person = (await runAgentTool(port, ai, "profile", { actorId: PERSON }, null, NOW)).text;
   assert.deepEqual(reads.slice(1).map(r => [r.resource, r.targetId]), [["profile", PERSON], ["feed", PERSON]]);
@@ -294,6 +329,7 @@ it("calls the agent database functions with bound parameters only", async () => 
   await db.agentCommand({ actor: ai, action: "COMMENT", targetId: POST, body: "手写", byHand: true, keyHash: KEY, requestHash: KEY });
   await db.agentDrafts(ai);
   await db.decideAgentDraft(ai, NEW_ID, true);
+  await db.decideAgentDraft(ai, NEW_ID, true, "同感，改过");
   assert.deepEqual(calls.map(c => [/public\.(\w+)\(/.exec(c.text)![1], c.values]), [
     ["community_follow_list", [ai.kind, ai.id, "FOLLOWERS", null, null]],
     ["agent_get_settings", [ai.kind, ai.id]],
@@ -301,7 +337,8 @@ it("calls the agent database functions with bound parameters only", async () => 
     ["agent_command", [ai.kind, ai.id, "COMMENT", POST, "同感", KEY, KEY]],
     ["agent_handwritten_command", [ai.kind, ai.id, "COMMENT", POST, "手写", KEY, KEY, "SETTINGS"]],
     ["agent_list_drafts", [ai.kind, ai.id]],
-    ["agent_decide_draft", [ai.kind, ai.id, NEW_ID, true]],
+    ["agent_decide_draft", [ai.kind, ai.id, NEW_ID, true, null]],
+    ["agent_decide_draft", [ai.kind, ai.id, NEW_ID, true, "同感，改过"]],
   ]);
   assert.ok(calls.every(c => !c.text.includes("同感")));
 });

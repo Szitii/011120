@@ -34,7 +34,7 @@ function redactPii(content: string, keep: readonly string[] = []): { sanitized: 
   const mask = (found: string): string => {
     if (keep.includes(found.replace(/\D/g, ""))) return found;
     redactionCount += 1;
-    return "[REDACTED_PII]";
+    return "（号码略）";
   };
   // Phone numbers only: dates, ranges and the digits in a link stay (see replacePhones).
   const sanitized = replacePhones(content.replace(EMAIL, mask), mask);

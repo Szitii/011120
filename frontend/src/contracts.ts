@@ -134,6 +134,8 @@ export interface ClientApi {
       profileVisibility: "PRIVATE" | "FRIENDS" | "PUBLIC";
       autonomyMode: "QUIET" | "NORMAL" | "ACTIVE" | "CUSTOM";
       selections: ProjectionSelection[];
+      /** 公开简介, written by the user (1 to 200 characters, null takes it away). Only for a server from 0.11.0 on. */
+      bio?: string | null;
     },
     idempotencyKey?: string,
   ): Promise<ProjectionResult>;

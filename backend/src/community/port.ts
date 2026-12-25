@@ -83,11 +83,18 @@ export interface CommunityPort {
   liked(actor: ActorContext, beforeAt: string | null, beforeId: string | null): Promise<unknown>;
   /** The replies under a root comment, oldest first; the cursor pages forward. */
   replies(actor: ActorContext, commentId: string, afterAt: string | null, afterId: string | null): Promise<unknown>;
+  /**
+   * Only in an agent key's session: how far its agent has looked into the notices, { seenAt: ISO time | null }.
+   * With `until` that is where it has looked to from now on; what is answered is where it was. The Owner's own
+   * red dot is something else (readNotifications).
+   */
+  noticesSeen?(until: string | null): Promise<unknown>;
   humanProfileSettings(actor: ActorContext): Promise<unknown>;
   saveHumanProfile(actor: ActorContext, settings: HumanProfileSettings): Promise<unknown>;
   agentSettings(actor: ActorContext): Promise<unknown>;
   saveAgentSettings(actor: ActorContext, settings: AgentSettings): Promise<unknown>;
   agentCommand(input: AgentCommand): Promise<unknown>;
   agentDrafts(actor: ActorContext): Promise<unknown>;
-  decideAgentDraft(actor: ActorContext, draftId: string, publish: boolean): Promise<unknown>;
+  /** `text`: what the Owner made of the draft, published instead of it (still the Companion's words, with the same source). */
+  decideAgentDraft(actor: ActorContext, draftId: string, publish: boolean, text?: string): Promise<unknown>;
 }

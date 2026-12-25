@@ -68,10 +68,7 @@ describe("Foundation persistence and API contracts", () => {
       "/companion-imports:",
       "/companion-imports/{importId}:",
       "/companion-imports/{importId}/approve:",
-      "/companions/{companionId}/identity-passport:",
       "/companions/{companionId}/social-persona:",
-      "/memory-access-decisions:explain:",
-      "/compute-transactions/{transactionId}:",
       "/life-event-inbox:",
     ]) {
       assert.ok(openapi.includes(path));
@@ -81,9 +78,20 @@ describe("Foundation persistence and API contracts", () => {
     // Private messages are between people only (issue #206, migration 0120), behind their own switch, in dms.yaml.
     assert.ok(openapi.includes("/dms:") && openapi.includes("./dms.yaml#/paths/~1dms"));
     // Encounter was removed (run 2026-11-23, the rest 2026-11-27), and so were compute receipts.
-    for (const gone of ["/encounters", "/encounter-invitations", "/compute-receipts"]) assert.ok(!openapi.includes(gone), gone);
-    assert.match(openapi, /privateMemoryIncluded: \{ const: false \}/);
-    assert.match(openapi, /socialRuntimeAuthority: \{ const: false \}/);
+    // Three others were written down and never built, and /feedback became /support.
+    for (const gone of ["/encounters", "/encounter-invitations", "/compute-receipts", "/identity-passport", "/memory-access-decisions", "/compute-transactions", "/feedback"]) {
+      assert.ok(!openapi.includes(gone), gone);
+    }
+  });
+
+  it("names every path of the other files in v0.yaml, the one README sends people to", () => {
+    const pathsOf = (yaml: string) => [...yaml.matchAll(/^  (\/\S*):$/gm)].map(match => match[1]!);
+    const entry = new Set(pathsOf(openapi));
+    for (const file of ["chat", "community", "dms", "mcp"]) {
+      const paths = pathsOf(readFileSync(new URL(`../../contracts/openapi/${file}.yaml`, import.meta.url), "utf8"));
+      assert.ok(paths.length > 0, file);
+      assert.deepEqual(paths.filter(path => !entry.has(path)), [], `${file}.yaml: add a $ref to each in v0.yaml`);
+    }
   });
 
   it("limits production runtime dependencies to the PostgreSQL driver, the pinned, Apache-2.0-licensed Claude SDK and the pinned, MIT-licensed calendar library", () => {
@@ -224,7 +232,7 @@ describe("Foundation persistence and API contracts", () => {
       assert.match(openapi, new RegExp(resource));
     }
     assert.match(openapi, /x-capability-status: implemented/);
-    assert.match(openapi, /x-capability-status: contract-only/);
+    assert.doesNotMatch(openapi, /x-capability-status: (contract-only|out-of-scope)/, "nothing is written down that the server does not do");
     assert.match(openapi, /messageClass: \{ enum: \[AUTH, PERMISSION, VALIDATION, CONFLICT, RATE_LIMIT, AVAILABILITY, CAPABILITY, INTERNAL\] \}/);
     assert.match(openapi, /retryHint: \{ enum: \[DO_NOT_RETRY, RETRY_SAME_REQUEST, RETRY_AFTER, REFRESH_AND_RETRY\] \}/);
     assert.doesNotMatch(openapi, /raw stack|private memory id|provider secret/i);

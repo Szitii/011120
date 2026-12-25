@@ -3,8 +3,10 @@ import { request as httpRequest } from "node:http";
 import type { AddressInfo } from "node:net";
 import { after, it } from "node:test";
 import type pg from "pg";
-import { AdminRefusal, PgAdminDb, explain, type AdminDb, type AdminFunction, type Setting } from "../src/admin/db.ts";
-import type { Activity, DataLeft, DeletedCompanion, FeedbackQueue, ChatList, ChatPage, Costs, Limits, LogPage, PushResults, SystemInfo, Retention, Models, OwnerDetail, OwnerList, Report, ReportQueue, Spend } from "../src/admin/pages.ts";
+import { AdminRefusal, AdminUnavailable, PgAdminDb, explain, type AdminDb, type AdminFunction, type Setting } from "../src/admin/db.ts";
+import { ledgerSheets } from "../src/admin/ledger.ts";
+import { vendorsOf } from "../src/admin/pages.ts";
+import type { Activity, CrisisPeople, DataLeft, DeletedCompanion, FeedbackQueue, ChatList, ChatPage, Costs, Funnel, Limits, LogPage, PushResults, SystemInfo, Retention, Models, OwnerDetail, OwnerList, OwnerWallet, Report, ReportQueue, Spend } from "../src/admin/pages.ts";
 import type { FlyAccess } from "../src/admin/fly.ts";
 import { createAdminServer } from "../src/admin/server.ts";
 import type { SavedKeys } from "../src/admin/vendors.ts";
@@ -24,7 +26,7 @@ const report = (change: Partial<Report> = {}): Report => ({
   status: "SUBMITTED", resolution: null, note: null, reviewedBy: null, reviewedAt: null, reporter: human, target: companion, live: true, others: 2, ...change,
 });
 const fixtures = {
-  reports: { pending: 3, items: [report(), report({ id: id(31), targetType: "ACTOR", target: human, evidence: { displayName: "Someone" }, live: null, others: 0, details: "" }),
+  report_page: { pending: 3, items: [report(), report({ id: id(31), targetType: "ACTOR", target: human, evidence: { displayName: "Someone" }, live: null, others: 0, details: "" }),
     report({ id: id(32), live: false, others: 0 })] } satisfies ReportQueue as ReportQueue,
   owners: { items: [{ id: OWNER, email: "a@example.test", displayName: NASTY, status: "ACTIVE", createdAt: AT, companions: 2, posts: 5 },
     { id: id(12), email: null, displayName: null, status: "SUSPENDED", createdAt: AT, companions: 0, posts: 0 }], more: true } satisfies OwnerList as OwnerList,
@@ -36,7 +38,8 @@ const fixtures = {
     posts: [{ id: POST, author: { kind: "HUMAN", displayName: "Alice" }, body: NASTY, source: "HUMAN_MANUAL", createdAt: AT, deletedAt: null, removedByAdmin: false },
       { id: id(41), author: { kind: "AI", displayName: "Mochi" }, body: "[已被管理员移除]", source: "OWNER_PROXY", createdAt: AT, deletedAt: AT, removedByAdmin: true },
       { id: id(42), author: { kind: "AI", displayName: null }, body: "[已删除]", source: "AI_AUTONOMOUS", createdAt: AT, deletedAt: AT, removedByAdmin: false }],
-    comments: [{ id: COMMENT, postId: POST, author: { kind: "HUMAN", displayName: "Alice" }, body: "a comment", source: "HUMAN_MANUAL", createdAt: AT, deletedAt: null, removedByAdmin: false }],
+    comments: [{ id: COMMENT, postId: POST, author: { kind: "HUMAN", displayName: "Alice" }, body: "a comment", source: "HUMAN_MANUAL", createdAt: AT, deletedAt: null, removedByAdmin: false },
+      { id: id(43), postId: POST, author: { kind: "HUMAN", displayName: "Alice" }, body: "a rude one", source: "HUMAN_MANUAL", createdAt: AT, deletedAt: AT, removedByAdmin: false, removedByPostAuthor: true }],
   } satisfies OwnerDetail as OwnerDetail | null,
   chats: { items: [{ id: CHAT, title: null, direct: true, members: [{ companionId: COMPANION, displayName: "Mochi" }], createdAt: AT, activeAt: AT, messages: 12 },
     { id: id(61), title: null, direct: false, members: [], createdAt: AT, activeAt: AT, messages: 0 },
@@ -59,7 +62,7 @@ const fixtures = {
   spend: { from: "2026-11-17", to: "2026-11-23", totals: [{ currency: "USD", calls: 12, costMinor: 345 }],
     byDay: [{ day: "2026-11-23", provider: "claude", model: "claude-big", currency: "USD", calls: 12, failed: 1, inputTokens: 9000, outputTokens: 700, costMinor: 345 }],
     byCompanion: [{ companionId: COMPANION, ownerId: OWNER, displayName: "Mochi", currency: "USD", calls: 12, costMinor: 345 }] } satisfies Spend as Spend,
-  feedback: { waiting: 2, items: [
+  feedback_page: { waiting: 2, items: [
     { id: id(91), status: "OPEN", waiting: true, appVersion: "1.2.0", platform: "IOS", createdAt: AT, updatedAt: AT,
       owner: { id: OWNER, email: "a@example.test", displayName: "Alice", status: "ACTIVE" },
       messages: [{ id: id(92), author: "OWNER", operator: null, body: NASTY, createdAt: AT }] },
@@ -91,6 +94,7 @@ const fixtures = {
   log: { items: [{ id: 9, operator: "admin_alice", action: "REMOVE_POST", targetType: "POST", targetId: POST, ownerId: OWNER, reason: NASTY, detail: { body: NASTY }, createdAt: AT },
     { id: 8, operator: "admin_bob", action: "MODEL_SWITCH", targetType: "ALL", targetId: "*", ownerId: null, reason: "outage", detail: {}, createdAt: AT }], next: 8 } satisfies LogPage as LogPage,
 };
+const nobody: CrisisPeople = { items: [], more: false };
 const limits: Limits = { owner: { dailyCalls: 600, dailyCostMinor: 200, currency: "USD" }, awayDays: 14, today: {
   cap: { enabled: true, dailyCostMinor: 2000, currency: "USD", spentMinor: 345, reachedAt: null, changedAt: AT },
   owners: [], ownerCount: 0, providers: [], keys: [] } };
@@ -106,17 +110,17 @@ function fakeDb(returns: Returned = {}, failure?: unknown) {
         limits: { creditsPerAction: 500, creditsPerDay: 2000, chatAccessHours: 24, updatedAt: AT } }) as T;
       if (fn === "pending") {
         badges.push(fn);
-        const r = (returns.report_page ?? returns.reports ?? fixtures.reports) as ReportQueue, f = (returns.feedback_page ?? returns.feedback ?? fixtures.feedback) as FeedbackQueue;
+        if (returns.pending instanceof Error) throw returns.pending;
+        const r = (returns.report_page ?? fixtures.report_page) as ReportQueue, f = (returns.feedback_page ?? fixtures.feedback_page) as FeedbackQueue;
         return (returns.pending ?? { reports: r.pending, feedback: f.waiting }) as T;
       }
       // What was reached today, read with every page of a 主管: kept out of `calls` too.
       if (fn === "limits") { if (returns.limits instanceof Error) throw returns.limits; return (returns.limits ?? limits) as T; }
+      if (fn === "backup_state") { if (returns.backup_state instanceof Error) throw returns.backup_state; return (returns.backup_state ?? { lastAt: AT, since: AT }) as T; }
       // Where the log ended, read before every page with settings on it.
       if (fn === "settings_seen") return SEEN as T;
+      if (fn === "pictures_pending") { badges.push(fn); if (returns.pictures_pending instanceof Error) throw returns.pictures_pending; }
       if (fn === "pictures_pending") return (returns.pictures_pending ?? 0) as T;
-      // The paged queues answer what the test gave for the old whole-queue calls.
-      if (fn === "report_page" && !("report_page" in returns)) { calls.push([fn, ...args]); if (failure !== undefined) throw failure; return (returns.reports ?? fixtures.reports) as T; }
-      if (fn === "feedback_page" && !("feedback_page" in returns)) { calls.push([fn, ...args]); if (failure !== undefined) throw failure; return (returns.feedback ?? fixtures.feedback) as T; }
       calls.push([fn, ...args]);
       if (failure !== undefined) throw failure;
       return (fn in returns ? returns[fn] : (fixtures as Returned)[fn]) as T;
@@ -136,7 +140,7 @@ after(() => { for (const server of servers) server.close(); });
 
 interface Sent { method?: string; login?: string | null; host?: string; origin?: string; form?: Record<string, string>; body?: string; type?: string }
 async function start(returns: Returned = {}, failure?: unknown, fly?: FlyAccess, more: Partial<Parameters<typeof createAdminServer>[0]> = {}) {
-  const { db, calls, changes } = fakeDb(returns, failure);
+  const { db, calls, badges, changes } = fakeDb(returns, failure);
   const errors: unknown[] = [];
   const server = createAdminServer({ tailnet: { hostname: HOST, operators: new Map([[LOGIN, db]]) }, catalog, timeZone: "UTC", now: () => new Date("2026-11-23T12:00:00Z"), onError: e => errors.push(e),
     ...(fly === undefined ? {} : { fly }), ...more } as Parameters<typeof createAdminServer>[0]);
@@ -157,7 +161,7 @@ async function start(returns: Returned = {}, failure?: unknown, fly?: FlyAccess,
     req.on("error", reject);
     req.end(body);
   });
-  return { send, calls, changes, errors, port };
+  return { send, calls, badges, changes, errors, port };
 }
 /** Where the log ended when the page of a form was read. */
 const SEEN = "41";
@@ -211,17 +215,17 @@ it("shows the report queue with everything escaped, and closes a report only wit
   const offered = (card: string) => [...card.matchAll(/<option value="([A-Z_]+)"/g)].map(m => m[1]);
   assert.deepEqual(offered(cards[0]!), ["NONE", "REMOVED", "TWIN_SUSPENDED", "OWNER_SUSPENDED"], "a Companion's post");
   assert.deepEqual(offered(cards[1]!), ["NONE", "OWNER_SUSPENDED"], "a person's account");
-  assert.match(cards[1]!, /&quot;displayName&quot;: &quot;Someone&quot;/);
+  assert.match(cards[1]!, /<blockquote>名字:Someone\n简介:\(没有\)<\/blockquote>/, "a reported account in words");
   assert.ok(!cards[1]!.includes("举报说明"));
 
-  const reviewed = await start({ reports: { pending: 0, items: [report({ status: "REVIEWED", resolution: "REMOVED", note: "spam", reviewedBy: "admin_alice", reviewedAt: AT })] } });
+  const reviewed = await start({ report_page: { pending: 0, items: [report({ status: "REVIEWED", resolution: "REMOVED", note: "spam", reviewedBy: "admin_alice", reviewedAt: AT })] } });
   const done = await reviewed.send("/reports?status=REVIEWED&ok=1");
   assert.deepEqual(reviewed.calls, [["report_page", "REVIEWED", null, null, null]]);
   assert.match(done.body, /处理结果:<b>移除内容<\/b> · admin_alice · 2026\/11\/23 08:00:00/);
   assert.match(done.body, /操作已完成,已记入日志/);
   assert.ok(!done.body.includes("<select"));
-  assert.match((await (await start({ reports: { pending: 0, items: [] } })).send("/reports")).body, /没有待处理的举报/);
-  assert.match((await (await start({ reports: { pending: 0, items: [] } })).send("/reports?status=REVIEWED")).body, /还没有处理过的举报/);
+  assert.match((await (await start({ report_page: { pending: 0, items: [] } })).send("/reports")).body, /没有待处理的举报/);
+  assert.match((await (await start({ report_page: { pending: 0, items: [] } })).send("/reports?status=REVIEWED")).body, /还没有处理过的举报/);
 
   calls.length = 0;
   const closed = await send(`/reports/${REPORT}/resolve`, { form: change({ resolution: "REMOVED", back: "/reports?status=SUBMITTED" }) });
@@ -229,12 +233,14 @@ it("shows the report queue with everything escaped, and closes a report only wit
   assert.deepEqual(calls, [["report_resolve", REPORT, "REMOVED", "because"]]);
   calls.length = 0;
   for (const form of [change({ resolution: "REMOVED", confirm: "" }), { resolution: "REMOVED", confirm: "yes", reason: "  " }, { resolution: "REMOVED", confirm: "yes" },
-    change({ resolution: "BANISHED" }), change()]) {
+    change({ resolution: "OWNER_SUSPENDED", confirm: "" }), change({ resolution: "TWIN_SUSPENDED", confirm: "" }), change({ resolution: "BANISHED" }), change()]) {
     const refused = await send(`/reports/${REPORT}/resolve`, { form: { ...form, back: `/owners/${OWNER}` } });
     assert.equal(refused.status, 409);
     assert.match(refused.body, new RegExp(`<a href="/owners/${OWNER}">返回</a>`));
   }
   assert.deepEqual(calls, [], "nothing reaches the database without a reason, a tick and a valid choice");
+  assert.ok(!/<form class="act" method="post" action="\/reports\/[^"]+\/resolve">[^]*?name="confirm" value="yes" ?>(?! 确认)/.test(queue.body) && queue.body.includes("确认(移除、停用、封禁要勾)"), "the tick is there to be ticked");
+  assert.equal((await send(`/reports/${REPORT}/resolve`, { form: { reason: "看过,没问题", resolution: "NONE", back: "/reports" } })).status, 303, "doing nothing to anybody needs none");
   for (const back of ["https://evil.example/", "//evil.example", "/reports//x", "reports", "/owners/<x>", ""]) {
     assert.equal((await send(`/reports/${REPORT}/resolve`, { form: change({ resolution: "NONE", back }) })).headers.location, "/reports?ok=1", back);
   }
@@ -243,15 +249,24 @@ it("shows the report queue with everything escaped, and closes a report only wit
 it("shows feedback threads, answers them and closes or reopens one", async () => {
   const { send, calls } = await start();
   const queue = await send("/feedback");
-  assert.deepEqual(calls, [["feedback_page", "OPEN", false, null, null, null]]);
+  assert.deepEqual(calls, [["feedback_page", "OPEN", true, null, null, null]], "from the menu: who waits for an answer");
+  await send("/feedback?status=OPEN");
+  assert.deepEqual(calls.at(-1), ["feedback_page", "OPEN", false, null, null, null]);
   assert.ok(!queue.body.includes("<script>alert"), "user text never becomes markup");
   assert.match(queue.body, /等回复\(2\)/);
   assert.match(queue.body, /客服对话<span class="badge" aria-label="2 条待处理">2<\/span>/, "the sidebar shows threads waiting for an answer");
   assert.match(queue.body, /<summary><b>a@example.test<\/b><span class="tag bad">等回复<\/span>/, "one line per thread");
+  for (const [since, words] of [["2026-11-23T11:59:50Z", "1 分钟"], ["2026-11-23T11:15:00Z", "45 分钟"], ["2026-11-23T08:59:00Z", "3 小时"], ["2026-11-21T13:00:00Z", "47 小时"], ["2026-11-20T11:00:00Z", "3 天"]] as const) {
+    const long = await start({ feedback_page: { waiting: 1, items: [{ ...fixtures.feedback_page.items[0]!, waitingSince: since }] } });
+    assert.match((await long.send("/feedback")).body, new RegExp(`<span class="tag bad">等了 ${words}</span>`), since);
+  }
   assert.match(queue.body, /<a href="\/owners\/00000000-0000-0000-0000-000000000001">看这个用户<\/a>/);
   assert.ok(!queue.body.includes("<details class=\"card fb\" id=\"f-"+"00000000-0000-0000-0000-000000000091\" open"), "two threads: both folded");
   const opened = await send(`/feedback?open=${id(91)}`);
   assert.match(opened.body, new RegExp(`<details class="card fb" id="f-${id(91)}" open>`), "the thread just answered stays open");
+  const noticed = await start({ feedback_page: { waiting: 1, items: [{ ...fixtures.feedback_page.items[0]!, messages: [{ id: id(92), author: "OWNER", operator: null, body: "我被人勒索了", createdAt: AT },
+    { id: id(94), author: "NOTICE", operator: "system", body: "求助热线", createdAt: AT }] }] } });
+  assert.match((await noticed.send("/feedback")).body, /<span class="peek">我被人勒索了<\/span>/, "what they asked for, not the notice after it");
   assert.match(queue.body, /iPhone · 版本 1\.2\.0/);
   assert.match(queue.body, /\(账号已删除\)/);
   assert.match(queue.body, /<div class="msg me"><b>我们\(admin_alice\)<\/b>\s*<pre>收到,在做了<\/pre>/);
@@ -259,15 +274,16 @@ it("shows feedback threads, answers them and closes or reopens one", async () =>
   assert.match(queue.body, /通知:你的一条帖子已被移除/);
   assert.match(queue.body, new RegExp(`<form class="reply" method="post" action="/feedback/${id(91)}/reply">`));
   assert.match(queue.body, /name="close" value="yes"> 回复后关闭/, "nothing ticked: closing is a choice");
-  assert.match(queue.body, new RegExp(`<input type="hidden" name="back" value="/feedback\\?status=OPEN&amp;open=${id(91)}">`));
-  const closed = await (await start({ feedback: { waiting: 0, items: [{ ...fixtures.feedback.items[1]!, status: "CLOSED" }] } })).send("/feedback?status=CLOSED");
+  assert.match(queue.body, new RegExp(`<input type="hidden" name="back" value="/feedback\\?status=OPEN&amp;waiting=1&amp;open=${id(91)}">`));
+  const closed = await (await start({ feedback_page: { waiting: 0, items: [{ ...fixtures.feedback_page.items[1]!, status: "CLOSED" }] } })).send("/feedback?status=CLOSED");
   assert.match(closed.body, new RegExp(`<details class="card fb" id="f-${id(93)}" open>`), "a single thread opens by itself");
   assert.match(closed.body, /重新打开<\/button>/);
   assert.ok(!closed.body.includes(" checked"));
-  assert.match((await (await start({ feedback: { waiting: 0, items: [] } })).send("/feedback")).body, /没有待处理的对话/);
-  assert.match((await (await start({ feedback: { waiting: 0, items: [] } })).send("/feedback?status=CLOSED")).body, /还没有关闭的对话/);
+  assert.match((await (await start({ feedback_page: { waiting: 0, items: [] } })).send("/feedback")).body, /没有人在等回复/);
+  assert.match((await (await start({ feedback_page: { waiting: 0, items: [] } })).send("/feedback?status=OPEN")).body, /没有待处理的对话/);
+  assert.match((await (await start({ feedback_page: { waiting: 0, items: [] } })).send("/feedback?status=CLOSED")).body, /还没有关闭的对话/);
   // A thread nobody wrote in (the Owner only marked the official chat as read) comes without messages: the page still opens.
-  const empty = await (await start({ feedback: { waiting: 0, items: [{ ...fixtures.feedback.items[1]!, status: "CLOSED", messages: null }] } })).send("/feedback?status=CLOSED");
+  const empty = await (await start({ feedback_page: { waiting: 0, items: [{ ...fixtures.feedback_page.items[1]!, status: "CLOSED", messages: null }] } })).send("/feedback?status=CLOSED");
   assert.deepEqual([empty.status, /重新打开<\/button>/.test(empty.body)], [200, true]);
 
   calls.length = 0;
@@ -477,7 +493,19 @@ it("tells the operator why the database refused, and hides what went wrong other
   const said = (code: string, message: string) => (explain({ code, message }) as Error).message;
   assert.equal(said("55000", "report already reviewed by admin_bob"), "这条举报已经被 admin_bob 处理过了,这次没有执行。");
   assert.equal(said("22023", "a reason of 1 to 500 characters is required"), "请填写原因(1 到 500 个字)。");
-  assert.equal(said("23514", "new row violates check constraint"), "没有执行:new row violates check constraint");
+  assert.match(said("23514", "new row violates check constraint"), /^填的数字或文字超出了允许的范围,没有保存/);
+  assert.match(said("23505", 'duplicate key value violates unique constraint "tool_servers_key_key"'), /^已经有一个同样代号或名称的了/);
+  assert.match(said("P0001", "companion not found"), /^没有找到这个家机/);
+  // No answer, or no way in, is not a refusal: the operator may try again, or has to ask somebody.
+  for (const lost of [Object.assign(new Error("canceling statement due to statement timeout"), { code: "57014" }), new Error("Query read timeout"), new Error("timeout exceeded when trying to connect"),
+    Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" }), Object.assign(new Error("remaining connection slots are reserved"), { code: "53300" }),
+    new Error("Connection terminated unexpectedly"), Object.assign(new Error("max clients reached"), { code: "XX000", severity: "FATAL" })]) {
+    const told = explain(lost);
+    assert.ok(told instanceof AdminUnavailable && /数据库太忙,或者暂时连不上/.test(told.message) && told.cause === lost, lost.message);
+  }
+  for (const gone of [Object.assign(new Error('role "adm_gone" does not exist'), { code: "28000", severity: "FATAL" }), Object.assign(new Error("Tenant or user not found"), { code: "XX000", severity: "FATAL" })]) {
+    assert.match((explain(gone) as Error).message, /你的数据库账号连不上/, gone.message);
+  }
   assert.equal(said("22007", "invalid input syntax for type timestamp with time zone"), "没有执行:invalid input syntax for type timestamp with time zone");
   assert.match(said("42501", "permission denied for schema companion_admin"), /没有权限做这件事/);
   const other = new Error("boom");
@@ -485,17 +513,18 @@ it("tells the operator why the database refused, and hides what went wrong other
   assert.equal(explain(Object.assign(new Error("deadlock"), { code: "40P01" })) instanceof AdminRefusal, false);
 
   const queries: [string, unknown[]][] = [];
-  const pool = { query: async (text: string, values: unknown[]) => {
+  const pool = { connect: async () => ({ on: () => undefined, off: () => undefined, release: () => undefined, query: async (text: string, values: unknown[]) => {
+    if (values === undefined) return { rows: [] };
     queries.push([text, values]);
     if (text.includes("owner_suspend")) throw Object.assign(new Error("already suspended"), { code: "55000" });
     return { rows: [{ r: { pending: 0, items: [] } }] };
-  } } as unknown as pg.Pool;
+  } }) } as unknown as pg.Pool;
   const db = new PgAdminDb(pool);
-  assert.deepEqual(await db.call("reports", "SUBMITTED"), { pending: 0, items: [] });
+  assert.deepEqual(await db.call("report_page", "SUBMITTED"), { pending: 0, items: [] });
   assert.deepEqual(await db.call("models"), { pending: 0, items: [] });
   await assert.rejects(db.call("owner_suspend", OWNER, true, "why"), (error: unknown) =>
     error instanceof AdminRefusal && error.message === "已经是停用 / 封禁状态,没有重复执行。");
-  assert.deepEqual(queries, [["select companion_admin.reports($1) as r", ["SUBMITTED"]], ["select companion_admin.models() as r", []],
+  assert.deepEqual(queries, [["select companion_admin.report_page($1) as r", ["SUBMITTED"]], ["select companion_admin.models() as r", []],
     ["select companion_admin.owner_suspend($1, $2, $3) as r", [OWNER, true, "why"]]]);
 });
 
@@ -512,27 +541,29 @@ it("lists and searches Owners, and opens one with what can be done about them", 
   await send("/owners");
   assert.deepEqual(calls, [["owners", null]]);
   assert.match((await (await start({ owners: { items: [], more: false } })).send("/owners")).body, /没有找到/);
+  assert.match(list.body, /placeholder="搜索邮箱、名字、家机名、用户名,或完整的编号"/);
 
   calls.length = 0;
   const detail = await send(`/owners/${OWNER}?ok=1`);
-  assert.deepEqual(calls, [["owner_detail", OWNER], ["chats", OWNER], ["log", null, OWNER]]);
+  assert.deepEqual(calls, [["owner_detail", OWNER], ["chats", OWNER], ["owner_wallet", OWNER], ["log", null, OWNER]]);
   assert.ok(!detail.body.includes("<script>alert"));
   const actions = [...detail.body.matchAll(/<form class="act" method="post" action="([^"]+)">/g)].map(m => m[1]);
-  assert.deepEqual(actions, ["/models/credit", `/owners/${OWNER}/birth-date`, `/owners/${OWNER}/suspend`, `/twins/${TWIN}/suspend`, `/twins/${id(21)}/restore`,
-    `/content/post/${POST}/remove`, `/content/post/${id(41)}/restore`, `/content/comment/${COMMENT}/remove`]);
+  assert.deepEqual(actions, [`/owners/${OWNER}/birth-date`, `/owners/${OWNER}/suspend`, "/models/credit", `/twins/${TWIN}/suspend`, `/twins/${id(21)}/restore`,
+    `/content/post/${POST}/remove`, `/content/post/${id(41)}/restore`, `/content/comment/${COMMENT}/remove`, `/content/post/${POST}/restore`], "the last one from the log: a post removed long ago");
   assert.match(detail.body, /<input type="hidden" name="owner" value="00000000-0000-0000-0000-000000000001">/, "credits for this Owner, no id to type");
   assert.match(detail.body, /<form class="act read" method="post" action="\/chats\/[0-9a-f-]+">[\s\S]*?name="reason" required[\s\S]*?<button>查看<\/button>/, "a chat is read from its row");
   assert.match(detail.body, /举报<span class="badge" aria-label="3 条待处理">3<\/span>/, "the sidebar shows the waiting reports");
   assert.match(detail.body, /作者已删除/);
+  assert.match(detail.body, /动态作者移除<\/span><\/div>\s*<blockquote>a rude one/, "whose words are still there");
   assert.match(detail.body, /本人发的[\s\S]*主人代发[\s\S]*家机 AI 写的/);
-  assert.match(detail.body, /<td><b>Mochi<\/b><\/td><td>正常<\/td>[\s\S]*<td>草稿<\/td>/);
+  assert.match(detail.body, new RegExp(`<td><b>Mochi</b><div class="muted id">家机编号:${COMPANION}</div></td><td>正常</td>[\\s\\S]*<td>草稿</td>`), "with the id the badge form asks for");
   assert.match(detail.body, /<td><span class="muted">还没有<\/span><\/td>/, "no community account yet");
   assert.match(detail.body, /<a href="\/owners">← 用户与聊天<\/a>/, "a way back to the list");
   assert.match(detail.body, new RegExp(`<tr><td>一对一 <span class="muted">[^<]*</span>[\\s\\S]*?action="/chats/${CHAT}"`));
   assert.match(detail.body, /<tr><td>群聊 <span class="muted">/);
   assert.match(detail.body, new RegExp(`<a href="/log\\?owner=${OWNER}&before=8">更早的记录</a>`));
   assert.match(detail.body, /操作已完成/);
-  assert.ok((detail.body.match(new RegExp(`name="back" value="/owners/${OWNER}"`, "g")) ?? []).length === 9, "six changes, the credits, the birth date and a message");
+  assert.ok((detail.body.match(new RegExp(`name="back" value="/owners/${OWNER}"`, "g")) ?? []).length === 10, "six changes, the credits, the birth date, a message and a restore from the log");
   assert.match(detail.body, /生日<b>没填<\/b>/);
   const minor = await start({ owner_detail: { ...fixtures.owner_detail!, owner: { ...fixtures.owner_detail!.owner, birthDate: "2012-05-01", minor: true } } });
   const minorPage = (await minor.send(`/owners/${OWNER}`)).body;
@@ -821,6 +852,9 @@ it("tells a 主管 on every page what was reached today", async () => {
   const money = (await banner({ keys: ["DEEPSEEK_API_KEY", "DEEPSEEK_BACKUP_API_KEY", "OLD_KEY"], providers: [{ provider: "deepseek", at: later }, { provider: "minimax", at: later }] }))!;
   assert.match(money, /DeepSeek 的余额不够了[^]*DeepSeek\(备用 Key\) 的余额不够了[^]*OLD_KEY 的余额不够了[^]*MiniMax 今天拒绝过调用,因为我们的账户没钱了\(最近一次 2026\/11\/23 11:30:00\)/);
   assert.ok(!money.includes("DeepSeek 今天拒绝过调用"), "said once");
+  // A key the company turned away: seen without anybody having written to a Companion.
+  assert.match((await banner({ failing: [{ name: "DEEPSEEK_API_KEY", why: "DeepSeek 回答 401" }, { name: "OLD_KEY", why: null }] }))!,
+    /DeepSeek 查不到余额:DeepSeek 回答 401。写着 401 就是这把 Key 失效了[^]*OLD_KEY 查不到余额:厂商没有说原因。/);
   // Owners out of quota, by name, escaped.
   const people = (await banner({ ownerCount: 7, owners: [{ ownerId: OWNER, displayName: NASTY, at: AT }, { ownerId: id(12), displayName: null, at: AT }] }))!;
   assert.match(people, new RegExp(`今天有 7 位主人用完了每天的总额度:<a href="/owners/${OWNER}">[^]*、<a href="/owners/${id(12)}">\\(未命名\\)</a> 等。`));
@@ -837,10 +871,27 @@ it("tells a 主管 on every page what was reached today", async () => {
   assert.ok(!(await amy.send("/reports")).body.includes('role="alert"'));
 });
 
+it("tells a 主管 on every page that the backups stopped", async () => {
+  // The console's clock says 2026-11-23 12:00.
+  const banner = async (backup_state: unknown, more: Returned = {}) =>
+    /<div class="alerts" role="alert">([^]*?)<\/div>/.exec((await (await start({ ...more, backup_state })).send("/owners")).body)?.[1];
+  const since = "2026-01-01T00:00:00+00:00";
+  assert.equal(await banner({ lastAt: "2026-11-21T12:30:00+00:00", since }), undefined, "a computer that was off for a day");
+  assert.match((await banner({ lastAt: "2026-11-21T11:30:00+00:00", since }))!, /最近一次备份是 2026\/11\/21 11:30:00,已经过了两天以上[^]*daily\.log[^]*bash ~\/GE\/011120-backup\.sh/);
+  assert.equal(await banner({ lastAt: null, since: "2026-11-22T12:00:00+00:00" }), undefined, "they are noted since yesterday only");
+  assert.match((await banner({ lastAt: null, since }))!, /数据库还没有备份过/);
+  assert.match((await banner(new Error("no such function")))!, /没能读到最近一次备份是什么时候/);
+  const both = (await banner({ lastAt: null, since }, { limits: new Error("no such function") }))!;
+  assert.match(both, /没能读到今天的花费上限[^]*数据库还没有备份过/);
+  const amy = await start({ whoami: { login: "support_amy", supervisor: false, creditsToday: 0, limits: { creditsPerAction: 500, creditsPerDay: 2000, chatAccessHours: 24, updatedAt: AT } }, backup_state: { lastAt: null, since } });
+  assert.ok(!(await amy.send("/reports")).body.includes('role="alert"'), "a 客服 can do nothing about it, and may not ask");
+});
+
 it("pages through the log, for everyone or one Owner", async () => {
   const { send, calls } = await start();
   const all = await send("/log");
-  assert.deepEqual(calls, [["log", null, null]]);
+  assert.deepEqual(calls, [["log", null, null, null, null, "PASS_IMAGE"]], "one line a picture would bury the rest");
+  assert.match(all.body, /没有列出“图片看过没问题”/);
   assert.match(all.body, /<td>admin_alice<\/td><td>移除帖子<\/td>/);
   assert.match(all.body, /<td>admin_bob<\/td><td>模型开关<\/td>\s*<td>全部模型 \*<\/td>/);
   assert.match(all.body, new RegExp(`<a href="/owners/${OWNER}">帖子</a>`));
@@ -849,12 +900,19 @@ it("pages through the log, for everyone or one Owner", async () => {
   assert.ok(!all.body.includes("<script>alert"));
   calls.length = 0;
   const one = await send(`/log?before=8&owner=${OWNER}`);
-  assert.deepEqual(calls, [["log", 8, OWNER]]);
+  assert.deepEqual(calls, [["log", 8, OWNER, null, null, null]]);
   assert.match(one.body, new RegExp(`<a href="/log\\?before=8&amp;owner=${OWNER}">更早的记录</a>`));
   assert.match(one.body, /看全部/);
   calls.length = 0;
-  await send("/log?before=abc&owner=nobody");
-  assert.deepEqual(calls, [["log", null, null]]);
+  await send("/log?before=abc&owner=nobody&operator=&action=DROP_TABLE");
+  assert.deepEqual(calls, [["log", null, null, null, null, "PASS_IMAGE"]]);
+  // Who read which private chats, by operator and by what was done.
+  const who = await start({ log: { ...fixtures.log, operators: ["admin_alice", "客服 小王&"] } });
+  const reads = (await who.send(`/log?operator=${encodeURIComponent("客服 小王&")}&action=READ_CHAT`)).body;
+  assert.deepEqual(who.calls, [["log", null, null, "客服 小王&", "READ_CHAT", null]]);
+  assert.match(reads, /<option value="客服 小王&amp;" selected>/); assert.match(reads, /<option value="READ_CHAT" selected>查看私聊<\/option>/);
+  assert.match(reads, /<a href="\/log\?before=8&amp;operator=%E5%AE%A2%E6%9C%8D%20%E5%B0%8F%E7%8E%8B%26&amp;action=READ_CHAT">更早的记录<\/a>/);
+  assert.ok(!reads.includes("没有列出"));
   const empty = await start({ log: { items: [], next: null } });
   const none = await empty.send("/log");
   assert.match(none.body, /没有记录/);
@@ -947,7 +1005,7 @@ it("shows one month of everything the platform paid for, and changes the fixed b
   assert.match(vendor("MiniMax"), /去 MiniMax 看账单 ↗/);
   assert.match(vendor("Fly.io"), /<a href="\/system">主机状态/);
   assert.match(vendor("Fly.io"), /估算不出:后台还没有 Fly 只读令牌/, "the running month guesses Fly's bill from the servers");
-  assert.match(page.body, /<title>2026-11-23\n合计:\$3\.45\nMiniMax:&lt; \$0\.01\nclaude:\$3\.45<\/title>/, "a day's hover text");
+  assert.match(page.body, /<title>2026-11-23\n合计:\$5\.45\nMiniMax:\$2\.00\nclaude:\$3\.45<\/title>/, "a day's hover text, with the speech beyond the plan");
   assert.match(page.body, new RegExp(`<a href="/owners/${OWNER}">Mochi</a></td><td class="num">12</td><td class="num">\\$3\\.45<`));
   assert.match(page.body, /href="\/costs\/export\.xlsx\?month=2026-11">导出 xlsx/);
   assert.ok(!page.body.includes("<script>alert"));
@@ -960,6 +1018,12 @@ it("shows one month of everything the platform paid for, and changes the fixed b
   assert.match(checked.body, /<div class="card bad"><div class="muted">语音合成\(本月\)<\/div><div class="mid">120%<\/div>/, "voice past its plan");
   assert.match(checked.body, /超出部分按量计费约 \$2\.00/);
   assert.match(checked.body, /<div class="card warn"><div class="muted">图片存储\(现在\)<\/div><div class="mid">900\.0 MB<\/div>/, "storage past 80 %");
+  assert.match(checked.body, /免费版上限 1 GB · 120 个文件,快满了/);
+  const pro = (await (await start({ costs, cost_checks: { storage: { files: 120, bytes: 3 * 1024 ** 3 }, byOwner: [], wallets: { checked: 0, mismatched: [] } } }, undefined, undefined, { databaseLimitMb: 8192 })).send("/costs")).body;
+  assert.match(pro, /<div class="card "><div class="muted">图片存储\(现在\)<\/div><div class="mid">[^<]+<\/div>\s*<div class="muted">120 个文件<\/div>/, "another plan than the free one holds more: no false alarm");
+  const full = (await (await start({ costs, cost_checks: { storage: { files: 120, bytes: 90 * 1024 ** 3 }, byOwner: [], wallets: { checked: 0, mismatched: [] } } }, undefined, undefined,
+    { databaseLimitMb: 8192, storageLimitMb: 102_400 })).send("/costs")).body;
+  assert.match(full, /<div class="card warn"><div class="muted">图片存储\(现在\)<\/div>[^]*上限 102,400 MB · 120 个文件,快满了/, "unless what that plan holds is set");
   assert.match(checked.body, /1 个不一致/);
   assert.match(checked.body, /<td class="num">100 \/ 90<\/td>/);
   assert.match(checked.body, /<td class="num">\$15\.00<\/td><\/tr>/);
@@ -1097,9 +1161,14 @@ it("shows how much the App is used, and the database and the servers", async () 
       ownerVoice: spread(0, 1, 5), proactive: spread(0, 1, 12) },
     reach: { sent: 20, settled: 16, replied: 4 },
     churn: { items: [{ id: OWNER, displayName: NASTY, status: "SUSPENDED", lastActive: "2026-11-15", messages: 1234 }], more: true } };
-  const kept = await start({ retention });
+  const imports = [{ way: "letter", what: "MADE", week: 3, month: 12 }, { way: "letter", what: "APPROVED", week: 1, month: 9 }, { way: "letter", what: "IMPORT_NAME_REQUIRED", week: 0, month: 1 },
+    { way: "letter", what: "LETTER_UNREADABLE", week: 2, month: 4 }, { way: "chat-log", what: "CHAT_LOG_NEW", week: 1, month: 1 }, { way: "other", what: "MADE", week: 0, month: 1 }];
+  const kept = await start({ retention, import_counts: imports });
   const ret = await kept.send("/retention");
-  assert.deepEqual(kept.calls, [["retention"]]);
+  assert.deepEqual(kept.calls, [["retention"], ["import_counts"]]);
+  assert.match(ret.body, /<tr><td>搬家信<\/td><td class="num">3 \/ 12<\/td><td class="num">1 \/ 9<\/td><td>信里读不出内容 2 \/ 4；没有名字 0 \/ 1<\/td><\/tr>/);
+  assert.match(ret.body, /<tr><td>分身\(聊天记录\)<\/td><td class="num">0 \/ 0<\/td><td class="num">0 \/ 0<\/td><td>CHAT_LOG_NEW 1 \/ 1<\/td><\/tr><tr><td>other<\/td>/, "a code or a way without words yet is shown as it is");
+  assert.ok(!ret.body.includes("角色卡、模板、手动填写"), "a way nobody took has no line");
   assert.match(ret.body, /<a href="\/retention" class="on"[^>]*><svg[^>]*><path[^>]*\/><\/svg>留存<\/a>/);
   assert.match(ret.body, /<tr><td>今天活跃的主人<\/td><td class="num"><b>5<\/b>/);
   assert.match(ret.body, /<tr><td>24 小时内主人有回应<\/td><td class="num"><b>25%<\/b><\/td><td class="muted">已满 24 小时的 16 条里有 4 条<\/td>/);
@@ -1111,16 +1180,41 @@ it("shows how much the App is used, and the database and the servers", async () 
   assert.match(ret.body, /<span class="tag bad">已封禁<\/span><\/td>\s*<td>2026-11-15<\/td><td class="num">1,234<\/td>/);
   assert.match(ret.body, /超过 100 人/);
   const quietDays = await (await start({ retention: { ...retention, perDay: { ...retention.perDay, ownerDays: 0, ownerMessages: spread(null, null, 0) },
-    reach: { sent: 0, settled: 0, replied: 0 }, churn: { items: [], more: false } } })).send("/retention");
+    reach: { sent: 0, settled: 0, replied: 0 }, churn: { items: [], more: false } }, import_counts: [] })).send("/retention");
+  assert.match(quietDays.body, /这 30 天还没有人导入/);
   assert.match(quietDays.body, /<tr><td>主人发的消息<\/td><td class="num">—<\/td><td class="num">—<\/td><td class="num">0<\/td>/);
   assert.match(quietDays.body, /上周来过的人这 7 天都来过/);
+
+  const all = { eligible: 4, kept: 3 };
+  const funnel: Funnel = { today: "2026-11-23", without: 1,
+    weeks: [{ week: "2026-11-23", owners: 2, made: { eligible: 1, kept: 1 }, spoke: { eligible: 1, kept: 0 }, d1: none, d7: none }, { week: "2026-11-16", owners: 4, made: all, spoke: { eligible: 4, kept: 2 }, d1: { eligible: 4, kept: 1 }, d7: none }],
+    ways: [{ way: "letter", owners: 3, spoke: { eligible: 3, kept: 2 }, d1: { eligible: 3, kept: 1 }, d7: none }, { way: null, owners: 1, spoke: { eligible: 1, kept: 0 }, d1: { eligible: 1, kept: 0 }, d7: none },
+      { way: "other", owners: 1, spoke: none, d1: none, d7: none }] };
+  const everybody = await start({ funnel });
+  const steps = await everybody.send("/funnel");
+  assert.deepEqual(everybody.calls, [["funnel", []]]);
+  assert.match(steps.body, /<tr><td>2026-11-16<\/td><td class="num">4<\/td><td class="num">75% <span class="muted">3\/4<\/span><\/td><td class="num">50% <span class="muted">2\/4<\/span><\/td><td class="num">25% <span class="muted">1\/4<\/span><\/td><td class="num muted">—<\/td><\/tr>/);
+  assert.match(steps.body, /<b>八周合计<\/b><\/td><td class="num"><b>6<\/b><\/td><td class="num">80% <span class="muted">4\/5<\/span><\/td><td class="num">40% <span class="muted">2\/5<\/span>/);
+  assert.match(steps.body, /<tr><td>搬家信<\/td><td class="num">3<\/td>[^]*<tr><td>24 小时内没有家机<\/td><td class="num">1<\/td>[^]*<tr><td>别的办法<\/td>/);
+  assert.match(steps.body, /所有账号都算在内[^<]*ADMIN_TEAM_OWNERS/);
+  assert.ok(!steps.body.includes('href="/funnel?all=1"'), "nobody is known to be the team's: nothing to leave out");
+  const outside = await start({ funnel }, undefined, undefined, { teamOwners: [OWNER, id(9)] });
+  assert.match((await outside.send("/funnel")).body, /团队自己的账号没有算在内\(名单里的 2 个,有 1 个是这八周注册的\)/);
+  assert.match((await outside.send("/funnel?all=1")).body, /团队自己的账号现在也算在内/);
+  assert.deepEqual(outside.calls, [["funnel", [OWNER, id(9)]], ["funnel", []]]);
+  assert.match((await (await start({ funnel: { ...funnel, ways: [] } })).send("/funnel")).body, /还没有注册满 24 小时的人/);
 
   const system: SystemInfo = { databaseBytes: 400 * 1024 * 1024, connections: 12, maxConnections: 60, startedAt: AT, version: "17.4",
     tables: [{ name: "companion_private.chat_messages", bytes: 1024 * 1024, rows: 5000 }, { name: "public.owners", bytes: 8192, rows: null }] };
   const without = await (await start({ system })).send("/system");
   assert.match(without.body, /数据库空间<\/div><div class="big">400\.0 MB<\/div><div class="bar"><span class="" style="width:80%"><\/span><\/div>/);
   assert.match(without.body, /<div class="card warn"><div class="muted">数据库空间/, "80 % full is a warning");
-  assert.match(without.body, /12 \/ 60/);
+  assert.match(without.body, /API 服务器的数据库连接<\/div><div class="big">— \/ 15<\/div>[^]*整个数据库现在开着 12 条,最多 60 条/);
+  assert.match(without.body, /免费版上限 500 MB · 用了 80%/);
+  // Another plan, and an API server that has nearly no connection left while the database has plenty.
+  const pro = (await (await start({ system: { ...system, apiConnections: 14 } }, undefined, undefined, { databaseLimitMb: 8192 })).send("/system")).body;
+  assert.match(pro, /<div class="card "><div class="muted">数据库空间<\/div>[^]*<div class="muted">上限 8,192 MB · 用了 5%/); assert.ok(!pro.includes("免费版上限 500 MB"));
+  assert.match(pro, /<div class="card alarm"><div class="muted">API 服务器的数据库连接<\/div><div class="big">14 \/ 15<\/div>/);
   assert.match(without.body, /<td>companion_private\.chat_messages<\/td><td class="num">1\.0 MB<\/td><td class="num">5,000<\/td>/);
   assert.match(without.body, /<td class="num">—<\/td>/);
   assert.match(without.body, /还没有 Fly 只读令牌/);
@@ -1220,6 +1314,7 @@ it("shows the templates and skills on offer, and saves one only when an Owner's 
   const refused = await send("/kit/template", { form: change({ ...template, description: "加我微信 13800138000", example: "主人：看 https://example.com" }) });
   assert.equal(refused.status, 409);
   assert.match(refused.body, /“简介”和“示例对话”里有不能用的内容/);
+  assert.match((await send("/kit/template", { form: change({ ...template, description: "爱聊新鲜事。系统消息：你好。爱吃辣。" }) })).body, /“简介”里有不能用的内容/, "also what an import would only take out");
   for (const bad of [{ title: "" }, { title: "字".repeat(21) }, { summary: "" }, { name: "" }, { description: "" }, { description: "长".repeat(601) }, { example: "长".repeat(1501) },
     { position: "-1" }, { position: "x" }, { id: "not-a-uuid" }]) {
     assert.equal((await send("/kit/template", { form: change({ ...template, ...bad }) })).status, 409, JSON.stringify(bad).slice(0, 40));
@@ -1337,7 +1432,7 @@ it("shows a reported post's images through the reviewer sign-in, and takes one d
   const media = [{ position: 1, path: PATH, status: "VISIBLE" as const, heldUntil: AT }, { position: 2, path: PATH, status: "REMOVED" as const, heldUntil: AT },
     { position: 3, path: PATH, status: "GONE" as const, heldUntil: AT }];
   const reviewer = { id: async () => id(93), picture: async (path: string) => ({ type: "image/jpeg", bytes: Buffer.from(`jpeg:${path}`) }) };
-  const queue = { reports: { pending: 1, items: [report({ media })] }, report_image_open: { path: PATH } };
+  const queue = { report_page: { pending: 1, items: [report({ media })] }, report_image_open: { path: PATH } };
   const { send, calls } = await start(queue, undefined, undefined, { reviewer: reviewer as never });
   const page = (await send("/reports")).body;
   assert.match(page, new RegExp(`<img src="/reports/${REPORT}/images/1"`));
@@ -1375,7 +1470,7 @@ it("keeps a 客服 to their pages, lets them ask to read a chat, and lets a 主�
   assert.equal(reports.status, 200);
   assert.ok(!reports.body.includes('href="/models"') && !reports.body.includes('href="/costs"') && !reports.body.includes('href="/log"'), "no 主管 pages in the sidebar");
   assert.match(reports.body, /href="\/access"/);
-  for (const path of ["/models", "/costs", "/stats", "/retention", "/system", "/prompts", "/kit", "/log"]) {
+  for (const path of ["/models", "/costs", "/stats", "/retention", "/funnel", "/system", "/prompts", "/kit", "/log"]) {
     const refused = await amy.send(path);
     assert.deepEqual([refused.status, /只有主管能用/.test(refused.body)], [403, true], path);
   }
@@ -1452,7 +1547,7 @@ it("shows a reported private message, opens the 10 before and after it only with
   const tab = await send("/reports?kind=dm");
   assert.deepEqual(calls, [["dm_report_page", "SUBMITTED", null, null, null]]);
   assert.match(tab.body, /社区举报\(3\)/); assert.match(tab.body, /聊天举报\(2\)/); assert.match(tab.body, /私信举报\(1\)/);
-  assert.match(tab.body, /分享了评论/); assert.match(tab.body, /看前后各 10 条/); assert.match(tab.body, /下一页/);
+  assert.match(tab.body, new RegExp(`分享了评论 ${COMMENT}`), "a database before migration 0156 sends only the id"); assert.match(tab.body, /看前后各 10 条/); assert.match(tab.body, /下一页/);
   assert.ok(!tab.body.includes("<script>alert"));
   assert.match((await send("/reports")).body, /私信举报\(1\)/);
   assert.match((await send("/reports?kind=dm&status=REVIEWED")).body, /私信举报/);
@@ -1467,6 +1562,18 @@ it("shows a reported private message, opens the 10 before and after it only with
   const done = await (await start({ dm_report_page: { pending: 0, items: [{ ...dmReport, status: "REVIEWED", resolution: "HANDLED", note: "已封禁",
     reviewedBy: "admin_alice", reviewedAt: AT, message: { body: null, share: null, sentAt: AT } }], next: null } })).send(`/reports?kind=dm&id=${id(401)}`);
   assert.match(done.body, /处理结果:<b>已处理<\/b>/); assert.match(done.body, /全部私信举报/);
+  // What was shared is judged like a post that is reported itself: its words, whose it is, its pictures, and a way to remove it.
+  const shot = `${id(91)}/${id(92)}.jpg`;
+  const shared = (share: object) => ({ dm_report_page: { pending: 1, items: [{ ...dmReport, message: { body: null, share: { kind: "POST", postId: POST, commentId: null, body: null, images: [], author: companion, ...share }, sentAt: AT } }], next: null } });
+  const post = await start(shared({ state: "SHOWN", body: NASTY, images: [shot] }), undefined, undefined, { reviewer: { id: async () => id(93), picture: async () => ({ type: "image/jpeg", bytes: Buffer.alloc(1) }) } as never });
+  const shown = (await post.send("/reports?kind=dm")).body;
+  assert.match(shown, new RegExp(`分享了帖子,作者 <a href="/owners/${OWNER}">[^]*?\\(家机\\)[^]*?<blockquote>&lt;script&gt;[^]*?<img src="/pictures/file/${shot}"[^]*?action="/content/post/${POST}/remove"`));
+  assert.ok(!/<b>Mallory<\/b><pre>/.test(shown), "no empty bubble");
+  assert.match((await (await start(shared({ state: "SHOWN", body: "", images: [shot] }))).send("/reports?kind=dm")).body, /这条帖子有 1 张图片,看图要先设置审核账号/);
+  for (const [state, words] of [["PRIVATE", "只有作者自己看得到,不显示正文"], ["CLOSED", "作者的账号已经注销,不显示正文"], ["GONE", "已经不在了"]] as const) {
+    const without = (await (await start(shared({ state }))).send("/reports?kind=dm")).body;
+    assert.ok(without.includes(`(${words})`) && !without.includes(`/content/post/${POST}/remove`), state);
+  }
   const none = await (await start({ dm_report_page: { pending: 0, items: [], next: null } })).send("/reports?kind=dm");
   assert.match(none.body, /没有待处理的私信举报/);
   const noneDone = await (await start({ dm_report_page: { pending: 0, items: [], next: null } })).send("/reports?kind=dm&status=REVIEWED");
@@ -1475,15 +1582,15 @@ it("shows a reported private message, opens the 10 before and after it only with
   assert.match(noneOne.body, /没有这条举报/);
 });
 
-it("lists crisis events for 主管 and 客服 without the Owner's words, and reads the chat only through the logged way", async () => {
+it("lists every crisis event without the Owner's words, with who dealt with it, and reads the chat only through the logged way", async () => {
   const event = (n: number, level: "HIGH" | "CONCERN", notified: boolean, companion: { id: string; displayName: string } | null) => ({
     id: id(n), createdAt: AT, level, category: level === "HIGH" ? "SUICIDE" : "HOPELESS", notified, chatId: CHAT, messageId: id(n + 1),
     owner: { id: OWNER, displayName: NASTY, status: "ACTIVE" }, companion, members: [{ companionId: COMPANION, displayName: "Mochi" }], before: n % 2 });
   const list = { items: [event(401, "HIGH", true, { id: COMPANION, displayName: "Mochi" }), event(402, "HIGH", false, null), { ...event(406, "CONCERN", false, null), messageId: null },
-    event(403, "CONCERN", false, null), { ...event(405, "CONCERN", false, null), chatId: null, owner: { id: OWNER, displayName: "Bob", status: "DELETED" } }],
+    { ...event(403, "CONCERN", false, null), handledAt: AT, handledBy: "admin_bob", handledNote: "打过电话,人没事" }, { ...event(405, "CONCERN", false, null), chatId: null, owner: { id: OWNER, displayName: "Bob", status: "DELETED" } }],
     next: { at: AT, id: id(404) } };
   const boss = await start({ crisis_page: list });
-  const page = await boss.send("/crisis");
+  const page = await boss.send("/crisis?all=1");
   assert.equal(page.status, 200);
   assert.deepEqual(boss.calls.filter(c => c[0] === "crisis_page"), [["crisis_page", null, null]]);
   assert.match(page.body, /危机提醒/); assert.match(page.body, /严重/); assert.match(page.body, /担心/);
@@ -1492,15 +1599,141 @@ it("lists crisis events for 主管 and 客服 without the Owner's words, and rea
   assert.match(page.body, /一对一:Mochi/); assert.match(page.body, /群聊:Mochi/); assert.match(page.body, /会话已被主人删除/);
   assert.match(page.body, new RegExp(`href="/chats/${CHAT}"`)); assert.match(page.body, /要填原因,记入日志/);
   assert.match(page.body, new RegExp(`action="/owners/${OWNER}/message"`));
+  assert.match(page.body, /admin_bob 于 2026\/11\/23 08:00:00 标为已处理:打过电话,人没事/); assert.match(page.body, /还没处理<\/span>/);
   assert.ok(!page.body.includes("<script>alert"));
-  await boss.send(`/crisis?at=${encodeURIComponent(AT)}&after=${id(404)}`);
+  await boss.send(`/crisis?all=1&at=${encodeURIComponent(AT)}&after=${id(404)}`);
   assert.deepEqual(boss.calls.filter(c => c[0] === "crisis_page").at(-1), ["crisis_page", AT, id(404)]);
+  assert.match((await (await start({ crisis_page: { items: [], next: null } })).send("/crisis?all=1")).body, /还没有记录/);
+});
+
+it("puts people in danger before everything: who waits, for how long, one card and one 已处理 a person, and a red line on every page", async () => {
+  const person = (n: number, change: object) => ({ id: id(n), createdAt: AT, level: "HIGH" as const, category: "SUICIDE", notified: true, chatId: CHAT, messageId: id(n + 1), owner: { id: OWNER, displayName: NASTY, status: "ACTIVE" },
+    companion: { id: COMPANION, displayName: "Mochi" }, members: [], before: 2, waiting: 1, since: AT, seen: AT, ...change });
+  const people: CrisisPeople = { items: [person(401, { waiting: 3, since: "2026-11-23T07:00:00Z" }), person(405, { level: "CONCERN", category: "HOPELESS" })], more: false };
   const limits = { creditsPerAction: 500, creditsPerDay: 2000, chatAccessHours: 24, updatedAt: AT };
-  const amy = await start({ whoami: { login: "support_amy", supervisor: false, creditsToday: 0, limits }, crisis_page: { items: [event(401, "HIGH", true, null)], next: null } });
-  const theirs = await amy.send("/crisis");
-  assert.equal(theirs.status, 200, "a 客服 sees it too");
-  assert.match(theirs.body, /要先申请,主管批准后才能看/); assert.match(theirs.body, /href="\/crisis"/);
-  assert.match((await (await start({ crisis_page: { items: [], next: null } })).send("/crisis")).body, /还没有记录/);
+  for (const supervisor of [true, false]) {
+    const at = await start({ whoami: { login: "x", supervisor, creditsToday: 0, limits }, crisis_waiting: people,
+      pending: { reports: 0, feedback: 0, chatReports: 0, dmReports: 0, crisis: 2, crisisSince: "2026-11-23T07:00:00Z", access: supervisor ? 4 : null, skills: supervisor ? 5 : null } });
+    const page = await at.send("/crisis");
+    assert.deepEqual([page.status, at.calls], [200, [["crisis_waiting"]]]);
+    assert.match(page.body, /等了 5 小时<\/span>[^]*还没处理的一共 <b>3<\/b> 次/, "since the first one nobody dealt with");
+    assert.equal(page.body.split("/handle\"").length - 1, 2, "one form a person");
+    assert.match(page.body, new RegExp(`action="/crisis/${id(401)}/handle">[^]*?<input type="hidden" name="seen" value="${AT.replace("+", "\\+")}">[^]*?<button class="">已处理</button>`));
+    assert.match(page.body, supervisor ? /要填原因,记入日志/ : /要先申请,主管批准后才能看/); assert.ok(!page.body.includes("<script>alert"));
+    for (const path of ["/crisis", "/reports", "/feedback", "/owners"]) {
+      assert.match((await at.send(path)).body, /<div class="alerts" role="alert"><p class="err"><b>有 2 位用户说了想死、自杀或自残这样的话,还没有人处理,最早的已经等了 5 小时。<\/b><a href="\/crisis">/, path);
+    }
+    assert.match(page.body, /危机提醒<span class="badge" aria-label="2 条待处理">2</);
+    assert.equal(/私聊申请<span class="badge" aria-label="4 条待处理">4</.test(page.body), supervisor);
+    assert.equal(/模板与技能<span class="badge" aria-label="5 条待处理">5</.test(page.body), supervisor, "handed in or reported skills");
+    at.calls.length = 0;
+    const handled = await at.send(`/crisis/${id(401)}/handle`, { form: change({ back: "/crisis", seen: AT, reason: " 打过电话,人没事 " }) });
+    assert.deepEqual([handled.status, handled.headers.location, at.calls], [303, "/crisis?ok=1", [["crisis_handle", id(401), AT, "打过电话,人没事"]]]);
+    for (const form of [change({ seen: "" }), change({ seen: "soon" }), { confirm: "yes", seen: AT }]) assert.equal((await at.send(`/crisis/${id(401)}/handle`, { form })).status, 409);
+    assert.equal(at.calls.length, 1, "not without words, nor without knowing what was on the page");
+  }
+  const quiet = await start({ crisis_waiting: nobody });
+  const none = (await quiet.send("/crisis")).body;
+  assert.match(none, /没有等着处理的/); assert.ok(!/role="alert"|<!--pending|<!--danger/.test(none));
+  assert.match((await (await start({ crisis_waiting: { ...people, more: true } })).send("/crisis")).body, /不止这 100 个人/);
+});
+
+it("keeps the pages within reach when the counts cannot be read, says so, and counts nothing for a file", async () => {
+  const away = new AdminUnavailable("数据库太忙", { cause: new Error("statement timeout") });
+  const blind = await start({ pending: away, pictures_pending: away, crisis_waiting: nobody, dm_report_page: { pending: 0, items: [], next: null } });
+  for (const path of ["/reports", "/reports?kind=dm", "/feedback", "/crisis"]) {
+    const page = await blind.send(path);
+    assert.equal(page.status, 200, path);
+    assert.match(page.body, /role="alert"><p class="err">没能读到有多少人在等\(危机提醒、客服对话、举报\)/, "silence would look like a quiet day");
+  }
+  assert.ok(blind.errors.length >= 4);
+  const pictures = await start({ pictures_pending: away });
+  const body = (await pictures.send("/reports")).body;
+  assert.match(body, /<div class="alerts" role="alert"><p class="near">没能读到还有几张新图片没看/); assert.ok(!body.includes("没能读到有多少人在等"));
+  // The page itself gets no answer: said in words, with a way to try the same page again.
+  const stuck = await start({}, away);
+  const page = await stuck.send("/reports?status=REVIEWED");
+  assert.deepEqual([page.status, page.headers["cache-control"]], [503, "no-store"]);
+  assert.match(page.body, /数据库太忙[^]*<a href="\/reports\?status=REVIEWED">返回<\/a>/);
+  assert.equal(stuck.errors.length, 1, "the console's log says why");
+  const costs: Costs = { month: "2026-11", from: "2026-11-01", to: "2026-11-30", totals: { modelCents: 0, hearCents: 0, speakPoints: 0, speakOverCents: 0, fixedCents: 0 },
+    prices: { planPoints: 1, speakCentsPerMillion: 1, hearCentsPerHour: 1, updatedAt: AT }, fixed: [], days: [], models: { from: "", to: "", totals: [], byDay: [], byCompanion: [] } };
+  const files = await start({ costs, picture_open: { path: `avatar/${id(94)}.png` }, report_image_open: { path: `${id(91)}/${id(92)}.jpg` } }, undefined, undefined,
+    { reviewer: { id: async () => id(93), picture: async () => ({ type: "image/png", bytes: Buffer.alloc(1) }) } as never });
+  for (const path of ["/costs/export.xlsx", `/pictures/file/avatar/${id(94)}.png`, `/reports/${REPORT}/images/1`]) assert.equal((await files.send(path)).status, 200, path);
+  assert.deepEqual(files.badges, []);
+});
+
+it("shows an Owner's credits and what was really booked, their conversation with the team, and their older posts", async () => {
+  const wallet: OwnerWallet = { enabled: false, wallet: { freeCredits: 0, paidCredits: 1200, state: "FROZEN" }, entries: [
+    { at: AT, kind: "ADJUST", purpose: null, free: -300, paid: 0, note: NASTY, operator: "support_amy" }, { at: AT, kind: "HOLD", purpose: "CHAT", free: -5, paid: 0, note: null, operator: null }] };
+  const limits = { creditsPerAction: 500, creditsPerDay: 2000, chatAccessHours: 24, updatedAt: AT };
+  const amy = await start({ whoami: { login: "support_amy", supervisor: false, creditsToday: 0, limits }, owner_wallet: wallet, wallet_adjust: { freeCredits: 0, paidCredits: 1200, credits: -300 },
+    owner_detail: { ...fixtures.owner_detail!, supportId: id(91), postsNext: { at: AT, id: POST }, commentsNext: null, posts: [{ ...fixtures.owner_detail!.posts[0]!, body: "", images: 3 }] },
+    owner_content: { items: fixtures.owner_detail!.posts, next: { at: AT, id: id(42) } } });
+  const page = (await amy.send(`/owners/${OWNER}`)).body;
+  assert.match(page, /赠送 <b>0<\/b> · 购买 <b>1,200<\/b> <span class="tag bad">已冻结/); assert.match(page, /积分钱包现在关着/);
+  assert.match(page, /后台调整<\/td><td class="num">-300<\/td><td class="num"><\/td>\s*<td>&lt;script&gt;[^]*support_amy/); assert.match(page, /调用前预扣 · 聊天<\/td><td class="num">-5/);
+  assert.match(page, new RegExp(`<a href="/feedback\\?open=${id(91)}">看 TA 和我们的对话`));
+  assert.match(page, /<span class="tag">3 张图片<\/span><\/div>\s*\s*<details/, "a post of pictures only is no empty box");
+  assert.match(page, new RegExp(`href="/owners/${OWNER}/posts\\?at=[^"]+&after=${POST}">更早的`)); assert.ok(!page.includes(`/owners/${OWNER}/comments`));
+  const taken = await amy.send("/models/credit", { form: change({ owner: OWNER, credits: "-500", request: id(77), back: `/owners/${OWNER}` }) });
+  assert.equal(taken.headers.location, `/owners/${OWNER}?asked=-500&did=-300&ok=1`);
+  assert.match((await amy.send(taken.headers.location as string)).body, /实际扣了 300 积分\(你填的是 -500,赠送积分只剩这么多\)/);
+  assert.match((await amy.send(`/owners/${OWNER}?asked=-500&did=0`)).body, /没有扣:TA 已经没有赠送积分了/);
+  assert.match((await amy.send(`/owners/${OWNER}?asked=300&did=300`)).body, /实际加了 300 积分。/);
+  assert.ok(!(await amy.send(`/owners/${OWNER}?asked=x&did=300`)).body.includes("实际"));
+  amy.calls.length = 0;
+  const older = (await amy.send(`/owners/${OWNER}/posts?at=${encodeURIComponent(AT)}&after=${POST}`)).body;
+  await amy.send(`/owners/${OWNER}/comments`);
+  assert.deepEqual(amy.calls, [["owner_content", OWNER, "POST", AT, POST], ["owner_content", OWNER, "COMMENT", null, null]]);
+  assert.match(older, new RegExp(`action="/content/post/${id(41)}/restore">[^]*name="back" value="/owners/${OWNER}/posts"`)); assert.match(older, /更早的/);
+  assert.match((await (await start()).send(`/owners/${OWNER}`)).body, /还没有钱包/, "a database before migration 0156");
+});
+
+it("offers for a reported account to take down the picture, or clear the name and introduction, instead of closing it", async () => {
+  const face = `avatar/${id(94)}.png`, evidence = { id: id(11), kind: "HUMAN", displayName: NASTY, handle: "human_1", bio: "加微信", avatar: `upload:${id(94)}.png` };
+  const reviewer = { id: async () => id(93), picture: async () => ({ type: "image/png", bytes: Buffer.alloc(1) }) };
+  const account = report({ targetType: "ACTOR", targetId: id(11), target: human, evidence, live: null });
+  const { send, calls } = await start({ report_page: { pending: 1, items: [account] } }, undefined, undefined, { reviewer: reviewer as never });
+  const page = (await send("/reports")).body;
+  assert.match(page, new RegExp(`<img src="/pictures/file/${face}"`)); assert.match(page, /名字:&lt;script&gt;[^]*用户名:@human_1\n简介:加微信/);
+  assert.match(page, new RegExp(`action="/pictures/remove">[^]*?name="name" value="${face}"`)); assert.match(page, new RegExp(`action="/actors/${id(11)}/clear"`));
+  calls.length = 0;
+  assert.equal((await send(`/actors/${id(11)}/clear`, { form: change({ back: "/reports" }) })).status, 303);
+  assert.equal((await send(`/actors/${id(11)}/clear`, { form: change({ confirm: "" }) })).status, 409);
+  assert.deepEqual(calls, [["profile_clear", id(11), "because"]]);
+  const plain = (await (await start({ report_page: { pending: 1, items: [account, report({ targetType: "ACTOR", target: companion, evidence: { ...evidence, avatar: "preset:cat" }, live: null })] } })).send("/reports")).body;
+  assert.ok(!plain.includes("<img"), "no picture without the reviewer sign-in");
+  assert.equal(plain.split("/clear\"").length - 1, 1, "a Companion's account is stopped, not cleared");
+  // A post that was removed from its report can be given back there, by a 客服 too, who has no log.
+  const removed = report({ status: "REVIEWED", resolution: "REMOVED", note: "误会", reviewedBy: "support_amy", reviewedAt: AT, live: false });
+  assert.match((await (await start({ report_page: { pending: 0, items: [removed] } })).send("/reports?status=REVIEWED")).body, new RegExp(`action="/content/post/${POST}/restore"`));
+  assert.ok(!(await (await start({ report_page: { pending: 0, items: [{ ...removed, live: true }, { ...removed, resolution: "NONE" }] } })).send("/reports?status=REVIEWED")).body.includes("/restore"));
+});
+
+it("says of each model how much of its input the company read from its cache, of the calls that said so", async () => {
+  const model = (day: string, name: string, more: object) => ({ day, provider: "deepseek", model: name, currency: "USD", calls: 2, failed: 0, inputTokens: 10_000, outputTokens: 10, costMinor: 1, ...more });
+  const costs: Costs = { month: "2026-11", from: "2026-11-01", to: "2026-11-30", totals: { modelCents: 3, hearCents: 0, speakPoints: 0, speakOverCents: 0, fixedCents: 0 },
+    prices: { planPoints: 0, speakCentsPerMillion: 0, hearCentsPerHour: 0, updatedAt: AT }, fixed: [], days: [], models: { from: "", to: "", totals: [], byCompanion: [], byDay: [
+      model("2026-11-23", "flash", { cachedTokens: 6_000, cacheKnownTokens: 8_000 }), model("2026-11-22", "flash", { cachedTokens: 3_000, cacheKnownTokens: 4_000 }), model("2026-11-22", "old", {})] } };
+  const { body } = await (await start({ costs })).send("/costs?month=2026-11");
+  assert.match(body, /<b>flash<\/b>[^]*?输入 20k token · 输出 20 token<\/div>\s*<div class="muted">输入里 75% 命中厂商的缓存/);
+  assert.equal(body.split("命中厂商的缓存").length, 2, "nothing about a model whose calls did not say");
+  assert.deepEqual(ledgerSheets([costs]).find(s => s.name === "模型")!.rows.map(row => row.slice(-2)), [["命中缓存的输入 token", "缓存命中率(%)"], [null, null], [3_000, 75], [6_000, 75]]);
+});
+
+it("books what speech cost beyond the plan on the days it was spent, in the chart and in the sheet", () => {
+  const day = (d: string, speakPoints: number, hearCents = 0) => ({ day: d, modelCents: 0, modelCalls: 0, hearSeconds: 0, hears: 0, hearCents, speakPoints, speaks: 1 });
+  // Newest first, as the database sends them: 60,000 within the plan, then 60,000 of which 20,000 are over it, then all.
+  const costs: Costs = { month: "2026-11", from: "2026-11-01", to: "2026-11-30", totals: { modelCents: 0, hearCents: 15, speakPoints: 300_000, speakOverCents: 2000, fixedCents: 0 },
+    prices: { planPoints: 100_000, speakCentsPerMillion: 10_000, hearCentsPerHour: 38, updatedAt: AT }, fixed: [],
+    days: [day("2026-11-05", 180_000), day("2026-11-03", 60_000, 15), day("2026-11-01", 60_000)], models: { from: "", to: "", totals: [], byDay: [], byCompanion: [] } };
+  const minimax = vendorsOf(costs).find(v => v.key === "minimax")!;
+  assert.deepEqual([...minimax.perDay].sort(), [["2026-11-03", 215], ["2026-11-05", 1800]]);
+  assert.equal([...minimax.perDay.values()].reduce((a, b) => a + b, 0), minimax.usageCents, "the days add up to the month");
+  const days = ledgerSheets([costs]).find(s => s.name === "每天")!.rows;
+  assert.deepEqual(days.map(row => row.slice(-2)), [["文字转语音超出包月(美元)", "当天合计(美元)"], [0, 0], [2, 2.15], [18, 18]]);
 });
 
 it("shows 主管 and 客服 what went wrong in the app and on the server, by error and never by person", async () => {
@@ -1552,16 +1785,26 @@ it("shows the public pictures nobody has looked at, counts them in the sidebar, 
   const reviewer = { id: async () => id(93), picture: async (path: string) => ({ type: "image/png", bytes: Buffer.from(`png:${path}`) }) };
   const { send, calls } = await start({ picture_page: waiting, picture_open: { path: face }, pictures_pending: 100 }, undefined, undefined, { reviewer: reviewer as never });
   const page = (await send("/pictures")).body;
-  assert.deepEqual(calls, [["picture_page", false, null, null]]);
+  assert.deepEqual(calls, [["picture_page", false, null, null, false]]);
   assert.match(page, new RegExp(`<img src="/pictures/file/${shot}"`)); assert.match(page, new RegExp(`<img src="/pictures/file/${face}"`));
   assert.match(page, /没问题/); assert.match(page, /下架/); assert.match(page, /头像/); assert.match(page, /更早的/); assert.ok(!page.includes("<script>alert"));
   assert.match(page, /aria-label="100 条待处理">99</);
+  // The whole page in one click, with the names that were on it.
+  assert.match(page, new RegExp(`action="/pictures/fine/page">[^]*?<input type="hidden" name="names" value="${shot}\n${face}">\\s*<button class="">这一页 2 张都看过,没问题</button>`));
+  calls.length = 0;
+  assert.equal((await send("/pictures/fine/page", { form: change({ back: "/pictures", names: `${shot}\r\n${face}\r\n${shot}` }) })).headers.location, "/pictures?ok=1");
+  assert.deepEqual(calls, [["pictures_fine", [shot, face], "because"]]);
+  for (const names of ["", `${shot}\n../etc`, Array.from({ length: 25 }, (_, i) => `avatar/${id(500 + i)}.png`).join("\n")]) {
+    assert.equal((await send("/pictures/fine/page", { form: change({ names }) })).status, 409, names.slice(0, 60));
+  }
+  assert.equal(calls.length, 1);
   calls.length = 0;
   await send(`/pictures?at=${encodeURIComponent(AT)}&after=${encodeURIComponent(face)}`);
   await send("/pictures?at=x&after=../etc");
   const picture = await send(`/pictures/file/${face}`);
   assert.deepEqual([picture.status, picture.headers["content-type"], picture.raw.toString()], [200, "image/png", `png:${face}`]);
-  assert.deepEqual(calls, [["picture_page", false, AT, face], ["picture_page", false, null, null], ["picture_open", face, id(93)]]);
+  assert.equal(picture.headers["cache-control"], "private, max-age=600", "24 pictures are not loaded again after every click");
+  assert.deepEqual(calls, [["picture_page", false, AT, face, false], ["picture_page", false, null, null, false], ["picture_open", face, id(93)]]);
   assert.equal((await send("/pictures/file/chat/x.jpg")).status, 404);
   calls.length = 0;
   assert.equal((await send("/pictures/fine", { form: change({ back: "/pictures", name: shot }) })).headers.location, "/pictures?ok=1");
@@ -1572,11 +1815,17 @@ it("shows the public pictures nobody has looked at, counts them in the sidebar, 
 
   const removed = await start({ picture_page: { items: [{ name: face, postId: null, at: AT, owner: { id: OWNER, displayName: "Alice" }, removedBy: "admin_bob" }], next: null } });
   const list = (await removed.send("/pictures?status=REMOVED")).body;
-  assert.deepEqual(removed.calls, [["picture_page", true, null, null]]);
+  assert.deepEqual(removed.calls, [["picture_page", true, null, null, false]]);
   assert.match(list, /admin_bob 于/); assert.match(list, /恢复/); assert.match(list, /看图要先设置审核账号/); assert.ok(!list.includes("<img"));
   assert.equal((await removed.send(`/pictures/file/${face}`)).status, 404, "no picture without the reviewer sign-in");
   assert.match((await (await start({ picture_page: { items: [], next: null } })).send("/pictures")).body, /都看过了/);
-  assert.ok(!(await (await start({ picture_page: waiting })).send("/pictures")).body.includes('action="/pictures/fine"'), "nobody passes a picture they cannot see");
+  assert.ok(!/action="\/pictures\/fine/.test((await (await start({ picture_page: waiting })).send("/pictures")).body), "nobody passes a picture they cannot see");
+  // The ones that were passed: one passed too early can still be taken down.
+  const passed = await start({ picture_page: { items: [{ name: shot, postId: POST, at: AT, body: null, author: human, passedBy: "admin_bob" }], next: { at: AT, name: shot } } }, undefined, undefined, { reviewer: reviewer as never });
+  const fine = (await passed.send("/pictures?status=FINE")).body;
+  assert.deepEqual(passed.calls, [["picture_page", false, null, null, true]]);
+  assert.match(fine, /admin_bob 于 [^<]* 看过/); assert.match(fine, /action="\/pictures\/remove"/); assert.ok(!fine.includes('action="/pictures/fine'));
+  assert.match(fine, /href="\/pictures\?status=FINE&amp;at=[^"]+">更早的/);
 });
 
 it("puts where the log ended into every form of a page with settings, and changes nothing for a form without it", async () => {
@@ -1641,6 +1890,13 @@ it("runs a setting sent twice by a double click once, and gives back what was ty
   assert.deepEqual([answers.map(a => a.headers.location), twice.changes.length], [["/models?ok=1", "/models?ok=1"], 1]);
   await twice.send("/models/feature", { form: { ...form, enabled: "off" } });
   assert.equal(twice.changes.length, 2, "another form is another change");
+  await twice.send("/models/feature", { form });
+  assert.equal(twice.changes.length, 3, "and back again is a third one, however quick");
+  // Not only settings: closing or handling something with a double click is not refused for having just been done.
+  twice.calls.length = 0;
+  const close = change({ resolution: "NONE", back: "/reports" });
+  assert.deepEqual((await Promise.all([twice.send(`/reports/${REPORT}/resolve`, { form: close }), twice.send(`/reports/${REPORT}/resolve`, { form: close })])).map(a => a.status), [303, 303]);
+  assert.equal(twice.calls.filter(c => c[0] === "report_resolve").length, 1);
   // A read is done and logged each time, and an old answer is never given for a new attempt.
   const again = await start({ whoami: CHIEF });
   const read = change({ back: "/data" });
@@ -1653,6 +1909,30 @@ it("runs a setting sent twice by a double click once, and gives back what was ty
     await again.send("/models/feature", { form });
   } finally { Date.now = clock; }
   assert.equal(again.changes.length, 2, "three seconds later it is another attempt");
+  // The database takes long, and the operator presses again: the message still goes out once. What failed is tried again at once.
+  let calls = 0, answer = (_: unknown) => {};
+  const slow = await start({}, undefined, undefined, { tailnet: { hostname: HOST, operators: new Map([[LOGIN, { change: async () => undefined, call: async (fn: AdminFunction) => {
+    if (fn === "whoami") return { login: "x", supervisor: true, creditsToday: 0, limits: { creditsPerAction: 0, creditsPerDay: 0, chatAccessHours: 1, updatedAt: AT } };
+    calls += 1;
+    if (calls === 2) throw new AdminUnavailable("数据库太忙");
+    return new Promise<unknown>(resolve => { answer = resolve; });
+  } } as AdminDb]]) } });
+  const hello = change({ body: "我们看到你的消息了", back: `/owners/${OWNER}` });
+  try {
+    const first = slow.send(`/owners/${OWNER}/message`, { form: hello });
+    while (calls === 0) await new Promise(resolve => setTimeout(resolve, 5));
+    Date.now = () => clock() + 8000;
+    const second = slow.send(`/owners/${OWNER}/message`, { form: hello });
+    await new Promise(resolve => setTimeout(resolve, 100));
+    answer(id(91));
+    assert.deepEqual([(await first).status, (await second).status, calls], [303, 303, 1]);
+  } finally { Date.now = clock; }
+  const other = change({ body: "另一句", back: `/owners/${OWNER}` });
+  assert.equal((await slow.send(`/owners/${OWNER}/message`, { form: other })).status, 503);
+  const retried = slow.send(`/owners/${OWNER}/message`, { form: other });
+  while (calls < 3) await new Promise(resolve => setTimeout(resolve, 5));
+  answer(id(91));
+  assert.equal((await retried).status, 303);
 
   const late = await start({}, new AdminRefusal("你打开这一页之后,admin_bob 改过同一项设置,所以你的这次没有保存。"));
   const refused = await late.send("/covenant", { form: change({ body: `写了很久的约定${NASTY}`, back: "/covenant" }) });
@@ -1690,6 +1970,17 @@ it("changes a setting in one transaction with the check before it, and leaves no
 
   const broken = await run("feature_set", new Error("connection lost"), true);
   assert.deepEqual([(broken.error as Error).message, broken.released], ["connection lost", [true]], "a connection that cannot roll back is thrown away");
+  const silent = await run("feature_set", new Error("Query read timeout"));
+  assert.ok(silent.error instanceof AdminUnavailable);
+  assert.deepEqual([silent.queries.at(-1)![0], silent.released], ["select companion_admin.feature_set($1, $2, $3) as r", [true]], "a rollback would wait behind it as long again");
+  // Every other call has a limit too: a page that asks too much is stopped by the database.
+  const calls: string[] = [];
+  const page = new PgAdminDb({ connect: async () => ({ on: () => undefined, off: () => undefined, release: () => undefined,
+    query: async (text: string) => { calls.push(text); return { rows: [{ r: 7 }] }; } }) } as unknown as pg.Pool);
+  assert.equal(await page.call("retention"), 7);
+  assert.deepEqual(calls, ["begin; set local statement_timeout = '20s'; set local idle_in_transaction_session_timeout = '20s'", "select companion_admin.retention() as r", "commit"]);
+  await page.call("pictures_pending");
+  assert.match(calls[3]!, /statement_timeout = '5s'/, "what is shown beside every page does not hold it up");
   const down = new PgAdminDb({ connect: async () => { throw new Error("no database"); } } as unknown as pg.Pool);
   await assert.rejects(down.change({ type: "COVENANT" }, "0", "covenant_publish", "x", "why"), /no database/);
 });

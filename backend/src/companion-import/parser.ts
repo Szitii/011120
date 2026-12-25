@@ -10,6 +10,7 @@ import {
   IMPORT_POLICY_VERSION,
   KNOWN_CARD_FIELDS,
   makeFinding,
+  maskCredentials,
   maskLinks,
   maskPrivate,
   MAX_DEPTH,
@@ -29,6 +30,8 @@ import {
   MAX_TOTAL_STRING_LENGTH,
   PROMPT_ONLY_FIELDS,
   safePreview,
+  TAKEN_OUT,
+  withoutOrders,
 } from "./policy.ts";
 import type {
   CandidateField,
@@ -50,7 +53,11 @@ interface ScanBudget {
 }
 
 /** The fields whose words are looked at where they are offered, not in the round over all fields. */
-const OFFERED_FIELDS = new Set(["description", "personality", "scenario", "persona", "mes_example", "character_book"]);
+const OFFERED_FIELDS = new Set(["description", "personality", "scenario", "persona", "mes_example", "character_book", "memories"]);
+/** What stands where a key or password was. */
+const MASKED_KEY = "（密钥）";
+/** The beginning of a world book entry that is always on is worth telling from this many characters on. */
+const MIN_ALWAYS_LENGTH = 50;
 
 const forbiddenObjectKeys = new Set(["__proto__", "prototype", "constructor"]);
 
@@ -119,6 +126,27 @@ function filledIn(text: string, name: string): string {
   return text.replace(/\r\n?/g, "\n").replace(/^[ \t]*<START>[ \t]*$/gim, "")
     .replace(/\{\{char\}\}|<BOT>|<CHAR>/gi, () => shown).replace(/\{\{user\}\}|<USER>/gi, "主人")
     .replace(/\n{3,}/g, "\n\n").trim();
+}
+
+/**
+ * The trigger words of a world book entry as plain words, which is how they are looked for in the talk
+ * (worldLines in chat/prompt.ts). A pattern that only lists words (/苏晚|晚晚/i) is those words; `patterns`:
+ * how many others there are, which nothing can be made of.
+ */
+function triggerWords(keys: unknown): { words: string[]; patterns: number } {
+  const seen = new Set<string>(), words: string[] = [];
+  let patterns = 0;
+  for (const key of Array.isArray(keys) ? keys : []) {
+    if (typeof key !== "string") continue;
+    // One line of plain text, as when the Owner types one: control characters in it are spaces.
+    const line = key.replace(/[\p{Cc}\u2028\u2029\s]+/gu, " ").trim();
+    const pattern = /^\/(.+)\/[a-z]*$/.exec(line)?.[1]?.replaceAll("\\b", "").replace(/^\((?:\?:)?([^()]*)\)$/, "$1");
+    if (pattern !== undefined && /[\\^$.*+?()[\]{}]/.test(pattern)) { patterns += 1; continue; }
+    for (const word of (pattern?.split("|") ?? [line]).map((part) => part.trim())) {
+      if (word !== "" && !seen.has(word.toLowerCase())) { seen.add(word.toLowerCase()); words.push(word); }
+    }
+  }
+  return { words, patterns };
 }
 
 /** One text of a card, ready to be offered. `blockedBy`: what is wrong with it, if anything. */
@@ -265,10 +293,10 @@ export function parseCharacterCard(payload: Uint8Array): ParseResult {
   const spokenName = [data.nickname, data.name].find((value): value is string => typeof value === "string" && value.trim() !== "")?.trim() ?? "";
 
   /**
-   * A long text of the card (nothing when it is none): placeholders filled in, links and contact
-   * details masked. A key, an instruction or active content still stops it. It is looked at as the
-   * card has it and once more as it is kept: filling a name in or taking a <START> line out can make
-   * an instruction out of two harmless halves.
+   * A text of the card (nothing when it is none): placeholders filled in, keys, links and contact details
+   * masked, sentences that read as an instruction or hold web code taken out. It is blocked when nothing
+   * else is left of it, or something still reads that way. Looked at as it is kept: filling a name in or
+   * taking a <START> line out can make an instruction out of two harmless halves.
    */
   const offered = (value: unknown, path: string): Offered | undefined => {
     if (typeof value !== "string") {
@@ -277,15 +305,18 @@ export function parseCharacterCard(payload: Uint8Array): ParseResult {
     }
     const whole = filledIn(value, spokenName);
     if (whole === "") return undefined;
-    const text = maskPrivate(whole);
-    const before = findings.length;
-    if (hasCredential(value)) addFinding(path, "CREDENTIAL", "BLOCK", "CANDIDATE_BLOCKED", value, "[REDACTED]");
-    if (hasPromptInjection(value)) addFinding(path, "POSSIBLE_PROMPT_INJECTION", "BLOCK", "CANDIDATE_BLOCKED", value, value);
-    if (hasActiveContent(maskLinks(value))) addFinding(path, "ACTIVE_CONTENT", "BLOCK", "CANDIDATE_BLOCKED", value, value);
-    if (findings.length === before) scanStrings(text, path);
-    const blockedBy = findings.slice(before).map((finding) => finding.id);
+    // Keys first: a number inside one, masked as a phone number, would hide the rest of it.
+    const keyless = maskCredentials(whole).replaceAll("[REDACTED_CREDENTIAL]", MASKED_KEY), masked = maskPrivate(keyless);
+    const text = withoutOrders(masked).trim(), before = findings.length;
+    const usable = (text === masked && keyless === whole)
+      || (/[\p{L}\p{N}]/u.test(text.replaceAll(TAKEN_OUT, "").replaceAll(MASKED_KEY, "")) && !hasCredential(text) && !hasPromptInjection(text) && !hasActiveContent(text));
+    const [severity, action] = usable ? ["WARNING", "OWNER_REVIEW"] as const : ["BLOCK", "CANDIDATE_BLOCKED"] as const;
+    if (keyless !== whole) addFinding(path, "CREDENTIAL", severity, action, value, "[REDACTED]");
+    if (hasPromptInjection(masked)) addFinding(path, "POSSIBLE_PROMPT_INJECTION", severity, action, value, value);
+    if (hasActiveContent(masked)) addFinding(path, "ACTIVE_CONTENT", severity, action, value, value);
+    const blockedBy = usable ? [] : findings.slice(before).map((finding) => finding.id);
     if (hasLink(whole)) addFinding(path, "ACTIVE_CONTENT", "WARNING", "OWNER_REVIEW", value, "Links are masked");
-    if (hasPii(maskLinks(whole))) addFinding(path, "PII", "WARNING", "OWNER_REVIEW", value, "[REDACTED]");
+    if (hasPii(maskLinks(keyless))) addFinding(path, "PII", "WARNING", "OWNER_REVIEW", value, "[REDACTED]");
     return { path, text, blockedBy };
   };
 
@@ -308,17 +339,19 @@ export function parseCharacterCard(payload: Uint8Array): ParseResult {
       addFinding(path, "PROMPT_DIRECTIVE", "INFO", "EXCLUDED", value, "Legacy prompt metadata excluded");
     }
 
-    // The long texts (offered) and the world book, entry by entry, are looked at below.
-    if (!OFFERED_FIELDS.has(field)) scanStrings(value, path, field === "name" || field === "memories" ? "CANDIDATE_BLOCKED" : "EXCLUDED");
+    // The long texts, the memories and the world book, entry by entry, are looked at below (offered).
+    if (!OFFERED_FIELDS.has(field)) scanStrings(value, path, field === "name" ? "CANDIDATE_BLOCKED" : "EXCLUDED");
     if (field === "name" && typeof value === "string" && value.trim().length > MAX_DISPLAY_NAME_LENGTH) {
       addFinding(path, "FIELD_CONSTRAINT", "BLOCK", "CANDIDATE_BLOCKED", value, "Display name exceeds 200 characters");
     }
   }
 
   // The card's world book (`character_book`): each usable entry is offered on its own, like a memory.
-  // An entry needs trigger words and a text, and must not be switched off in the card. Everything
-  // else in the book (its name, comments, positions, extensions) is not used.
+  // An entry needs a text and trigger words, and must not be switched off in the card. One that is always
+  // on and has no trigger words we can use goes to the persona text (below). Everything else in the book
+  // (its name, comments, positions, extensions) is not used.
   const worldCandidates: IdentityCandidate[] = [];
+  const always: Offered[] = [];
   const book = data.character_book;
   if (book !== undefined) {
     const bookPath = `${prefix}.character_book`;
@@ -328,24 +361,26 @@ export function parseCharacterCard(payload: Uint8Array): ParseResult {
       addFinding(bookPath, "FIELD_CONSTRAINT", "WARNING", "EXCLUDED", book, "character_book needs a list of entries");
     } else {
       for (const [key, nested] of Object.entries(fields)) if (key !== "entries") scanStrings(nested, `${bookPath}.${key}`, "EXCLUDED");
+      const unused: unknown[] = [], over: unknown[] = [];
       fields.entries.forEach((entry, index) => {
         const path = `${bookPath}.entries[${index}]`;
         const item = entry !== null && typeof entry === "object" && !Array.isArray(entry) ? entry as Record<string, unknown> : {};
         for (const [key, nested] of Object.entries(item)) if (key !== "keys" && key !== "content") scanStrings(nested, `${path}.${key}`, "EXCLUDED");
-        // A trigger word is one line of plain text, as when the Owner types one: control characters in it are spaces.
-        const words = Array.isArray(item.keys)
-          ? item.keys.flatMap((key) => (typeof key === "string" ? [key.replace(/[\p{Cc}\u2028\u2029\s]+/gu, " ").trim()] : [])) : [];
-        const seen = new Set<string>();
-        const keys = words.filter((word) => word !== "" && !seen.has(word.toLowerCase()) && seen.add(word.toLowerCase()));
-        const text = typeof item.content === "string" ? filledIn(item.content, spokenName) : "";
-        if (keys.length === 0 || text === "" || item.enabled === false) {
+        const { words: keys, patterns } = triggerWords(item.keys);
+        const worded = keys.length > 0 || (patterns > 0 && item.constant !== true);
+        const empty = typeof item.content !== "string" || filledIn(item.content, spokenName) === "";
+        if (item.enabled === false || empty || !(worded || item.constant === true)) {
           scanStrings([item.keys, item.content], path, "EXCLUDED");
-          addFinding(path, "FIELD_CONSTRAINT", "WARNING", "EXCLUDED", entry, "Not a usable world book entry (switched off, or without keys or content)");
+          unused.push(entry);
+          return;
+        }
+        if (!worded) {
+          always.push(offered(item.content, `${path}.content`)!);
           return;
         }
         if (worldCandidates.length >= MAX_WORLD_ENTRIES) {
           scanStrings([item.keys, item.content], path, "EXCLUDED");
-          addFinding(path, "FIELD_CONSTRAINT", "WARNING", "EXCLUDED", entry, `Only the first ${MAX_WORLD_ENTRIES} world book entries are offered`);
+          over.push(entry);
           return;
         }
         const before = findings.length;
@@ -353,6 +388,11 @@ export function parseCharacterCard(payload: Uint8Array): ParseResult {
         const blockedBy = findings.slice(before).map((finding) => finding.id);
         const content = offered(item.content, `${path}.content`)!;
         blockedBy.push(...content.blockedBy);
+        if (patterns > 0) {
+          const id = addFinding(`${path}.keys`, "FIELD_CONSTRAINT", keys.length === 0 ? "BLOCK" : "INFO", keys.length === 0 ? "CANDIDATE_BLOCKED" : "OWNER_REVIEW", item.keys,
+            "A trigger word written as a pattern cannot be used");
+          if (keys.length === 0) blockedBy.push(id);
+        }
         if (keys.some((key) => Array.from(key).length > MAX_WORLD_KEY_LENGTH)) {
           blockedBy.push(addFinding(`${path}.keys`, "FIELD_CONSTRAINT", "BLOCK", "CANDIDATE_BLOCKED", item.keys, `A trigger word exceeds ${MAX_WORLD_KEY_LENGTH} characters`));
         }
@@ -362,36 +402,49 @@ export function parseCharacterCard(payload: Uint8Array): ParseResult {
         worldCandidates.push(candidate(`candidate-world-${index + 1}`, "worldEntry",
           Object.freeze({ keys: Object.freeze(keys.slice(0, MAX_WORLD_KEYS)), body: cutText(content.text, MAX_WORLD_BODY_LENGTH, `${path}.content`) }), path, blockedBy));
       });
+      // One remark for all of them, which says how many: the app tells the Owner (cutNotes).
+      if (unused.length > 0) {
+        addFinding(bookPath, "FIELD_CONSTRAINT", "WARNING", "EXCLUDED", unused, `World book: ${unused.length} entries not used (switched off, or without keys or content)`);
+      }
+      if (over.length > 0) {
+        addFinding(bookPath, "FIELD_CONSTRAINT", "WARNING", "EXCLUDED", over, `World book: ${worldCandidates.length} of ${worldCandidates.length + over.length} entries`);
+      }
     }
   }
 
   const blockingIds = new Set(findings.filter((finding) => finding.action === "CANDIDATE_BLOCKED").map((finding) => finding.id));
   const candidates: IdentityCandidate[] = [];
   // Our own `memories` field: a list of short texts. Each one is offered on its own, so the Owner
-  // approves memory by memory; a blocked one (credential, private data, injection) cannot be approved.
+  // approves memory by memory; a blocked one (nothing but an instruction, say) cannot be approved.
   const memories = data.memories;
   if (memories !== undefined && !Array.isArray(memories)) {
+    scanStrings(memories, `${prefix}.memories`, "EXCLUDED");
     addFinding(`${prefix}.memories`, "FIELD_CONSTRAINT", "WARNING", "EXCLUDED", memories, "memories must be a list of texts");
   }
   const memoryCandidates: IdentityCandidate[] = [];
   if (Array.isArray(memories)) {
+    const over: unknown[] = [];
     memories.forEach((value, index) => {
       const path = `${prefix}.memories[${index}]`;
-      if (typeof value !== "string" || value.trim() === "") {
+      if (memoryCandidates.length >= MAX_MEMORIES && typeof value === "string" && value.trim() !== "") {
+        scanStrings(value, path, "EXCLUDED");
+        over.push(value);
+        return;
+      }
+      const memory = offered(value, path);
+      if (memory === undefined) {
         addFinding(path, "FIELD_CONSTRAINT", "WARNING", "EXCLUDED", value, "Not a memory text");
         return;
       }
-      if (memoryCandidates.length >= MAX_MEMORIES) {
-        addFinding(path, "FIELD_CONSTRAINT", "WARNING", "EXCLUDED", value, `Only the first ${MAX_MEMORIES} memories are offered`);
-        return;
-      }
-      const trimmed = value.trim();
-      const blockedBy = (findingIdsByPath.get(path) ?? []).filter((id) => blockingIds.has(id));
-      if (Array.from(trimmed).length > MAX_MEMORY_LENGTH) {
+      const blockedBy = [...memory.blockedBy];
+      if (lengthOf(memory.text) > MAX_MEMORY_LENGTH) {
         blockedBy.push(addFinding(path, "FIELD_CONSTRAINT", "BLOCK", "CANDIDATE_BLOCKED", value, `A memory exceeds ${MAX_MEMORY_LENGTH} characters`));
       }
-      memoryCandidates.push(candidate(`candidate-memory-${index + 1}`, "memory", trimmed, path, blockedBy));
+      memoryCandidates.push(candidate(`candidate-memory-${index + 1}`, "memory", memory.text, path, blockedBy));
     });
+    if (over.length > 0) {
+      addFinding(`${prefix}.memories`, "FIELD_CONSTRAINT", "WARNING", "EXCLUDED", over, `Memories: ${memoryCandidates.length} of ${memoryCandidates.length + over.length}`);
+    }
   }
 
   const name = data.name;
@@ -409,16 +462,29 @@ export function parseCharacterCard(payload: Uint8Array): ParseResult {
   const persona = said("persona"), description = said("description"), personality = said("personality"), scenario = said("scenario");
   const usable = (part: Offered | undefined): part is Offered => part !== undefined && part.blockedBy.length === 0;
   const long = (part: Offered | undefined): boolean => usable(part) && lengthOf(part.text) > MAX_PERSONA_FIELD_LENGTH;
-  const together = usable(scenario) || long(description) || long(personality);
+  const lasting = always.filter(usable);
+  const together = usable(scenario) || long(description) || long(personality) || lasting.length > 0;
+  let told = 0;
   if (together) {
     const parts = ([[persona, ""], [description, "【简介】\n"], [personality, "【性格】\n"], [scenario, "【场景】\n"]] as const)
       .flatMap(([part, heading]) => (usable(part) ? [{ ...part, heading }] : []));
     const room = MAX_PERSONA_LENGTH - parts.reduce((sum, part) => sum + part.heading.length, 0) - 2 * (parts.length - 1);
     const kept = shares(parts.map((part) => lengthOf(part.text)), room);
-    candidates.push(candidate("candidate-body", "body",
-      parts.map((part, n) => `${part.heading}${cutText(part.text, kept[n]!, part.path)}`).join("\n\n"), prefix, []));
+    let body = parts.map((part, n) => `${part.heading}${cutText(part.text, kept[n]!, part.path)}`).join("\n\n");
+    // The world book's entries that are always on get the room these leave, in their order. (Behind a dash each: two harmless ones must not read as one instruction.)
+    for (const entry of lasting) {
+      const lead = `${told > 0 ? "\n" : `${body === "" ? "" : "\n\n"}【常驻设定】\n`}- `;
+      const left = MAX_PERSONA_LENGTH - lengthOf(body) - lengthOf(lead);
+      if (left < Math.min(MIN_ALWAYS_LENGTH, lengthOf(entry.text))) continue;
+      body += `${lead}${cutText(entry.text, left, entry.path)}`;
+      told += 1;
+    }
+    candidates.push(candidate("candidate-body", "body", body, prefix, []));
   } else if (persona !== undefined) {
     candidates.push(candidate("candidate-body", "body", cutText(persona.text, MAX_PERSONA_LENGTH, persona.path), persona.path, persona.blockedBy));
+  }
+  if (told < always.length) {
+    addFinding(`${prefix}.character_book`, "FIELD_CONSTRAINT", "WARNING", "EXCLUDED", always.map((entry) => entry.text), `World book: ${told} of ${always.length} always-on entries`);
   }
   if (description !== undefined && !(together && usable(description))) {
     candidates.push(candidate("candidate-identitySummary", "identitySummary", description.text, description.path, description.blockedBy));

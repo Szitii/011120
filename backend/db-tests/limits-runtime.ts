@@ -48,7 +48,7 @@ async function newOwner(companions: number) {
     ids.push(companion);
     await pool.query("insert into public.companions (id, owner_id, status, origin_type) values ($1, $2, 'ACTIVE', 'IMPORTED_CARD')", [companion, owner]);
     await pool.query(`insert into public.companion_identities (id, owner_id, companion_id, version, display_name, identity_document, source_manifest, content_hash, created_by, approved_by_owner_at)
-      values ($1, $2, $3, 1, 'LimitsCompanion', '{"persona":"calm"}', '{"fixture":"limits"}', repeat('f', 64), 'IMPORT_FIREWALL', now())`, [identity, owner, companion]);
+      values ($1, $2, $3, 1, 'LimitsCompanion', '{"body":"calm"}', '{"fixture":"limits"}', repeat('f', 64), 'IMPORT_FIREWALL', now())`, [identity, owner, companion]);
     await pool.query("update public.companions set current_identity_version_id = $1 where id = $2", [identity, companion]);
   }
   return { subject, owner, companions: ids, port: new PostgresChatAdapter(new PgOwnerExecutor(pool, subject)) };
@@ -187,6 +187,7 @@ try {
   assert.deepEqual([seen.awayDays, seen.owner], [30, { dailyCalls: 100000, dailyCostMinor: 100000, currency: "USD" }]);
   assert.deepEqual(seen.today.providers.map((p: Json) => p.provider), ["minimax"], "today's only");
   assert.deepEqual(seen.today.keys, ["LIMITS_EMPTY_KEY"], "keys in use whose balance is not enough");
+  assert.deepEqual(seen.today.failing, [{ name: "LIMITS_ODD_KEY", why: "x" }], "and those that are turned away");
   assert.deepEqual([seen.today.ownerCount, seen.today.owners.map((o: Json) => [o.ownerId, o.displayName])], [3, [[crowd.owner, "Limits"], [other.owner, "Limits"], [eve.owner, "Limits"]]]);
   await assert.rejects(admin("owner_quota_set", -1, 100, "x"), (e: { code?: string }) => e.code === "23514");
   await assert.rejects(admin("away_days_set", 4000, "x"), (e: { code?: string }) => e.code === "23514");
@@ -207,7 +208,7 @@ try {
   const tokens = new Map([["visitor", A.subject]]);
   const project = await listen(createServer((request, response) => {
     const subject = tokens.get(request.headers.authorization?.slice("Bearer ".length) ?? "");
-    if (subject === undefined) response.writeHead(403).end(); else response.end(JSON.stringify({ id: subject, role: "authenticated" }));
+    if (subject === undefined) response.writeHead(403).end('{"error_code":"bad_jwt"}'); else response.end(JSON.stringify({ id: subject, role: "authenticated" }));
   }));
   const api = await listen(createSupabaseMobileHttpServer({ pool, supabaseUrl: project, publishableKey: "test-only" }));
   const ask = async (token: string, path: string) => { const r = await fetch(`${api}/v0/${path}`, { headers: { Authorization: `Bearer ${token}` } });
@@ -231,11 +232,14 @@ try {
   await pool.query("delete from companion_private.agent_drafts where actor_id = $1", [actor]);
   await pool.query("delete from companion_private.agent_runs where actor_id = $1", [actor]);
   await pool.query("update public.community_posts set created_at = created_at - interval '2 days' where actor_id = $1", [actor]);
-  // It is eight in the evening where they are, whatever time the test runs.
-  const offset = (20 - new Date().getUTCHours() + 36) % 24 - 12;
-  await pool.query(`insert into companion_private.agent_settings(actor_id, auto_enabled, can_post, active_from, active_to, time_zone) values ($1, true, true, '00:00', '00:00', $2)
-    on conflict (actor_id) do update set auto_enabled = true, can_post = true, paused = false, active_from = '00:00', active_to = '00:00', time_zone = excluded.time_zone`,
-    [actor, `Etc/GMT${offset > 0 ? `-${offset}` : `+${-offset}`}`]);
+  // It is nine in the evening where they are (a diary's hour, 0152), whatever time the test runs; settings the Owner saved.
+  const clock = (hour: number) => {
+    const offset = (hour - new Date().getUTCHours() + 36) % 24 - 12;
+    return pool.query(`insert into companion_private.agent_settings(actor_id, auto_enabled, can_post, active_from, active_to, time_zone, revision) values ($1, true, true, '00:00', '00:00', $2, 2)
+      on conflict (actor_id) do update set auto_enabled = true, can_post = true, paused = false, active_from = '00:00', active_to = '00:00', time_zone = excluded.time_zone, revision = 2`,
+      [actor, `Etc/GMT${offset > 0 ? `-${offset}` : `+${-offset}`}`]);
+  };
+  await clock(21);
   const due = async (kinds = ["diary_due", "agent_auto_due", "life_due"]): Promise<string[]> => {
     const found: string[] = [];
     for (const kind of kinds) {
@@ -248,6 +252,27 @@ try {
   const lastSeen = (days: number) => pool.query("insert into companion_private.owner_visits(owner_id, last_at) values ($1, now() - make_interval(days => $2)) on conflict (owner_id) do update set last_at = excluded.last_at", [A.owner, days]);
   await admin("away_days_set", 14, "测试");
   await lastSeen(13);
+  assert.deepEqual(await due(), all);
+  // A daily diary waits for the evening; one several times a day does not.
+  await clock(15);
+  assert.deepEqual(await due(), ["agent_auto_due", "life_due"], "three in the afternoon");
+  await pool.query("update companion_private.diary_settings set frequency = 'OFTEN' where companion_id = $1", [A.companion]);
+  assert.deepEqual(await due(), all);
+  await pool.query("update companion_private.diary_settings set frequency = 'DAILY' where companion_id = $1", [A.companion]);
+  await clock(21);
+  // Its chat is answered by an agent on the Owner's own computer: no platform model reads it for a diary, or lives a day for it.
+  const agentKey = (scopes: string[]) => pool.query(`insert into companion_private.agent_keys(owner_id, companion_id, name, token_hash, scopes, expires_at)
+    values ($1, $2, '本地', $3, $4, now() + interval '1 day')`, [A.owner, A.companion, keyHash(), scopes]);
+  const unplug = () => pool.query("delete from companion_private.agent_keys where companion_id = $1 and name = '本地'", [A.companion]);
+  await agentKey(["LOCAL_BINDING", "CHAT_RECEIVE", "CHAT_REPLY"]);
+  assert.deepEqual(await due(), ["agent_auto_due"]);
+  await pool.query("update companion_private.agent_keys set created_at = now() - interval '31 days', expires_at = now() - interval '1 day' where name = '本地'");
+  assert.deepEqual(await due(), ["agent_auto_due"], "a key that ran out still holds the chat: only disconnecting gives it back");
+  await unplug();
+  // One that may post is the only one to post.
+  await agentKey(["LOCAL_BINDING", "COMMUNITY_POST"]);
+  assert.deepEqual(await due(), ["diary_due", "life_due"]);
+  await unplug();
   assert.deepEqual(await due(), all);
   await lastSeen(15);
   assert.deepEqual(await due(), [], "nothing is written for an Owner who has not been here for two weeks");

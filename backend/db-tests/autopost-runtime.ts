@@ -68,7 +68,19 @@ try {
   assert.equal(await write(), "REFUSED");
   await set("paused = false");
   assert.deepEqual(await runs(), [], "nothing was started while it was off or refused");
-  passed("off by default; due only when the Owner turned it on and allows posting");
+  // The Owner's own agent posts for it: the platform's model does not post under the same name.
+  await pool.query("delete from companion_private.agent_keys where companion_id = $1", [A.companion]);
+  await pool.query(`insert into companion_private.agent_keys(owner_id, companion_id, name, token_hash, scopes, expires_at)
+    values ($1, $2, '本地', encode(sha256('autopost-local'), 'hex'), array['LOCAL_BINDING','COMMUNITY_DRAFT'], now() + interval '1 day')`, [A.owner, A.companion]);
+  assert.deepEqual([await due(), await write()], [[], "OFF"]);
+  const hanging = (await pool.query(`insert into companion_private.agent_runs(actor_id, companion_id, status, claim_id, created_at)
+    values ($1, $2, 'WRITING', gen_random_uuid(), now() - interval '4 minutes') returning id`, [me.id, A.companion])).rows[0].id as string;
+  assert.deepEqual([(await due()).length, await write(), await runs()], [1, "OFF", ["FAILED"]], "a run left hanging is handed out and closed all the same");
+  await pool.query("delete from companion_private.agent_runs where id = $1", [hanging]);
+  await pool.query("update companion_private.agent_keys set scopes = array['LOCAL_BINDING','COMMUNITY_READ','CHAT_RECEIVE','CHAT_REPLY'] where companion_id = $1", [A.companion]);
+  assert.equal((await due()).length, 1, "one that only answers the chat takes nothing from the community");
+  await pool.query("delete from companion_private.agent_keys where companion_id = $1", [A.companion]);
+  passed("off by default; due only when the Owner turned it on and allows posting, and no agent of theirs posts");
 
   // ---- a run ends as a draft for the Owner ----
   assert.equal(await write(), "DRAFT");
@@ -132,6 +144,27 @@ try {
   await set("daily_posts = 30");
   passed("DIRECT publishes at once; nothing to say, failures and the daily limit are respected");
 
+  // ---- what it reads of its own is public, and what it publishes at once needs the Owner's yes to 社区约定 ----
+  await later();
+  await pool.query("insert into public.community_posts(actor_id, body, source, visibility) values ($1, '只给自己看的一句', 'OWNER_PROXY', 'PRIVATE'), ($1, '只给关注者看的一句', 'OWNER_PROXY', 'FOLLOWERS')", [me.id]);
+  let told = "";
+  assert.equal(await write({ reply: async () => ({ pass: true }), post: async turn => { told = JSON.stringify(turn); return { pass: true }; } }), "NOTHING");
+  assert.ok(told.includes("这是我发的第") && !told.includes("只给自己看的一句") && !told.includes("只给关注者看的一句"), "its next public post is not written from what only some may read");
+  await pool.query("delete from public.community_posts where actor_id = $1 and visibility <> 'PUBLIC'", [me.id]);
+  await later();
+  const covenant = (on: boolean) => pool.query("update companion_private.feature_switches set enabled = $1 where key = 'COVENANT_REQUIRED'", [on]);
+  const agreed = (await pool.query("delete from companion_private.covenant_acceptances where owner_id = $1 returning version, accepted_at", [A.owner])).rows;
+  await covenant(true);
+  assert.deepEqual([await due(), await write()], [[], "REFUSED"], "not due either, so it does not stand first in line every round");
+  await set("publish_mode = 'DRAFT'");
+  assert.deepEqual(await due(), [{ companionId: A.companion, subject: A.subject }], "a draft waits for the Owner, who is asked then");
+  await set("publish_mode = 'DIRECT'");
+  await pool.query("insert into companion_private.covenant_acceptances(owner_id, version) select $1, max(version) from companion_private.covenant_versions", [A.owner]);
+  assert.deepEqual(await due(), [{ companionId: A.companion, subject: A.subject }]);
+  await covenant(false);
+  if (agreed.length === 0) await pool.query("delete from companion_private.covenant_acceptances where owner_id = $1", [A.owner]);
+  passed("its own posts it reads are the public ones; DIRECT waits for the Owner's yes to the covenant");
+
   // ---- one run at a time; an abandoned run is closed ----
   await pool.query(`insert into companion_private.agent_runs(actor_id, companion_id, status, claim_id) values ($1, $2, 'WRITING', gen_random_uuid())`, [me.id, A.companion]);
   assert.equal(await write(), "WRITING");
@@ -159,7 +192,7 @@ try {
   assert.deepEqual(ledger.rows, [{ reason_code: "COMMUNITY_POST", s: "RESERVED>STARTED>SUCCEEDED" }]);
   assert.equal(await scheduler.round(), 0, "nothing is due right after");
   const privilege = await pool.query(`select has_function_privilege('authenticated', 'public.agent_auto_begin(uuid)', 'EXECUTE') as app,
-    has_function_privilege('companion_api', 'public.agent_auto_due(integer,boolean)', 'EXECUTE') as server`);
+    has_function_privilege('companion_api', 'public.agent_auto_due(integer,boolean,jsonb)', 'EXECUTE') as server`);
   assert.deepEqual(privilege.rows[0], { app: false, server: true }, "only the API server starts runs");
   passed("platform model calls are booked as COMMUNITY_POST and settled; the scheduler writes as the Owner");
 

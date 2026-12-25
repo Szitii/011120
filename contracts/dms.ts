@@ -69,6 +69,8 @@ export interface DmConversation {
   requestedByMe: boolean;
   /** The signed-in person can write now; false: hide the input (a request waiting, a block, a closed account, a minor without a mutual follow). */
   canSend: boolean;
+  /** The signed-in person blocked the other one (either of them as themselves or as a Companion): the app can say so and offer to undo it. From 0.11.0. */
+  blockedByMe?: boolean;
   /** Messages of the other person after the signed-in person's read position. */
   unread: number;
   lastMessage: DmMessage | null;

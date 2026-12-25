@@ -5,7 +5,7 @@ import type { PoolClient } from "pg";
 import { createMobileDevHttpServer } from "../src/dev/mobile-http-server.ts";
 import { createPgPool, PgOwnerExecutor } from "../src/persistence/postgres/index.ts";
 import { PostgresChatAdapter } from "../src/chat/postgres.ts";
-import { ChatReplies, ConnectionFailed, devChatModel } from "../src/chat/replies.ts";
+import { ChatReplies, ConnectionFailed, devChatModel, type ChatModel } from "../src/chat/replies.ts";
 import { ChatCatalog } from "../src/chat/models.ts";
 import { PlatformChatModel } from "../src/chat/platform.ts";
 import { BackgroundScheduler } from "../src/chat/background-scheduler.ts";
@@ -43,7 +43,7 @@ try {
   await pool.query("insert into public.companions (id, owner_id, status, origin_type) values ($1, $2, 'ACTIVE', 'IMPORTED_CARD')", [second, A.owner]);
   await pool.query(`insert into public.companion_identities (id, owner_id, companion_id, version, display_name, identity_document,
       source_manifest, content_hash, created_by, approved_by_owner_at)
-    values ('00000000-0000-0000-0000-0000000003a2', $1, $2, 1, 'SecondCompanion', '{"persona":"calm"}', '{"fixture":"chat"}',
+    values ('00000000-0000-0000-0000-0000000003a2', $1, $2, 1, 'SecondCompanion', '{"body":"calm"}', '{"fixture":"chat"}',
       repeat('c', 64), 'IMPORT_FIREWALL', now())`, [A.owner, second]);
   await pool.query("update public.companions set current_identity_version_id = '00000000-0000-0000-0000-0000000003a2' where id = $1", [second]);
 
@@ -56,13 +56,13 @@ try {
     });
     return { status: response.status, data: await response.json() as T };
   }
-  /** Reads the chat until no reply is on the way, like the app polling. */
+  /** Reads the chat until no reply is on the way, like the app polling (not so often that this suite uses up what one Owner may ask of the server: http/limits.ts). */
   async function settle(chatId: string): Promise<ChatPage> {
-    for (let attempt = 0; attempt < 300; attempt += 1) {
+    for (let attempt = 0; attempt < 120; attempt += 1) {
       const page = await call<ChatPage>(0, `chats/${chatId}`);
       assert.equal(page.status, 200, JSON.stringify(page.data));
       if (!page.data.chat.replying) return page.data;
-      await pause(20);
+      await pause(60);
     }
     throw new Error("replies never finished");
   }
@@ -239,8 +239,20 @@ try {
   await sendTo("这次没有模型");
   await new ChatReplies().drain(fresh.id, portA);
   read = await latest();
-  assert.deepEqual([read.items[0]!.failure, read.items[0]!.retryable], ["UNAVAILABLE", false]);
+  assert.deepEqual([read.items[0]!.failure, read.items[0]!.retryable], ["UNAVAILABLE", true]);
+  // One that waited for the Owner's own agent, which was disconnected since, has nobody to go to.
+  await pool.query("update companion_private.chat_messages set local_agent_key = $2 where id = $1", [read.items[0]!.id, randomUUID()]);
+  assert.equal((await latest()).items[0]!.retryable, false);
   await assert.rejects(portA.retry(fresh.id, read.items[0]!.id), { code: "INVALID_STATE" });
+  await pool.query("update companion_private.chat_messages set local_agent_key = null where id = $1", [read.items[0]!.id]);
+  // No budget, or the models switched off: once there is one again, the message is answered after all.
+  for (const [failure, tryAgain] of [["QUOTA", "DISABLED"], ["DISABLED", "SENT"]] as const) {
+    await portA.retry(fresh.id, read.items[0]!.id);
+    await new ChatReplies(tryAgain === "SENT" ? { reply: async () => ({ messages: ["额度回来了"] }) } : { reply: async () => ({ failed: failure }) }).drain(fresh.id, portA);
+    const after = (await latest()).items[0]!;
+    assert.deepEqual([after.id, after.status, after.failure, after.retryable, after.body],
+      tryAgain === "SENT" ? [read.items[0]!.id, "SENT", null, false, "额度回来了"] : [read.items[0]!.id, "FAILED", failure, true, null]);
+  }
   await sendTo("说个秘密");
   await new ChatReplies({ reply: async () => ({ messages: ["好", "password: hunter2"] }) }).drain(fresh.id, portA);
   read = await latest();
@@ -251,6 +263,19 @@ try {
   assert.equal(await new ChatReplies({ reply: async () => ({ messages: ["晚\0安"] }) }).drain(fresh.id, portA), 1);
   read = await latest();
   assert.deepEqual([read.items[0]!.status, read.items[0]!.failure, read.items[0]!.retryable, read.items[0]!.body], ["FAILED", "ERROR", true, null]);
+  // A page is read again and again: whether one may be tried again is asked of those that failed, not of every message
+  // (a "language sql" function would be planned anew each time).
+  const pages = await pool.connect();
+  try {
+    await pages.query("begin; set local track_functions = 'all'");
+    await pages.query("select set_config('request.jwt.claim.sub', $1, true)", [A.subject]);
+    const page = (await pages.query("select public.chat_read($1, null, null) as p", [fresh.id])).rows[0]!.p as ChatPage;
+    const asked = (await pages.query("select coalesce(sum(calls), 0)::int as n from pg_stat_xact_user_functions where funcname = 'chat_retryable'")).rows[0]!.n as number;
+    assert.ok(page.items.length > 5);
+    const failures = page.items.filter(m => m.status === "FAILED").length;
+    assert.ok(asked >= failures && asked <= failures + 1, `${failures} failed, asked ${asked} times`); // (the chat's last message is told twice)
+    assert.equal((await pages.query("select l.lanname from pg_proc p join pg_language l on l.oid = p.prolang where p.proname = 'chat_retryable'")).rows[0]!.lanname, "plpgsql");
+  } finally { await pages.query("rollback"); pages.release(); }
   passed("a failed reply can be retried; no model means UNAVAILABLE; the safety scan blocks the whole reply");
 
   // What the Companion calls the Owner: saved trimmed, kept by an app that does not send it, cleared by an empty one.
@@ -266,7 +291,7 @@ try {
   assert.ok(claim);
   assert.deepEqual([claim.timeZone, claim.ownerName], ["Asia/Shanghai", "阿澈"], "no community settings: the default zone; the chosen title");
   assert.deepEqual([claim.companion.displayName, claim.optional, claim.direct, claim.replyTo], ["SecondCompanion", false, false, "OWNER"]);
-  assert.deepEqual(claim.companion.identity, { persona: "calm" });
+  assert.deepEqual(claim.companion.identity, { body: "calm" });
   assert.deepEqual({ ...claim.companion.settings, revision: 0 }, { groupActivity: "QUIET", companionInteraction: "NONE", model: null, voice: null, preferredUserTitle: "阿澈", autoMemory: "SOMETIMES", proactive: "OFF", replyRules: [], ownKeyLife: false, revision: 0 });
   assert.equal(claim.history.at(-1)!.body, "抢一下");
   assert.equal(await portA.claim(fresh.id), null);
@@ -513,8 +538,11 @@ try {
   // The Owner's time zone comes from the Companion's community settings, the name from the community profile
   // (no title chosen for this Companion). Other suites share these rows, so they are put back afterwards.
   const zoneBefore = (await pool.query<{ time_zone: string }>("select time_zone from companion_private.agent_settings where actor_id = $1", [actorA])).rows[0];
-  await pool.query(`insert into companion_private.agent_settings(actor_id, time_zone) values ($1, 'Europe/Paris')
-    on conflict (actor_id) do update set time_zone = excluded.time_zone`, [actorA]);
+  const setZone = (zone: string) => pool.query(`insert into companion_private.agent_settings(actor_id, time_zone, revision) values ($1, $2, 2)
+    on conflict (actor_id) do update set time_zone = excluded.time_zone, revision = greatest(agent_settings.revision, 2)`, [actorA, zone]);
+  const zoneBack = () => zoneBefore ? pool.query("update companion_private.agent_settings set time_zone = $2 where actor_id = $1", [actorA, zoneBefore.time_zone])
+    : pool.query("delete from companion_private.agent_settings where actor_id = $1", [actorA]);
+  await setZone("Europe/Paris");
   const nameBefore = (await pool.query<{ display_name: string | null }>("select display_name from public.owners where id = $1", [A.owner])).rows[0]!.display_name;
   const humanBefore = (await pool.query<{ human_display_name: string | null }>(
     "select human_display_name from public.community_actors where owner_id = $1 and kind = 'HUMAN'", [A.owner])).rows[0];
@@ -524,12 +552,12 @@ try {
   const capturing = new ChatReplies({ reply: async () => ({ pass: true }), diary: async job => { seen = job; return { text: " 今天主人抱了抱我。 " }; } });
   const firstEntry = await capturing.writeDiary(A.companion, portA);
   assert.deepEqual([seen!.timeZone, seen!.ownerName], ["Europe/Paris", "小田"]);
-  if (zoneBefore) await pool.query("update companion_private.agent_settings set time_zone = $2 where actor_id = $1", [actorA, zoneBefore.time_zone]);
-  else await pool.query("delete from companion_private.agent_settings where actor_id = $1", [actorA]);
+  await zoneBack();
   await pool.query("update public.owners set display_name = $2 where id = $1", [A.owner, nameBefore]);
   if (humanBefore) await pool.query("update public.community_actors set human_display_name = $2 where owner_id = $1 and kind = 'HUMAN'", [A.owner, humanBefore.human_display_name]);
   assert.deepEqual([firstEntry.status, firstEntry.entry?.body, firstEntry.entry?.companionId], ["WRITTEN", "今天主人抱了抱我。", A.companion]);
   assert.equal(seen!.companion.displayName, "SampleCompanion");
+  assert.deepEqual([seen!.lastEntry, typeof seen!.days!.today], [null, "string"], "its first one; what today is to them comes with it");
   assert.ok(seen!.messages.some(m => m.companionId === null && m.body === "你好呀"), "the one-to-one chat");
   assert.ok(seen!.messages.some(m => m.action === "WAVE"), "home-room actions");
   assert.ok(!seen!.messages.some(m => m.body === "记账测试"), "not group chats");
@@ -675,7 +703,7 @@ try {
   await pool.query("delete from companion_private.companion_memories where companion_id = $1 and body = any($2)", [second, ["主人去了乙公司上班", "主人在甲公司上班", "主人有两位家机"]]);
   await ownerSays(10);
   const uneven = await portA.memoryBegin(second) as MemoryJob;
-  await assert.rejects(pool.query("select public.memory_auto_finish($1,$2,$3::text[],$4::uuid[])", [second, uneven.claimId, ["一句"], [null, null]]), "one id per sentence");
+  await assert.rejects(pool.query("select public.memory_auto_save($1,$2,$3::jsonb)", [second, uneven.claimId, JSON.stringify([{ body: "一句", replaces: "不是编号" }])]), { code: "22023" }, "what it replaces is an id");
   assert.deepEqual(await portA.memoryFinish(second, uneven.claimId, newNotes("主人周三生日")), { accepted: true, added: 1, replaced: 0, followUps: 0, summary: false });
   await ownerSays(10);
   const same = await portA.memoryBegin(second) as MemoryJob;
@@ -714,6 +742,7 @@ try {
   assert.equal((await portA.memoryBegin(second)).status, "OFF");
   assert.equal((await pool.query("select claim_id from companion_private.memory_notes where companion_id = $1", [second])).rows[0].claim_id, null);
   await putSettings(second, { autoMemory: "OFTEN" });
+  await ownerSays(10); // what was said before it was switched on again is never read (0152)
   await assert.rejects(portA.memoryFinish(second, randomUUID(), newNotes(...Array.from({ length: 21 }, (_, i) => `第 ${i} 条`))), { code: "INVALID_INPUT" });
   await assert.rejects(portA.memoryFinish(second, randomUUID(), [{ body: "主人", replaces: null, importance: 4 as 3 }]), { code: "INVALID_INPUT" });
   await assert.rejects(portA.memoryFinish(second, randomUUID(), [], [], "长".repeat(1501)), { code: "INVALID_INPUT" });
@@ -756,8 +785,8 @@ try {
   await ownerSays(10);
   const onJob = await portA.memoryBegin(second) as MemoryJob;
   assert.equal(onJob.canAsk, true);
-  await assert.rejects(pool.query("select public.memory_auto_finish($1,$2,$3::text[],null,$4::jsonb)", [second, onJob.claimId, [], JSON.stringify([{ body: " ", askOn: day(1) }])]), "an empty one is refused");
-  await assert.rejects(pool.query("select public.memory_auto_finish($1,$2,$3::text[],null,$4::jsonb)", [second, onJob.claimId, [], JSON.stringify([{ body: "主人", askOn: "下周" }])]), "so is a day that is no date");
+  await assert.rejects(pool.query("select public.memory_auto_save($1,$2,'[]',$3::jsonb)", [second, onJob.claimId, JSON.stringify([{ body: " ", askOn: day(1) }])]), { code: "22023" }, "an empty one is refused");
+  await assert.rejects(pool.query("select public.memory_auto_save($1,$2,'[]',$3::jsonb)", [second, onJob.claimId, JSON.stringify([{ body: "主人", askOn: "下周" }])]), { code: "22023" }, "so is a day that is no date");
   assert.deepEqual(await portA.memoryFinish(second, onJob.claimId, [], [{ body: "主人周一面试", askOn: day(3) }, { body: "太早了", askOn: day(-1) }]),
     { accepted: true, added: 0, replaced: 0, followUps: 1, summary: false }, "a day already past is no follow-up");
   await ownerSays(10);
@@ -821,6 +850,9 @@ try {
   await call(0, `chats/${direct.data.id}/messages`, "POST", { body: "晚安" });
   await settle(direct.data.id);
   assert.deepEqual(await dueNow(), [], "not opted in: never in the background");
+  // A diary is written in the evening (0152): nine o'clock where the Owner is, whatever time the test runs.
+  const evening = (21 - new Date().getUTCHours() + 36) % 24 - 12;
+  await setZone(`Etc/GMT${evening > 0 ? `-${evening}` : `+${-evening}`}`);
   const auto = await call<DiarySettings>(0, diarySettings, "PUT", { frequency: "DAILY", autoWrite: true, revision: settingsNow.revision });
   assert.deepEqual([auto.data.frequency, auto.data.autoWrite], ["DAILY", true]);
   assert.equal((await call<DiarySettings>(0, diarySettings, "PUT", { frequency: "DAILY", revision: auto.data.revision })).data.autoWrite, true,
@@ -842,8 +874,25 @@ try {
   await pool.query(`insert into companion_private.diary_entries(companion_id, status, covers_from, covers_until, created_at)
     values ($1, 'FAILED', now(), now(), now() - interval '30 minutes')`, [A.companion]);
   assert.deepEqual(await dueNow(), [], "a background retry waits an hour after a failure");
-  const privilege = await pool.query(`select has_function_privilege('authenticated', 'public.diary_due(integer,boolean)', 'EXECUTE') as app,
-    has_function_privilege('companion_api', 'public.diary_due(integer,boolean)', 'EXECUTE') as server`);
+  await pool.query("update companion_private.diary_entries set created_at = created_at - interval '2 hours' where companion_id = $1 and status = 'FAILED'", [A.companion]);
+  assert.equal((await dueNow()).length, 1);
+  // The Owner's own agent answers this chat: no platform model reads it, asked for or not.
+  await pool.query(`insert into companion_private.agent_keys(owner_id, companion_id, name, token_hash, scopes, expires_at)
+    values ($1, $2, '本地', $3, array['LOCAL_BINDING','CHAT_RECEIVE','CHAT_REPLY'], now() + interval '1 day')`, [A.owner, A.companion, keyHash()]);
+  assert.deepEqual(await dueNow(), []);
+  seen = undefined;
+  assert.deepEqual([await capturing.writeDiary(A.companion, portA), seen], [{ status: "FAILED", entry: null, nextAt: null, failure: "DISABLED" }, undefined]);
+  await pool.query("delete from companion_private.agent_keys where companion_id = $1 and name = '本地'", [A.companion]);
+  // What a picture shows and how the last entry began are handed to the next one.
+  const pictured = (await pool.query("select id from companion_private.chat_messages where chat_id = $1 and body = '明天见'", [direct.data.id])).rows[0].id as string;
+  await pool.query("insert into companion_private.chat_images(object_name, message_id, position, description, attempts) values ($1, $2, 1, '落日下的沙滩', 1)", [`chat/${randomUUID()}.jpg`, pictured]);
+  assert.equal((await capturing.writeDiary(A.companion, portA)).status, "WRITTEN");
+  assert.deepEqual([seen!.lastEntry, seen!.messages.find(m => m.body === "明天见")!.images!.map(i => i.description)], ["今天主人抱了抱我。", ["落日下的沙滩"]]);
+  assert.ok(seen!.messages.filter(m => m.body !== "明天见").every(m => m.images === null));
+  await pool.query("delete from companion_private.chat_images where message_id = $1", [pictured]);
+  await zoneBack();
+  const privilege = await pool.query(`select has_function_privilege('authenticated', 'public.diary_due(integer,boolean,jsonb)', 'EXECUTE') as app,
+    has_function_privilege('companion_api', 'public.diary_due(integer,boolean,jsonb)', 'EXECUTE') as server`);
   assert.deepEqual(privilege.rows[0], { app: false, server: true }, "only the API server asks what is due");
   passed("background diaries: only when opted in and due, through the same lock, waiting longer after failures");
   await pool.query("delete from public.community_posts where id = any($1::uuid[])", [diaryPosts]);
@@ -984,9 +1033,49 @@ try {
   for (const who of [0, 1] as const) {
     for (const voice of (await call<OwnList>(who, "voices")).data.own) assert.equal((await call(who, `voices/${voice.id}`, "DELETE")).status, 200);
   }
+  {
+    // Three in 30 days, whatever was deleted since: each costs when it first speaks. One the provider refused is none.
+    await setFeature("VOICE_CLONE", true);
+    const refused = await portA.voiceCloneBegin("没做成", true, "minimax", "own-refused");
+    await portA.voiceCloneFail(refused.id, false);
+    assert.equal(await count("companion_private.owner_voices where id = $1", [refused.id]), 0);
+    const another = await call<{ id: string }>(0, "voices", "POST", ownRecording);
+    assert.equal(another.status, 201, "the third one made");
+    assert.equal((await call(0, `voices/${another.data.id}`, "DELETE")).status, 200);
+    assert.equal((await call(0, "voices", "POST", ownRecording)).status, 409);
+    assert.equal(await count("public.audit_events where action = 'VOICE_CLONE' and owner_id = $1 and target_id = $1", [A.owner]), 3);
+    await pool.query("update companion_private.chat_quota set own_voice_makes_per_month = 100");
+    // What the provider could not be told at once (a voice deleted, or one made whose answer was lost) is handed to the server's
+    // hourly round after ten minutes, until it is done.
+    const toForget = async () => (await new PgOwnerExecutor(pool, null).query<{ r: { id: string; providerVoice: string }[] }>("select public.closed_voices() as r", [])).rows[0]!.r
+      .filter(v => [lost.id, kept.id, hung.id].includes(v.id)).map(v => v.providerVoice).sort();
+    const lost = await portA.voiceCloneBegin("没有回音", true, "minimax", "own-lost");
+    await portA.voiceCloneFail(lost.id, true);
+    const kept = await portA.voiceCloneBegin("删不掉", true, "minimax", "own-kept");
+    await portA.voiceCloneFinish(kept.id, "minimax", "own-kept");
+    await portA.ownVoiceRemove(kept.id);
+    const hung = await portA.voiceCloneBegin("服务器停了", true, "minimax", "own-hung");
+    assert.deepEqual([(await call<OwnList>(0, "voices")).data.own, await toForget()], [[], []], "not while it may still be going on");
+    await pool.query("update companion_private.owner_voices set removed_at = removed_at - interval '11 minutes', created_at = created_at - interval '11 minutes' where owner_id = $1", [A.owner]);
+    assert.deepEqual(await toForget(), ["own-hung", "own-kept", "own-lost"]);
+    const next = await portA.voiceCloneBegin("再来", true, "minimax", "own-next");
+    assert.equal(await count("companion_private.owner_voices where id = $1 and status = 'REMOVED'", [hung.id]), 1, "it holds no place any more, and is still to be deleted there");
+    await portA.voiceCloneFail(next.id, false);
+    const spare = await portA.voiceCloneBegin("在用的", true, "minimax", "own-spare");
+    await portA.voiceCloneFinish(spare.id, "minimax", "own-spare");
+    await pool.query("update companion_private.owner_voices set removed_at = removed_at - interval '11 minutes', created_at = created_at - interval '11 minutes' where owner_id = $1", [A.owner]);
+    for (const voice of [lost, kept, hung, spare]) await new PgOwnerExecutor(pool, null).query("select public.closed_voice_forgotten($1) as r", [voice.id]);
+    assert.deepEqual((await pool.query("select id from companion_private.owner_voices where owner_id = $1", [A.owner])).rows, [{ id: spare.id }], "one in use is never taken");
+    await portA.ownVoiceRemove(spare.id);
+    await portA.ownVoiceForgotten(spare.id);
+    await pool.query("update companion_private.chat_quota set own_voice_makes_per_month = 3");
+    await setFeature("VOICE_CLONE", false);
+    assert.deepEqual((await pool.query(`select has_function_privilege('authenticated', 'public.voice_clone_begin(text,boolean,text,text)', 'EXECUTE') as begins,
+      has_function_privilege('authenticated', 'public.voice_clone_fail(text,boolean)', 'EXECUTE') as fails`)).rows, [{ begins: false, fails: false }]);
+  }
   // Of these two Owners: the account suite, which runs before this one, leaves a closed account's voice marked REMOVED.
   assert.equal(await count("companion_private.owner_voices where owner_id = any($1)", [[A.owner, B.owner]]), 0);
-  passed("a voice of one's own: behind the switch and the Owner's word, two at most, heard and spoken by its Owner's Companions only, deleted for good");
+  passed("a voice of one's own: behind the switch and the Owner's word, two at most and three a month, heard and spoken by its Owner's Companions only, deleted for good");
 
   // The day's voice messages are the calls that were paid for (migration 0129), not the messages still in the
   // chats: deleting the chat gives none back (before, all of them). Tried here and taken back.
@@ -1030,14 +1119,14 @@ try {
   assert.equal((await putSettings(A.companion, { replyRules: Array.from({ length: 11 }, () => ({ pattern: "a" })) })).status, 400, "ten at most");
   await assert.rejects(pool.query("update companion_private.chat_settings set reply_rules = $1 where companion_id = $2",
     [JSON.stringify(Array.from({ length: 11 }, () => ({ pattern: "a", flags: "g", replacement: "", enabled: true }))), A.companion]), /check constraint/, "the database holds the limit too");
-  // A list that does not come through the API server (the function is the app user's to call) is kept
+  // A list the API server did not look at is kept
   // within the same limits of size, and whatever is in it never breaks a reply: what is not a rule is passed over.
   const storeDirectly = async (list: unknown) => {
     const now = (await call<ChatSettings>(0, `companions/${A.companion}/chat-settings`)).data;
     const appUser = await pool.connect();
     try {
       await appUser.query("begin");
-      await appUser.query("set local role authenticated");
+      await appUser.query("set local role companion_api");
       await appUser.query("select set_config('request.jwt.claim.sub', $1, true)", [A.subject]);
       await appUser.query("select public.chat_update_settings($1, $2, $3, $4, $5, $6, null, null, null, $7)",
         [A.companion, now.groupActivity, now.companionInteraction, now.model, now.voice, now.revision, JSON.stringify(list)]);
@@ -1054,6 +1143,7 @@ try {
   }
   await storeDirectly([null, 5, { pattern: "(" }, { pattern: "收到", flags: "g", replacement: "听到了", enabled: true }, { pattern: "听到了", replacement: "$`" }]);
   assert.equal((await voiceReply("乱七八糟的规则")).at(-1)!.body, "听到了：「乱七八糟的规则」", "the one that is a rule runs; the reply is written all the same");
+  await pool.query("update companion_private.chat_settings set reply_rules = '[{\"pattern\":\"收到\"}]' where companion_id = $1", [A.companion]);
   assert.deepEqual((await putSettings(A.companion, { replyRules: [] })).data.replyRules, []);
   assert.equal((await voiceReply("规则去掉了")).at(0)!.body, "（开发环境假回复）我是SampleCompanion");
   passed("reply rules: kept with the settings, run in order over each message, refused when they cannot be used");
@@ -1145,8 +1235,8 @@ try {
     "only what is new or recent is fetched: not the one nobody could read, not the ones from further back");
   assert.deepEqual((await settle(pictured)).items.filter(item => item.images!.length > 0).map(item => item.images!.map(i => i.seen)), [[true], [true, false]]);
 
-  // Through a platform model and the real ledger: two new pictures and the reply are three calls of one turn, each booked
-  // and settled on its own (they used to share one ledger key, and the second was refused).
+  // Through a platform model and the real ledger: two new pictures described in one call and the reply are two calls of one
+  // turn, each booked and settled on its own (they used to share one ledger key, and the second was refused).
   const [first, second2] = [file(), file("png")];
   for (const name of [first, second2]) await upload(A.subject, name);
   await settle(pictured);
@@ -1156,16 +1246,15 @@ try {
   const asked: number[] = [];
   const seeing = new PlatformChatModel(eyes, async (_model, request) => {
     asked.push(request.images?.length ?? 0);
-    return { text: request.system.includes("看不到图片的朋友") ? "一张照片" : "两张都看到了", inputTokens: 1200, outputTokens: 12, refused: false, cutOff: false };
+    return { text: request.system.includes("看不到图片的朋友") ? "1. 一张照片\n2. 又一张" : "两张都看到了", inputTokens: 1200, outputTokens: 12, refused: false, cutOff: false };
   });
   assert.equal(await new ChatReplies(seeing).drain(pictured, portA, async () => ({ mime: "image/jpeg", base64: "/9j/" })), 1);
   const told = (await settle(pictured)).items;
   assert.deepEqual([told[0]!.status, told[0]!.body, told[1]!.images!.map(i => i.seen)], ["SENT", "两张都看到了", [true, true]]);
-  assert.equal(asked.filter(n => n === 1).length, 2, "each new picture described by itself");
-  assert.ok(asked.at(-1)! >= 2, "and the reply model handed the recent pictures themselves");
+  assert.deepEqual([asked.length, asked[0], asked[1]! >= 2], [2, 2, true], "the new pictures described together, and the reply model handed the recent ones themselves");
   const booked = await pool.query<{ s: string }>(`select string_agg(e.status, '>' order by e.sequence) as s from public.compute_transactions x
       join public.compute_ledger_entries e on e.transaction_id = x.id where x.provider_id = 'seep' group by x.id`);
-  assert.deepEqual(booked.rows.map(row => row.s), ["RESERVED>STARTED>SUCCEEDED", "RESERVED>STARTED>SUCCEEDED", "RESERVED>STARTED>SUCCEEDED"]);
+  assert.deepEqual(booked.rows.map(row => row.s), ["RESERVED>STARTED>SUCCEEDED", "RESERVED>STARTED>SUCCEEDED"]);
 
   // The day's pictures: 30 by default, counted per Owner; past it nothing is sent.
   await pool.query("update companion_private.chat_quota set daily_images = 6");
@@ -1183,7 +1272,12 @@ try {
   // Uploading has its own brakes: 40 files that are on no message.
   await pool.query(`insert into storage.objects(bucket_id, name, owner_id) select 'media', 'chat/' || gen_random_uuid() || '.jpg', $1 from generate_series(1, 39)`, [A.subject]);
   await assert.rejects(upload(A.subject, file()), refusedUpload, "40 unsent pictures are kept at most");
-  assert.equal((await pool.query("delete from storage.objects where bucket_id = 'media' and name like 'chat/%' and owner_id = $1 and not exists(select 1 from companion_private.chat_images i where i.object_name = name)", [A.subject])).rowCount, 40);
+  // What is left from earlier days does not count: nobody but the operators could still clear it.
+  await pool.query(`update storage.objects set created_at = now() - interval '25 hours' where name = (select f.name from storage.objects f where f.name like 'chat/%' and f.owner_id = $1
+    and not exists(select 1 from companion_private.chat_images i where i.object_name = f.name) limit 1)`, [A.subject]);
+  await upload(A.subject, file());
+  await assert.rejects(upload(A.subject, file()), refusedUpload, "and 40 of the last day again");
+  assert.equal((await pool.query("delete from storage.objects where bucket_id = 'media' and name like 'chat/%' and owner_id = $1 and not exists(select 1 from companion_private.chat_images i where i.object_name = name)", [A.subject])).rowCount, 41);
   await upload(A.subject, file());
   // Deleting a chat or a Companion names the files of its pictures, so the server deletes them from Storage
   // (migration 0129; before, they stayed and counted as unsent). Tried here and taken back.
@@ -1203,6 +1297,20 @@ try {
       tried.release();
     }
   }
+  // Storage did not delete them: their names wait for the cleaner, the caller's own and unused ones only.
+  const strangers = file(), lost = file();
+  await upload(B.subject, strangers);
+  await upload(A.subject, lost);
+  assert.equal(await portA.trashPictures([lost, noodles, strangers, "chat/x.jpg", file()]), 1, "not one on a message, nobody else's, none that is not there");
+  assert.deepEqual([await portA.trashPictures([lost]), (await pool.query("select object_name from companion_private.media_trash")).rows], [0, [{ object_name: lost }]]);
+  await assert.rejects(asUser(A.subject, c => c.query("select public.media_trash_add($1)", [[lost]])), refusedUpload, "the API server's to say");
+  const cleaner = randomUUID();
+  await pool.query("insert into auth.users(id) values ($1)", [cleaner]);
+  const cleanersNow = async () => (await pool.query("select public.media_trash_claim($1, 10) as r", [cleaner])).rows[0].r as string[];
+  await pool.query("insert into companion_private.media_trash(object_name) values ($1)", [noodles]);
+  assert.deepEqual(await cleanersNow(), [lost], "a picture that is on a message by then is left alone");
+  await pool.query("delete from companion_private.media_trash");
+  await pool.query("delete from auth.users where id = $1", [cleaner]);
   // When a message goes (its chat or its Companion was deleted), its pictures go off it; the files are then the Owner's to delete.
   assert.equal(await remove(A.subject, note), 0);
   await pool.query("delete from companion_private.chat_messages where id in (select message_id from companion_private.chat_images)");
@@ -1216,22 +1324,30 @@ try {
   const box = new SecretBox(Buffer.alloc(32, 9));
   const portB = new PostgresChatAdapter(new PgOwnerExecutor(pool, B.subject));
   const chat = direct.data.id;
+  const setTools = (enabled: boolean) => pool.query("update companion_private.feature_switches set enabled = $1 where key = 'COMPANION_TOOLS'", [enabled]);
+  await setTools(true);
   const servers = (await call<{ items: ToolServer[] }>(0, "tool-servers")).data.items;
   assert.deepEqual(servers.map(s => [s.key, s.title, s.url]), [["mcdonalds-cn", "麦当劳", "https://mcp.mcd.cn"]], "the first server comes with the migration");
   const mcd = servers[0]!.id;
   const listed = ["query-meals", "create-order", "draw-lottery"].map(name => ({ name, description: `${name} 的说明`, inputSchema: { type: "object" } }));
   assert.equal((await call(0, `companions/${A.companion}/tools/${mcd}`, "PUT", { token: "member-token-1234", consent: true })).status, 501,
     "the dev host has no key to seal tokens with");
-  const connected = await portA.saveCompanionTool(A.companion, mcd, box.seal("member-token-1234", A.companion), "1234", listed) as CompanionTools;
+  const connected = await portA.saveCompanionTool(A.companion, mcd, box.seal("member-token-1234", A.companion), "1234", listed, "https://mcp.mcd.cn") as CompanionTools;
   assert.deepEqual(connected.items.map(i => [i.server.key, i.available, i.tokenHint, i.tools]), [["mcdonalds-cn", true, "1234",
     [{ name: "query-meals", description: "query-meals 的说明", confirm: false }, { name: "create-order", description: "create-order 的说明", confirm: true }]]],
   "of what the server listed, only the tools on the operators' two lists; the lottery is on neither");
   assert.deepEqual((await call<CompanionTools>(0, `companions/${A.companion}/tools`)).data, connected);
-  await assert.rejects(portB.saveCompanionTool(A.companion, mcd, box.seal("x".repeat(12), A.companion), "xxxx", listed), { code: "NOT_FOUND" });
-  await assert.rejects(portA.saveCompanionTool(A.companion, randomUUID(), box.seal("x".repeat(12), A.companion), "xxxx", listed), { code: "NOT_FOUND" });
+  await assert.rejects(portB.saveCompanionTool(A.companion, mcd, box.seal("x".repeat(12), A.companion), "xxxx", listed, "https://mcp.mcd.cn"), { code: "NOT_FOUND" });
+  await assert.rejects(portA.saveCompanionTool(A.companion, mcd, box.seal("x".repeat(12), A.companion), "xxxx", listed, "https://old.mcd.cn"), { code: "NOT_FOUND" }, "tried at an address that is no longer the server's");
+  await assert.rejects(portA.saveCompanionTool(A.companion, randomUUID(), box.seal("x".repeat(12), A.companion), "xxxx", listed, "https://mcp.mcd.cn"), { code: "NOT_FOUND" });
   await assert.rejects(portB.companionToolSecrets(A.companion), { code: "NOT_FOUND" });
 
-  // While the operators' switch is off nothing is used: no tools for a turn, and the app is told so.
+  // While the operators' switch is off nothing is used: no tools for a turn, and the app is told so. No server is on offer
+  // and no token is taken; what is connected can be seen (and disconnected).
+  await setTools(false);
+  assert.deepEqual((await call<{ items: ToolServer[] }>(0, "tool-servers")).data.items, []);
+  await assert.rejects(portA.saveCompanionTool(A.companion, mcd, box.seal("member-token-5678", A.companion), "5678", listed, "https://mcp.mcd.cn"), { code: "NOT_FOUND" });
+  assert.deepEqual((await call<CompanionTools>(0, `companions/${A.companion}/tools`)).data, connected);
   type Secrets = { left: number; servers: { id: string; key: string; url: string; secret: string; tools: { name: string; confirm: boolean }[] }[] };
   assert.deepEqual(await portA.companionToolSecrets(A.companion), { left: 100, servers: [] });
   await settle(chat);
@@ -1239,7 +1355,7 @@ try {
   const offTurn = (await portA.claim(chat))!;
   assert.equal(offTurn.canUseTools, false);
   await portA.finish(offTurn.replyId, offTurn.claimId, "SENT", ["嗯"]);
-  await pool.query("update companion_private.feature_switches set enabled = true where key = 'COMPANION_TOOLS'");
+  await setTools(true);
   const secrets = await portA.companionToolSecrets(A.companion) as Secrets;
   assert.deepEqual([secrets.left, secrets.servers.map(s => [s.key, s.url, box.open(s.secret, A.companion), s.tools.map(t => [t.name, t.confirm])])],
     [100, [["mcdonalds-cn", "https://mcp.mcd.cn", "member-token-1234", [["query-meals", false], ["create-order", true]]]]]);
@@ -1336,6 +1452,22 @@ try {
   await portA.finish(rewritten.replyId, rewritten.claimId, "SENT", ["你想要哪一种？"]);
   assert.deepEqual([(await settle(chat)).items[0]!.toolRequest, (await pool.query("select count(*)::int as n from companion_private.tool_requests where message_id = $1", [failing.replyId])).rows[0]!.n],
     [null, 0]);
+  // The Owner asks before the result is there: the reply being written then knows nothing of it, so one more turn tells it.
+  await portA.send(chat, "边办边问的那种", [], keyHash());
+  const asking = (await portA.claim(chat))!;
+  const slow = await portA.toolRequestOpen(asking.replyId, asking.claimId, mcd, "create-order", { n: 6 }) as { id: string };
+  await portA.finish(asking.replyId, asking.claimId, "SENT", ["确认一下"]);
+  await settle(chat);
+  await portA.toolRequestTake(chat, slow.id);
+  await portA.send(chat, "好了吗", [], keyHash());
+  const midway = (await portA.claim(chat))!;
+  await portA.toolRequestFinish(slow.id, true, "订单 A6");
+  await portA.finish(midway.replyId, midway.claimId, "SENT", ["还在办"]);
+  const tells = (await portA.claim(chat))!;
+  assert.deepEqual([midway.resultIn, midway.history.find(h => h.toolRequest?.status === "RUNNING") !== undefined, tells.resultIn, tells.optional, tells.history.findLast(h => h.toolRequest)!.toolRequest!.result],
+    [false, true, true, false, "订单 A6"]);
+  await portA.finish(tells.replyId, tells.claimId, "SENT", ["下好了"]);
+  await settle(chat);
   // A call that was started and never came back (the server stopped in the middle): nobody knows whether it was made, and it says so.
   await portA.send(chat, "中断的那种", [], keyHash());
   const cut = (await portA.claim(chat))!;
@@ -1365,9 +1497,9 @@ try {
   // Three servers per Companion; disconnecting deletes the token and answers what was waiting with no.
   const extra = (await pool.query<{ id: string }>(`insert into companion_private.tool_servers(key, title, summary, url, token_help)
     select 'extra-' || n, '多的' || n, '测试', 'https://tools.example/' || n, '说明' from generate_series(1, 3) n returning id`)).rows.map(row => row.id);
-  for (const id of extra.slice(0, 2)) await portA.saveCompanionTool(A.companion, id, box.seal("x".repeat(12), A.companion), "xxxx", []);
-  await assert.rejects(portA.saveCompanionTool(A.companion, extra[2]!, box.seal("x".repeat(12), A.companion), "xxxx", []), { code: "INVALID_STATE" }, "a fourth");
-  await portA.saveCompanionTool(A.companion, mcd, box.seal("renewed-token-5678", A.companion), "5678", listed);
+  for (const [n, id] of extra.slice(0, 2).entries()) await portA.saveCompanionTool(A.companion, id, box.seal("x".repeat(12), A.companion), "xxxx", [], `https://tools.example/${n + 1}`);
+  await assert.rejects(portA.saveCompanionTool(A.companion, extra[2]!, box.seal("x".repeat(12), A.companion), "xxxx", [], "https://tools.example/3"), { code: "INVALID_STATE" }, "a fourth");
+  await portA.saveCompanionTool(A.companion, mcd, box.seal("renewed-token-5678", A.companion), "5678", listed, "https://mcp.mcd.cn");
   assert.equal((await portA.companionTools(A.companion) as CompanionTools).items.find(i => i.server.key === "mcdonalds-cn")!.tokenHint, "5678", "the same server again renews the token");
   const left = await call<CompanionTools>(0, `companions/${A.companion}/tools/${mcd}`, "DELETE");
   assert.deepEqual([left.status, left.data.items.length, (await settle(chat)).items.find(item => item.toolRequest?.id === late.id)!.toolRequest!.status], [200, 2, "DECLINED"]);
@@ -1818,6 +1950,148 @@ try {
       [[null, true, false, []], [null, true, false, []]]);
     assert.ok(exported.some(m => !m.recalled && m.body === "撤回测试：没事"), "the others as before");
     passed("recall: a voice message loses its recording, and the export shows recalled messages without words");
+  }
+
+  // ---- several messages in a row, and speaking while the Companion is (0149) ----
+  {
+    const chat = direct.data.id;
+    type Message = ChatPage["items"][number];
+    const send = async (body: string, to = chat, mentions: string[] = []) => (await portA.send(to, body, mentions, keyHash()) as { message: Message }).message;
+    const recall = (message: Message) => call<{ replying: boolean }>(0, `chats/${chat}/messages/${message.id}/recall`, "POST");
+    const statuses = async (since: Message, to = chat) => (await pool.query<{ status: string; companion_id: string }>(`select status, companion_id from companion_private.chat_messages
+      where chat_id = $1 and companion_id is not null and part = 1 and created_at >= $2 order by created_at, id`, [to, since.sentAt])).rows.map(r => r.status);
+    /** Answers with the words it was to answer, after what the Owner says meanwhile. */
+    const echo = (heard: string[][], meanwhile?: () => Promise<unknown>): ChatReplies => new ChatReplies({ reply: async turn => {
+      heard.push(turn.history.filter(h => h.companionId === null && turn.answers!.includes(h.sentAt)).map(h => h.body!));
+      if (heard.length === 1) await meanwhile?.();
+      return { messages: [`答${heard.length}`] };
+    } });
+    await settle(chat);
+
+    let heard: string[][] = [];
+    const first = await send("在吗");
+    await echo(heard, async () => { await send("我今天好累"); await send("想抱抱"); }).drain(chat, portA);
+    assert.deepEqual([heard, await statuses(first)], [[["在吗"], ["我今天好累", "想抱抱"]], ["SENT", "PASSED", "SENT"]], "what came while it was writing is answered at once");
+    assert.deepEqual((await settle(chat)).items.slice(0, 5).map(m => m.body), ["答2", "答1", "想抱抱", "我今天好累", "在吗"]);
+
+    // Taken back: the last one of several, one of them while the reply is being written, and all of them.
+    heard = [];
+    const [one, two, three] = [await send("第一句"), await send("第二句"), await send("第三句")];
+    const taken = (await portA.claim(chat))!;
+    assert.deepEqual([taken.answers, taken.resultIn, taken.history.slice(-3).map(h => h.sentAt)], [[one, two, three].map(m => m.sentAt), false, taken.answers]);
+    const spent = await portA.reserve({ replyId: taken.replyId, claimId: taken.claimId, purpose: "REPLY", provider: "test-provider", model: "m-test", pricingVersion: "test/1",
+      inputTokens: 100, outputTokens: 50, costMinor: 1, traceId: "chat-recall" }) as { transactionId: string };
+    const back = await recall(three);
+    assert.deepEqual([back.status, back.data.replying], [200, true], "the other two still wait for an answer");
+    assert.equal(await portA.finish(taken.replyId, taken.claimId, "SENT", ["我看到第三句了"]), false, "what was being written had read it");
+    assert.equal((await pool.query("select outcome_code from public.compute_ledger_entries where transaction_id = $1 order by sequence desc limit 1", [spent.transactionId])).rows[0]!.outcome_code, "CHAT_ABANDONED");
+    // The route starts the writing again by itself (the dev host's own model answers).
+    assert.deepEqual((await settle(chat)).items.slice(0, 2).map(m => m.body?.slice(0, 9)), ["收到：「（主人撤回", "（开发环境假回复）"]);
+    assert.deepEqual([await statuses(one), (await pool.query("select id from companion_private.chat_messages where chat_id = $1 and status = 'SENT' and created_at = $2 and companion_id is not null and part = 1", [chat, three.sentAt])).rows[0]!.id],
+      [["PASSED", "PASSED", "SENT"], taken.replyId]);
+    const [alone, both] = [await send("撤一"), await send("撤二")];
+    await portA.recall(chat, alone.id);
+    assert.equal((await portA.recall(chat, both.id) as { replying: boolean }).replying, false, "nothing left to answer");
+    assert.deepEqual(await statuses(alone), ["PASSED", "PASSED"]);
+    passed("several messages in a row get one answer; taking one back leaves the answer to the others");
+
+    // In a group: one turn each, and one that has to answer any of them has to answer.
+    await setFeature("GROUP_CHAT_CREATE", true); await setFeature("GROUP_CHAT_SEND", true);
+    const group = (await portA.open([A.companion, second], "连着说", keyHash()) as Chat).id;
+    await putSettings(A.companion, { groupActivity: "NORMAL", companionInteraction: "NONE" });
+    await putSettings(second, { groupActivity: "NORMAL", companionInteraction: "NONE" });
+    await send("SampleCompanion 在吗", group, [A.companion]);
+    const lastOfThem = await send("今天好累", group);
+    const mustAnswer = (await portA.claim(group))!;
+    assert.deepEqual([mustAnswer.companion.companionId, mustAnswer.optional, mustAnswer.answers!.length], [A.companion, false, 2]);
+    await portA.finish(mustAnswer.replyId, mustAnswer.claimId, "SENT", ["在的"]);
+    const theOther = (await portA.claim(group))!;
+    assert.deepEqual([theOther.companion.companionId, theOther.optional, theOther.answers], [second, true, [lastOfThem.sentAt]], "it was not asked in the first one");
+    await portA.finish(theOther.replyId, theOther.claimId, "PASSED", null);
+    assert.equal(await portA.claim(group), null);
+
+    // ---- what a group may use up, and saying so ----
+    const usedUp = async (calls: number) => pool.query("update public.compute_budgets set settled_calls = $1, reserved_calls = 0 where companion_id = any($2) and period_end > now()", [calls, [A.companion, second]]);
+    const before = (await pool.query("select companion_id, settled_calls, settled_cost_minor from public.compute_budgets where companion_id = any($1) and period_end > now()", [[A.companion, second]])).rows;
+    const quotaModel: ChatModel = { reply: async (turn, { port }) => {
+      const booked = await port.reserve({ replyId: turn.replyId, claimId: turn.claimId, purpose: "REPLY", provider: "test-provider", model: "m-test", pricingVersion: "test/1",
+        inputTokens: 100, outputTokens: 50, costMinor: 1, traceId: "chat-group" });
+      return booked.decision === "RESERVED" ? { messages: ["还有额度"] } : { failed: "QUOTA" };
+    } };
+    await send("今天的额度从这里开始记", group, [A.companion, second]);
+    await new ChatReplies(quotaModel).drain(group, portA);
+    await usedUp(150); // of 200: the last quarter is not for talk nobody has to answer
+    const quiet = await send("你们觉得呢", group);
+    await new ChatReplies(quotaModel).drain(group, portA);
+    assert.deepEqual((await statuses(quiet, group)).sort(), ["FAILED", "PASSED"]);
+    const said = (await settle(group)).items;
+    assert.deepEqual([said[0]!.companionId, said[0]!.failure, said[0]!.retryable, said[1]!.id], [second, "QUOTA", true, quiet.id], "one of them says why nobody answers: the last one asked");
+    // Asked again, asked by name, or one-to-one, there is still some left.
+    await portA.retry(group, said[0]!.id);
+    await new ChatReplies(quotaModel).drain(group, portA);
+    assert.equal((await settle(group)).items[0]!.body, "还有额度");
+    await send("Sample 你说", group, [A.companion]);
+    await new ChatReplies(quotaModel).drain(group, portA);
+    assert.deepEqual([(await settle(group)).items[0]!.companionId, (await settle(group)).items[0]!.body], [A.companion, "还有额度"]);
+    // One of them did answer: nothing to explain.
+    await pool.query("update public.compute_budgets set settled_calls = 0 where companion_id = $1 and period_end > now()", [A.companion]);
+    const answered = await send("还在吗", group);
+    await new ChatReplies(quotaModel).drain(group, portA);
+    assert.deepEqual([(await statuses(answered, group)).sort(), (await settle(group)).items[0]!.body], [["PASSED", "SENT"], "还有额度"]);
+    for (const row of before) await pool.query("update public.compute_budgets set settled_calls = $2, settled_cost_minor = $3 where companion_id = $1 and period_end > now()", [row.companion_id, row.settled_calls, row.settled_cost_minor]);
+    passed("a group leaves a quarter of the day to whoever is asked by name and to one-to-one chats, and says so when nobody answers for it");
+
+    // What one message costs in calls: each turn asks the small model first. Three in a row cost what one does.
+    await putSettings(A.companion, { companionInteraction: "NORMAL" });
+    await putSettings(second, { companionInteraction: "NORMAL" });
+    const judged = new ChatCatalog({ defaultModel: "big", decisionModel: "small", providers: { fakep: { kind: "anthropic", apiKeyEnv: "FAKE_KEY" } },
+      models: ["big", "small"].map(id => ({ id, name: id, provider: "fakep", model: id, tier: "ECONOMY", inputPerMTok: 1, outputPerMTok: 1, enabled: true })) }, { FAKE_KEY: "k" });
+    const calls = { big: 0, small: 0 };
+    const talker = new ChatReplies(new PlatformChatModel(judged, async model => { calls[model.model as "big" | "small"] += 1;
+      return { text: model.model === "small" ? "是" : "我也这么想", inputTokens: 300, outputTokens: 12, refused: false, cutOff: false }; }));
+    await send("一句", group);
+    await talker.drain(group, portA);
+    assert.deepEqual(calls, { big: 6, small: 6 }, "both answer, then each answers the other twice");
+    await settle(group);
+    for (const body of ["又一句", "再一句", "还有一句"]) await send(body, group);
+    await talker.drain(group, portA);
+    assert.deepEqual(calls, { big: 12, small: 12 });
+
+    // ---- one that is stopped is not asked again and again ----
+    await putSettings(A.companion, { groupActivity: "ACTIVE", companionInteraction: "NORMAL" });
+    await putSettings(second, { groupActivity: "QUIET", companionInteraction: "NORMAL" });
+    let asked = 0;
+    const stopped = await send("聊聊这个", group);
+    for (let t = await portA.claim(group); t !== null; t = await portA.claim(group)) {
+      asked += 1;
+      // (A server before this one ends such a turn as BLOCKED; this one as PASSED.)
+      await portA.finish(t.replyId, t.claimId, t.companion.companionId === second ? "BLOCKED" : "SENT", t.companion.companionId === second ? null : ["我说一句"]);
+    }
+    assert.deepEqual([asked, await statuses(stopped, group)], [2, ["SENT", "BLOCKED"]], "stopped once, it has nothing new to answer; it was asked fifteen times");
+    await portA.remove(group);
+    passed("a Companion whose answer to another was stopped is not asked again until there is something new");
+
+    // ---- the Owner speaks while the Companion is still typing out what it wrote ----
+    await send("讲个故事");
+    const story = (await portA.claim(chat))!;
+    await portA.finish(story.replyId, story.claimId, "SENT", ["一", "二", "三", "四"]);
+    await pool.query("update companion_private.chat_messages set typing_at = now() + part * interval '5 seconds', shown_at = now() + part * interval '10 seconds' where chat_id = $1 and created_at = (select created_at from companion_private.chat_messages where id = $2) and part > 1 and companion_id is not null", [chat, story.replyId]);
+    await pool.query("update companion_private.chat_messages set shown_at = now(), typing_at = null where id = $1", [story.replyId]);
+    await call(0, `companions/${A.companion}/actions`, "POST", { action: "PAT_HEAD" });
+    assert.equal((await portA.read(chat, null, null) as ChatPage).items.filter(m => ["二", "三", "四"].includes(m.body ?? "")).length, 0, "a pat does not interrupt");
+    const notice = (await pool.query<{ id: string }>(`insert into companion_private.push_outbox(owner_id, category, title, body, data, message_id, due_at, expires_at)
+      select $1, 'MESSAGE', '家机', '给你发了一条新消息', '{}', id, shown_at + interval '5 seconds', now() + interval '1 hour' from companion_private.chat_messages where chat_id = $2 and body = '四' returning id`, [A.owner, chat])).rows[0]!.id;
+    const urgent = await send("停，我有急事问你");
+    assert.ok((await pool.query<{ s: number }>("delete from companion_private.push_outbox where id = $1 returning extract(epoch from due_at - now())::float8 as s", [notice])).rows[0]!.s <= 5, "its notification comes as early");
+    const now = await portA.read(chat, null, null) as ChatPage;
+    assert.deepEqual(now.items.filter(m => m.body !== null).slice(0, 5).map(m => m.body), ["停，我有急事问你", "四", "三", "二", "一"], "the rest is there at once, in order, before what the Owner said");
+    const reply = (await portA.claim(chat))!;
+    assert.deepEqual(reply.history.filter(h => h.body !== null).slice(-2).map(h => h.body), ["四", "停，我有急事问你"]);
+    await portA.finish(reply.replyId, reply.claimId, "SENT", ["你说"]);
+    const waited = (await pool.query<{ s: number }>("select extract(epoch from shown_at - $2::timestamptz)::float8 as s from companion_private.chat_messages where id = $1", [reply.replyId, urgent.sentAt])).rows[0]!.s;
+    assert.ok(waited < 2, `the answer does not queue behind the rest (${waited} s)`);
+    await settle(chat);
+    passed("the Owner interrupts: what was still to be shown is shown at once, and the answer follows");
   }
 
   // Leave the shared development database as other suites expect it.

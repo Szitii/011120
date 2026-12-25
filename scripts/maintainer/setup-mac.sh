@@ -320,7 +320,12 @@ fi
 dumps="$(ls "$BACKUPS"/data-*.dump "$BACKUPS"/data-*.dump.enc 2>/dev/null | wc -l | tr -d ' ' || true)"
 if [ "${dumps:-0}" -gt 0 ]; then
   newest="$(ls "$BACKUPS"/data-*.dump "$BACKUPS"/data-*.dump.enc 2>/dev/null | sort | tail -1 || true)"    # 文件名里是时间，按名字排最后的就是最新的
-  ok "~/GE/011120-backups/：$dumps 个备份，最新的是 $(basename "$newest")"
+  if backup_is_recent "$newest"; then
+    ok "~/GE/011120-backups/：$dumps 个备份，最新的是 $(basename "$newest")"
+  else
+    miss "~/GE/011120-backups/：$dumps 个备份，但最新的是 $(basename "$newest")，超过 48 小时了：每天的备份停了"
+    todo "看 ~/GE/011120-backups/daily.log 最后写了什么，再手动备份一次：bash ~/GE/011120-backup.sh"
+  fi
 else
   miss "~/GE/011120-backups/ 里还没有备份"
 fi

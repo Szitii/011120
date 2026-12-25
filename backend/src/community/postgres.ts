@@ -5,7 +5,12 @@ import type { ActorContext, AgentSettings, HumanProfileSettings } from "../../..
 /** Uses the same authenticated transaction executor as the existing Owner API. */
 export class PostgresCommunityAdapter implements CommunityPort {
   readonly #executor: SqlExecutor;
-  constructor(executor: SqlExecutor) { this.#executor = executor; }
+  readonly noticesSeen?: NonNullable<CommunityPort["noticesSeen"]>;
+  /** `agentKeyId`: the key this session was opened with, when it is an agent's. */
+  constructor(executor: SqlExecutor, agentKeyId?: string) {
+    this.#executor = executor;
+    if (agentKeyId !== undefined) this.noticesSeen = until => this.#query("select public.agent_notices_seen($1,$2) as payload", [agentKeyId, until]);
+  }
 
   read(input: CommunityRead): Promise<unknown> {
     if (input.topic !== undefined) {
@@ -130,8 +135,8 @@ export class PostgresCommunityAdapter implements CommunityPort {
     return this.#query("select public.agent_list_drafts($1,$2) as payload", [actor.kind, actor.id]);
   }
 
-  decideAgentDraft(actor: ActorContext, draftId: string, publish: boolean): Promise<unknown> {
-    return this.#query("select public.agent_decide_draft($1,$2,$3,$4) as payload", [actor.kind, actor.id, draftId, publish]);
+  decideAgentDraft(actor: ActorContext, draftId: string, publish: boolean, text?: string): Promise<unknown> {
+    return this.#query("select public.agent_decide_draft($1,$2,$3,$4,$5) as payload", [actor.kind, actor.id, draftId, publish, text ?? null]);
   }
 
   async #query(sql: string, values: readonly unknown[]): Promise<unknown> {

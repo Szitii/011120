@@ -298,9 +298,14 @@ it("lets a platform model call tools a few times before it answers, each of its 
   script = [calling(1), calling(1), calling(1), calling(1), calling(1)];
   assert.deepEqual(await platform.reply(turn(history), { port, signal, tools: toolbox }), { pass: true });
   assert.equal(made.length, 4);
-  // A refusal or a budget that ran out ends it where it is.
+  // A refusal ends the calling: what the tools brought back may be what is refused, so the reply is written without them.
+  made.length = 0; reserved.length = 0;
   script = [calling(1), { refused: true }];
+  assert.deepEqual(await platform.reply(turn(history), { port, signal, tools: toolbox }), { messages: ["好的"] });
+  assert.deepEqual([made.length, requests.at(-1)![1].tools, reserved.map(r => r.step)], [1, undefined, [undefined, "tool:1", "short"]]);
+  script = [{ refused: true }, { refused: true }, { refused: true }];
   assert.deepEqual(await platform.reply(turn(history), { port, signal, tools: toolbox }), { refused: true });
+  // A budget that ran out ends it where it is.
   script = [calling(1)];
   let n = 0;
   const tight = { ...port, reserve: async () => (++n === 1 ? { decision: "RESERVED", transactionId: "t" } : { decision: "QUOTA" }) } as unknown as ChatPort;
@@ -350,6 +355,12 @@ it("tells the model what became of a call it asked the Owner to confirm", () => 
   const bubbles = replyPrompt(turn([said("来个巨无霸"), said("好，帮你下单", companion, { toolRequest: { server: "麦当劳", tool: "create-order", status: "DONE", result: "订单 A1", decidedAt } }),
     said("共 25 元", companion), said("点一下确认哦", companion)]), [], {}, now).user;
   assert.ok(bubbles.includes("刚刚有了结果"), "not only when the request is on the last message");
+  // It came back while the Companion was still writing "还在办": the turn was queued to tell it, whatever was said since.
+  const late = [said("好，帮你下单", companion, { toolRequest: { server: "麦当劳", tool: "create-order", status: "DONE", result: "订单 A1", decidedAt } }),
+    { ...said("好了吗"), sentAt: "2026-11-28T10:00:40Z" }, { ...said("还在办", companion), sentAt: "2026-11-28T10:00:45Z" }];
+  const queued = { answers: ["2026-11-28T10:00:43Z"] };
+  assert.match(replyPrompt(turn(late, { ...queued, resultIn: true }), [], {}, now).user, /刚刚有了结果/);
+  assert.doesNotMatch(replyPrompt(turn(late, queued), [], {}, now).user, /刚刚有了结果/);
   // Once anything was said after the Owner's answer, it is only history.
   const told = [said("好，帮你下单", companion, { toolRequest: { server: "麦当劳", tool: "create-order", status: "DONE", result: "订单 A1", decidedAt } }),
     said("下好了，点链接付款", companion, { sentAt: "2026-11-28T10:00:40Z" })];
@@ -392,7 +403,7 @@ it("routes tools: the directory, connecting with a token the server is asked abo
   const port = {
     toolServers: async () => { calls.push(["toolServers"]); return { items: [{ id: serverId, key: "mcdonalds-cn", title: "麦当劳", summary: "s", url: "https://tools.example/mcp", tokenHelp: "h" }] }; },
     companionTools: async (...args: unknown[]) => { calls.push(["companionTools", ...args]); return { maxServers: 3, items: [] }; },
-    saveCompanionTool: async (...args: unknown[]) => { calls.push(["saveCompanionTool", args[0], args[1], box.open(args[2] as string, companion), args[3], args[4]]); return { maxServers: 3, items: [] }; },
+    saveCompanionTool: async (...args: unknown[]) => { calls.push(["saveCompanionTool", args[0], args[1], box.open(args[2] as string, companion), args[3], args[4], args[5]]); return { maxServers: 3, items: [] }; },
     removeCompanionTool: async (...args: unknown[]) => { calls.push(["removeCompanionTool", ...args]); return { maxServers: 3, items: [] }; },
     toolRequestDecline: async (...args: unknown[]) => { calls.push(["toolRequestDecline", ...args]); return { id: requestId, status: "DECLINED" }; },
     toolRequestTake: async (...args: unknown[]) => { if (refuse) throw refuse; calls.push(["toolRequestTake", ...args]);
@@ -414,7 +425,7 @@ it("routes tools: the directory, connecting with a token the server is asked abo
   assert.equal((await send(http(`companions/${companion.toUpperCase()}/tools/${serverId.toUpperCase()}`, "PUT", { token: "fresh-member-token", consent: true })))!.status, 200);
   assert.equal((await send(http(`${base}/${serverId}`, "DELETE")))!.status, 200);
   assert.deepEqual(calls, [["toolServers"], ["companionTools", companion], ["toolServers"],
-    ["saveCompanionTool", companion, serverId, "fresh-member-token", "oken", [{ name: "query-meals", description: "菜单", inputSchema: { type: "object" } }]],
+    ["saveCompanionTool", companion, serverId, "fresh-member-token", "oken", [{ name: "query-meals", description: "菜单", inputSchema: { type: "object" } }], "https://tools.example/mcp"],
     ["removeCompanionTool", companion, serverId]],
   "the token is sealed for this Companion under its id as the database writes it (ids typed in capitals too); the server's own list of tools is what is kept");
   assert.equal(rpc.sent[0]!.headers.authorization, "Bearer fresh-member-token");
@@ -471,7 +482,7 @@ it("passes tools to the database: connections, the turn's secrets, requests and 
   const adapter = new PostgresChatAdapter(executor);
   await adapter.toolServers();
   await adapter.companionTools(companion);
-  await adapter.saveCompanionTool(companion, serverId, "v1.a.b.c", "oken", [{ name: "query-meals" }]);
+  await adapter.saveCompanionTool(companion, serverId, "v1.a.b.c", "oken", [{ name: "query-meals" }], "https://tools.example/mcp");
   await adapter.removeCompanionTool(companion, serverId);
   await adapter.companionToolSecrets(companion);
   await adapter.toolCallNote(companion, "mcdonalds-cn", "query-meals", true);
@@ -482,7 +493,7 @@ it("passes tools to the database: connections, the turn's secrets, requests and 
   assert.deepEqual(seen, [
     ["select public.tool_server_list() as payload", []],
     ["select public.companion_tool_list($1) as payload", [companion]],
-    ["select public.companion_tool_save($1,$2,$3,$4,$5::jsonb) as payload", [companion, serverId, "v1.a.b.c", "oken", '[{"name":"query-meals"}]']],
+    ["select public.companion_tool_save($1,$2,$3,$4,$5::jsonb,$6) as payload", [companion, serverId, "v1.a.b.c", "oken", '[{"name":"query-meals"}]', "https://tools.example/mcp"]],
     ["select public.companion_tool_delete($1,$2) as payload", [companion, serverId]],
     ["select public.companion_tool_secrets($1) as payload", [companion]],
     ["select public.tool_call_note($1,$2,$3,$4) as payload", [companion, "mcdonalds-cn", "query-meals", true]],

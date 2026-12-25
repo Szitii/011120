@@ -11,9 +11,12 @@ import type { AddressInfo } from "node:net";
 import pg from "pg";
 import { LEGAL_DOCUMENTS, type LegalStatus } from "../../contracts/legal.ts";
 import { newAgentToken } from "../src/agent/heartbeat.ts";
+import { BackgroundScheduler } from "../src/chat/background-scheduler.ts";
+import type { ChatPort } from "../src/chat/port.ts";
 import { createSupabaseMobileHttpServer } from "../src/http/supabase-mobile-server.ts";
 import { LEGAL_VERSIONS } from "../src/legal.ts";
 import { createPgPool, PgOwnerExecutor, PostgresOwnerAdapter } from "../src/persistence/postgres/index.ts";
+import type { SqlExecutor } from "../src/persistence/postgres/types.ts";
 
 const connectionString = process.env.DATABASE_URL;
 if (!connectionString || process.env.COMPANION_SOCIAL_DEV_DATABASE !== "1") throw Error("Disposable seeded development database required.");
@@ -78,6 +81,49 @@ try {
   await setFeature("LEGAL_REQUIRED", false);
   assert.deepEqual(await letIn(), ["c0", "c1", "c2", "c3"]);
   await setFeature("LEGAL_REQUIRED", true);
+  // More of them than one look into the database takes (100), each with a reminder long overdue, a talk to note, a
+  // Companion that may write first, a day of its own, a diary and a post to write: the one who has agreed comes behind
+  // them, and is still served. It is noon where they are, whatever time the test runs. Tried here and taken back.
+  const crowd = await pool.connect();
+  try {
+    await crowd.query("begin; set local session_replication_role = replica");
+    await crowd.query("update companion_private.feature_switches set enabled = true where key in ('COMPANION_REACH', 'COMPANION_LIFE')");
+    const last = randomUUID(), offset = (12 - new Date().getUTCHours() + 36) % 24 - 12;
+    await crowd.query(`with o as (insert into public.owners(id, auth_user_id, status) select gen_random_uuid(), case when n = 111 then $1::uuid else gen_random_uuid() end, 'ACTIVE' from generate_series(1, 111) n returning id, auth_user_id),
+        c as (insert into public.companions(id, owner_id, status, origin_type) select case when auth_user_id = $1 then $2::uuid else gen_random_uuid() end, id, 'ACTIVE', 'NATIVE' from o returning id, owner_id),
+        h as (insert into companion_private.chats(owner_id, direct_companion_id, active_at) select owner_id, id, now() - case when id = $2 then interval '8 hours' else interval '9 hours' end from c returning id, direct_companion_id, active_at),
+        m as (insert into companion_private.chat_messages(chat_id, body, status, key_hash, shown_at) select id, repeat('说', 30), 'SENT', encode(sha256(id::text::bytea), 'hex'), active_at from h),
+        s as (insert into companion_private.chat_settings(companion_id, proactive) select id, 'OFTEN' from c),
+        p as (insert into public.social_personas(owner_id, companion_id, version, handle, display_name, public_document, profile_visibility, source_identity_version_id, source_identity_content_hash, projection_manifest, content_hash, approved_by_owner_at, source_identity_version)
+          select owner_id, id, 1, 'crowd_' || replace(id::text, '-', ''), '阿岚', '{}', 'PUBLIC', gen_random_uuid(), repeat('0', 64), '[]', repeat('0', 64), now(), 1 from c returning id, owner_id, companion_id),
+        t as (insert into public.social_twins(owner_id, companion_id, active_social_persona_id, status, autonomy_mode) select owner_id, companion_id, id, 'ACTIVE', 'NORMAL' from p returning id, owner_id, companion_id),
+        w as (insert into public.community_actors(owner_id, kind, social_twin_id) select owner_id, 'AI', id from t returning id, social_twin_id),
+        z as (insert into companion_private.agent_settings(actor_id, time_zone, revision, auto_enabled, can_post) select id, $4, 2, true, true from w),
+        r as (insert into companion_private.agent_runs(actor_id, companion_id, status, created_at) select w.id, t.companion_id, 'NOTHING', now() - interval '2 days' from w join t on t.id = w.social_twin_id where t.companion_id = $2),
+        d as (insert into companion_private.diary_settings(companion_id, frequency, auto_write) select id, 'OFTEN', true from c),
+        e as (insert into companion_private.diary_entries(companion_id, status, body, covers_from, covers_until, created_at) select id, 'DONE', '昨天', now() - interval '3 days', now() - interval '2 days', now() - interval '2 days' from c where id = $2),
+        l as (insert into companion_private.companion_life(companion_id, day, status, body) select id, current_date - 5, 'DONE', '看书' from c where id = $2),
+        a as (insert into companion_private.legal_acceptances(owner_id, document, version) select o.id, v.key, v.value::integer from o, jsonb_each_text($3::jsonb) v where o.auth_user_id = $1)
+      insert into companion_private.chat_reminders(chat_id, companion_id, note, due_at) select id, direct_companion_id, '喝水', active_at from h`, [last, last, LEGAL_VERSIONS, `Etc/GMT${offset > 0 ? `-${offset}` : `+${-offset}`}`]);
+    const inside: SqlExecutor = { query: async (text, values) => ({ rows: (await crowd.query(text, [...values])).rows }) };
+    const kinds = ["chat_reminder_due", "chat_reach_due", "memory_due", "life_due", "diary_due", "agent_auto_due"] as const;
+    const served = async (due: typeof kinds[number]) => {
+      const written: string[] = [];
+      await new BackgroundScheduler({ server: inside, portFor: () => ({}) as ChatPort, due, what: due, platform: true, write: async id => written.push(id) }).round();
+      return written.includes(last);
+    };
+    for (const kind of kinds) {
+      assert.equal(await served(kind), true, `${kind}, the papers`);
+      const old = (await crowd.query(`select public.${kind}(100, true) as r`)).rows[0].r as { companionId: string }[];
+      assert.deepEqual([old.length, old.some(d => d.companionId === last)], [kind === "agent_auto_due" ? 50 : 100, false], `${kind}: the server before this one asks with two arguments, and gets the crowd`);
+    }
+    await crowd.query("update companion_private.feature_switches set enabled = (key = 'ADULTS_ONLY') where key in ('ADULTS_ONLY', 'LEGAL_REQUIRED')");
+    await crowd.query("insert into companion_private.owner_birth_dates(owner_id, birth_date, set_by) select id, '1990-01-01', 'OWNER' from public.owners where auth_user_id = $1", [last]);
+    for (const kind of kinds) assert.equal(await served(kind), true, `${kind}, adults only`);
+  } finally {
+    await crowd.query("rollback");
+    crowd.release();
+  }
   // Both gates: the papers come first, then the birth date.
   await setFeature("ADULTS_ONLY", true);
   assert.deepEqual(await letIn(), [], "without a birth date neither");

@@ -56,6 +56,7 @@ async function rows(v: Person) {
   await put("public.owners", { id: owner, auth_user_id: v.subject, display_name: mark, avatar_url: `upload:${v.avatar.slice(7)}` });
   await put("companion_private.owner_birth_dates", { owner_id: owner, birth_date: "1990-05-01", set_by: "OWNER" });
   await put("companion_private.owner_cities", { owner_id: owner, name: mark, latitude: 30, longitude: 120, time_zone: "Asia/Shanghai" });
+  await put("companion_private.owner_time_zones", { owner_id: owner, time_zone: "Asia/Shanghai" });
   await put("companion_private.owner_voices", { id: `own-${owner.replaceAll("-", "").slice(0, 12)}`, owner_id: owner, name: mark, status: "READY", provider: "minimax", provider_voice: `voice-${h}`, consented_at: long });
   await put("companion_private.push_devices", { owner_id: owner, installation_id: `phone-${h}-0001`, platform: "ios", token: `ExponentPushToken[${h.repeat(9)}]` });
   await put("companion_private.push_outbox", { owner_id: owner, category: "MESSAGE", title: mark, body: mark, data: {}, due_at: long, expires_at: long });
@@ -117,7 +118,7 @@ async function rows(v: Person) {
   const tool = await value<string>("select id from companion_private.tool_servers limit 1");
   await put("companion_private.companion_tools", { companion_id: companion, server_id: tool, secret: "v1.a.b.c", secret_hint: "1234", tools: "[]", listed_at: long });
   await put("companion_private.tool_calls", { owner_id: owner, companion_id: companion, server_key: "s", tool: "t", ok: true });
-  await put("companion_private.skills", { id: v.skill, title: mark, summary: mark, body: mark, author_id: owner, status: "APPROVED" });
+  await put("companion_private.skills", { id: v.skill, title: mark, summary: mark, body: mark, author_id: owner, status: "APPROVED", reviewed_at: new Date() });
   await put("companion_private.companion_skills", { companion_id: companion, skill_id: v.skill });
   await put("public.audit_events", { owner_id: owner, companion_id: companion, actor_type: "OWNER", actor_id: owner, action: "ACCOUNT_EXPORT", target_type: "OWNER", target_id: owner });
 
@@ -268,22 +269,23 @@ try {
   // Every function of the console that shows something of a person, asked for the first Owner. Pages leave a closed
   // account out for whoever was not let in; what opens one thing refuses.
   type Ask = readonly [string, ...unknown[]];
-  const pages = (v: Person): readonly Ask[] => [["owners", null], ["owners", v.mark], ["owners", v.owner], ["owner_detail", v.owner], ["chats", v.owner], ["chat_access_list"], ["crisis_page"],
-    ["feedback", "OPEN"], ["feedback", "CLOSED"], ["feedback_page", "OPEN"], ["feedback_page", "OPEN", false, null, null, v.feedback],
+  const pages = (v: Person): readonly Ask[] => [["owners", null], ["owners", v.mark], ["owners", v.owner], ["owner_detail", v.owner], ["chats", v.owner], ["chat_access_list"], ["crisis_page"], ["crisis_waiting"], ["owner_wallet", v.owner],
+    ["owner_content", v.owner, "POST"], ["owner_content", v.owner, "COMMENT"], ["picture_page", false, null, null, true],
+    ["feedback_page", "OPEN"], ["feedback_page", "CLOSED"], ["feedback_page", "OPEN", false, null, null, v.feedback],
     ["picture_page"], ["picture_page", true], ["content_safety"], ["announcements"], ["app_errors"], ["pictures_pending"], ["pending"], ["whoami"], ["settings_seen"]];
   const PAGES = pages(X);
   // The same on the pages only a 主管 opens.
   const MONTH = `${new Date().toISOString().slice(0, 7)}-01`, TODAY = new Date().toISOString().slice(0, 10);
-  const BOSS: readonly (readonly [string, ...unknown[]])[] = [["log"], ["log", null, X.owner], ["spend", MONTH, TODAY], ["costs", MONTH], ["cost_checks", MONTH], ["limits"], ["kit"], ["activity", MONTH], ["retention"], ["badges"],
-    ["models"], ["system"], ["covenant"], ["legal", {}], ["prompts"], ["features"], ["tool_servers"], ["model_keys"], ["push_results"]];
+  const BOSS: readonly (readonly [string, ...unknown[]])[] = [["log"], ["log", null, X.owner], ["spend", MONTH, TODAY], ["costs", MONTH], ["cost_checks", MONTH], ["limits"], ["kit"], ["activity", MONTH], ["retention"], ["funnel"], ["import_counts"], ["badges"],
+    ["models"], ["system"], ["covenant"], ["legal", {}], ["prompts"], ["features"], ["tool_servers"], ["model_keys"], ["push_results"], ["backup_state"]];
   const OPENS: readonly (readonly [string, ...unknown[]])[] = [["chat_read", X.chat, "看一眼"], ["dm_report_window", dmReport, "看一眼"], ["data_left"], ["data_left", X.mark], ["deleted_companion_read", X.gone, "看一眼"]];
   // What was reported stays with the reports, whoever handles them.
-  const REPORTS = ["report_page", "reports", "report_image_open", "chat_report_page", "dm_report_page"];
+  const REPORTS = ["report_page", "report_image_open", "chat_report_page", "dm_report_page"];
   // These change something and show nothing of a person.
   const OTHERS = ["announcement_publish", "announcement_withdraw", "away_days_set", "badge_grant", "badge_set", "chat_access_decide", "chat_access_request",
-    "chat_quota_set", "chat_report_resolve", "closed_account_clear", "closed_account_days_set", "closed_account_keep", "content_remove", "content_restore", "covenant_publish",
+    "chat_quota_set", "chat_report_resolve", "closed_account_clear", "closed_account_days_set", "closed_account_keep", "content_remove", "content_restore", "covenant_publish", "crisis_handle",
     "data_access_set", "deleted_companion_clear", "dm_report_resolve", "feature_set", "feedback_close", "feedback_reply", "fixed_cost_set", "model_key_clear", "model_key_set",
-    "model_switch_set", "old_imports_clear", "owner_birth_date_set", "owner_quota_set", "owner_suspend", "picture_open", "picture_restore", "picture_review", "prompt_set",
+    "model_switch_set", "old_imports_clear", "owner_birth_date_set", "owner_quota_set", "owner_suspend", "picture_open", "picture_restore", "picture_review", "pictures_fine", "profile_clear", "prompt_set",
     "report_image_set", "report_resolve", "setting_begin", "shared_skill_review", "skill_delete", "skill_set", "spend_cap_set", "support_limits_set", "support_message", "template_delete", "template_set",
     "tool_server_set", "twin_suspend", "voice_prices_set", "wallet_adjust", "wallet_policy_set"];
   await pool.query("insert into companion_private.limit_hits(day, kind, subject) values ((now() at time zone 'UTC')::date, 'OWNER', $1)", [X.owner]);
@@ -296,7 +298,7 @@ try {
   const reasons = (key: string, item: unknown) => key === "reports" && Array.isArray(item) ? item.length : item;
   const seen = async (who: Who, [fn, ...args]: readonly [string, ...unknown[]]) => JSON.stringify(await console_(who, fn, ...args) ?? null, fn === "kit" ? reasons : undefined);
   const shows = async (who: Who) => { const all: string[] = []; for (const ask of [...PAGES, ...BOSS]) if ((await seen(who, ask)).includes(X.mark)) all.push(ask[0]); return [...new Set(all)]; };
-  assert.deepEqual(await shows("boss"), ["owners", "owner_detail", "chats", "chat_access_list", "crisis_page", "feedback", "feedback_page", "picture_page", "log", "spend", "costs", "cost_checks", "limits", "kit"], "while the account is open, as ever");
+  assert.deepEqual(await shows("boss"), ["owners", "owner_detail", "chats", "chat_access_list", "crisis_page", "crisis_waiting", "owner_content", "feedback_page", "picture_page", "log", "spend", "costs", "cost_checks", "limits", "kit"], "while the account is open, as ever");
   assert.match(await seen("boss", OPENS[0]!), new RegExp(X.mark));
   // Nor does the persona of a deleted Companion show, whose Owner is still there.
   assert.equal((await console_<{ companions: { id: string }[] }>("boss", "owner_detail", X.owner)).companions.some(c => c.id === X.gone), false);
@@ -367,6 +369,13 @@ try {
     assert.deepEqual([me.controller, me.data, me.dataDue], [false, "NONE", null]);
   }
   assert.match(await seen("boss", ["dm_report_page", "SUBMITTED"]), new RegExp(X.mark), "what was reported stays with the report");
+  // A post shared in a reported message is the author's, not the report's: once their account is closed it shows to whoever was let in.
+  const original = (await pool.query("select message from companion_private.dm_reports where id = $1", [dmReport])).rows[0]!.message;
+  await pool.query("update companion_private.dm_reports set message = message || jsonb_build_object('share', jsonb_build_object('kind', 'POST', 'postId', $2::text, 'commentId', null)) where id = $1", [dmReport, X.post]);
+  const sharedTo = async (who: Who) => (await console_<{ items: { id: string; message: { share: { state: string; body: string | null } } }[] }>(who, "dm_report_page", "SUBMITTED")).items.find(r => r.id === dmReport)!.message.share;
+  assert.deepEqual(await Promise.all([sharedTo("boss"), sharedTo("amy")]).then(all => all.map(s => [s.state, s.body])), [["CLOSED", null], ["CLOSED", null]]);
+  assert.deepEqual(await sharedTo("chief").then(s => [s.state === "CLOSED", s.body?.includes(X.mark)]), [false, true]);
+  await pool.query("update companion_private.dm_reports set message = $2 where id = $1", [dmReport, original]);
   const chief = await console_<{ controller: boolean; supervisor: boolean; data: string; dataDue: number }>("chief", "whoami");
   assert.deepEqual([chief.controller, chief.supervisor, chief.data, chief.dataDue >= 1], [true, true, "CLEAR", true]);
   assert.ok((await shows("chief")).includes("feedback_page"));

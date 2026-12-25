@@ -103,6 +103,16 @@ ADMIN_DB="$SOURCE" bash backend/scripts/backup.sh "$BACKUPS" > "$box/said" 2>&1 
 grep -q '^pg_dump ' "$box/called" || fail "pg_dump was not seen"
 if grep -qE 'pass|postgresql:' "$box/called"; then fail "the connection string is in the arguments"; fi
 rm "$box/bin/pg_dump" "$box/bin/psql"
+[ "$(source_db -c "select string_agg(label, ' ' order by at) from companion_private.backup_runs")" = "daily manual" ] || fail "every backup is noted in the database"
+# Before the migration that makes the table, and with a note that is refused: the backup counts all the same.
+source_db -c "alter table companion_private.backup_runs rename to backup_runs_later"
+ADMIN_DB="$SOURCE" bash backend/scripts/backup.sh "$box/unnoted" > "$box/said" 2>&1 || { cat "$box/said" >&2; fail "a backup without the table"; }
+said "备份完成"; if grep -q '⚠️' "$box/said"; then fail "nothing is wrong without the table"; fi
+source_db -c "alter table companion_private.backup_runs_later rename to backup_runs; alter table companion_private.backup_runs add constraint refused check (label <> 'it''s')"
+ADMIN_DB="$SOURCE" bash backend/scripts/backup.sh "$box/unnoted" "it's" > "$box/said" 2>&1 || { cat "$box/said" >&2; fail "a backup whose note is refused"; }
+said "备份完成"; said "没能在数据库里记一笔"
+source_db -c "alter table companion_private.backup_runs drop constraint refused"
+passed "a backup is noted in the database for the console, and one that cannot be is a backup all the same"
 daily > "$box/said" 2>&1 || { cat "$box/said" >&2; fail "the new daily job"; }
 /bin/bash "$box/old-daily.sh" > "$box/said" 2>&1 || fail "the old daily job with a key"
 sealed="$(ls "$BACKUPS"/*-manual.dump.enc)"

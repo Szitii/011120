@@ -16,13 +16,14 @@ const picture = "chat/00000000-0000-0000-0000-00000000a001.jpg";
 const avatar = "avatar/00000000-0000-0000-0000-00000000a003.webp";
 const recalledMessage = { id: messageId, companionId: null, body: null, status: "RECALLED", images: [], share: null, audio: null };
 const request = (path: string, method = "POST"): MvpHttpRequest => ({ method, url: `/v0/${path}`, headers: {} });
-const replies = { kick: () => undefined } as unknown as ChatReplies;
+const kicked: string[] = [];
+const replies = { kick: (id: string) => { kicked.push(id); } } as unknown as ChatReplies;
 
 it("routes a recall: the message as recalled, the pictures' files deleted with the Owner's sign-in, 409 NOT_RECALLABLE", async () => {
   const calls: unknown[][] = [];
   let answer: unknown = { message: recalledMessage, droppedImages: [picture], typing: [], recording: [], replying: false };
   let refuse: Error | undefined;
-  const port = { recall: async (...args: unknown[]) => { if (refuse) throw refuse; calls.push(args); return answer; } } as unknown as ChatPort;
+  const port = { recall: async (...args: unknown[]) => { if (refuse) throw refuse; calls.push(args); return answer; }, trashPictures: async () => 1 } as unknown as ChatPort;
   const dropped: string[][] = [];
   let storageDown = false;
   const session: AuthenticatedOwnerSession = { ownerId: "00000000-0000-0000-0000-0000000001a1", owner: {} as OwnerApiPort, chat: port,
@@ -46,6 +47,10 @@ it("routes a recall: the message as recalled, the pictures' files deleted with t
   assert.equal((await recall(undefined, undefined, devSession))!.status, 200, "the dev host has no Storage");
   answer = { message: recalledMessage, typing: [], replying: false };
   assert.equal((await recall())!.status, 200);
+  assert.deepEqual(kicked, [], "nothing is waiting to be written");
+  answer = { message: recalledMessage, droppedImages: [], typing: [], replying: true };
+  await recall();
+  assert.deepEqual(kicked, [chatId], "a reply that also answers what was said before it is written at once, not when the app next asks");
 
   refuse = new PostgresPersistenceError("INVALID_STATE", "message cannot be recalled");
   const late = await recall();
@@ -117,4 +122,29 @@ it("deletes the pictures' files when a chat or a Companion is deleted", async ()
   const before = { ...session, chat: { remove: async () => ({ deleted: true }) } as unknown as ChatPort };
   assert.deepEqual((await handleChatRequest(request(`chats/${chatId}`, "DELETE"), before, "trace", replies))!.body, { deleted: true });
   assert.equal(dropped.length, 2);
+});
+
+it("hands pictures Storage would not delete to the cleaner, says how many, and answers as always", async context => {
+  const many = Array.from({ length: 250 }, (_, i) => `chat/00000000-0000-0000-0000-${String(i).padStart(12, "0")}.jpg`);
+  const asked: number[] = [], trashed: string[][] = [], logs: string[] = [];
+  context.mock.method(console, "error", (line: string) => { logs.push(line); });
+  let fails = (_: number) => false, trash = async (paths: readonly string[]) => { trashed.push([...paths]); return paths.length; };
+  const port = { remove: async () => ({ deleted: true, droppedImages: many }), trashPictures: (paths: readonly string[]) => trash(paths) } as unknown as ChatPort;
+  const session: AuthenticatedOwnerSession = { ownerId: "00000000-0000-0000-0000-0000000001a1", owner: {} as OwnerApiPort, chat: port,
+    dropPictures: async paths => { asked.push(paths.length); if (fails(asked.length)) throw new Error("down"); } };
+  const remove = async () => (await handleChatRequest(request(`chats/${chatId}`, "DELETE"), session, "trace", replies))!;
+
+  assert.deepEqual([(await remove()).body, asked, trashed, logs], [{ deleted: true }, [100, 100, 50], [], []], "in parts, and nothing left");
+  asked.length = 0;
+  fails = n => n === 2;
+  await remove();
+  assert.deepEqual([asked, trashed, logs], [[100, 100, 100, 50], [], []], "a part that failed once is tried once more");
+  asked.length = 0;
+  fails = n => n > 1;
+  const down = await remove();
+  assert.deepEqual([down.status, down.body, asked], [200, { deleted: true }, [100, 100, 100]], "failed twice: Storage is down, the rest is not tried");
+  assert.deepEqual([trashed, logs], [[many.slice(100)], ['{"event":"pictures_left","count":150,"waiting":150}']], "no name in the log");
+  trash = async () => { throw new Error("no database"); };
+  assert.equal((await remove()).status, 200);
+  assert.equal(logs.at(-1), '{"event":"pictures_left","count":250,"waiting":0}');
 });

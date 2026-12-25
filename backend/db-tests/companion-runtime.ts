@@ -32,7 +32,7 @@ let groups = 0;
 const passed = (name: string) => { groups += 1; console.log(`Companion integration ${groups}: ${name}`); };
 
 /** A Companion of Owner A with an identity; `social` also gives it a public community identity. */
-async function makeCompanion(name: string, social = false, document: Record<string, string> = { persona: "calm" }): Promise<string> {
+async function makeCompanion(name: string, social = false, document: Record<string, string> = { body: "calm" }): Promise<string> {
   const [companion, identity, persona, twin] = [randomUUID(), randomUUID(), randomUUID(), randomUUID()];
   const handle = `del_${companion.replaceAll("-", "").slice(0, 20)}`;
   await pool.query("insert into public.companions (id, owner_id, status, origin_type) values ($1, $2, 'ACTIVE', 'IMPORTED_CARD')", [companion, A.owner]);
@@ -56,9 +56,9 @@ async function makeCompanion(name: string, social = false, document: Record<stri
 try {
   const bases = await Promise.all(servers.map(server => new Promise<string>(resolve =>
     server.listen(0, "127.0.0.1", () => resolve(`http://127.0.0.1:${(server.address() as AddressInfo).port}`)))));
-  async function call<T>(who: 0 | 1, path: string, method = "GET", body?: unknown, auth = `companion-${who}`) {
+  async function call<T>(who: 0 | 1, path: string, method = "GET", body?: unknown, auth = `companion-${who}`, key: string = randomUUID()) {
     const response = await fetch(`${bases[who]}/v0/${path}`, {
-      method, headers: { Authorization: `Bearer ${auth}`, "Content-Type": "application/json", "Idempotency-Key": randomUUID() },
+      method, headers: { Authorization: `Bearer ${auth}`, "Content-Type": "application/json", "Idempotency-Key": key },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
     return { status: response.status, data: await response.json() as T };
@@ -164,7 +164,12 @@ try {
   assert.equal(await canRead(B.subject, faceA), false, "replaced: nobody else reads it any more");
   assert.deepEqual([await remove(B.subject, faceA), await remove(A.subject, faceA)], [0, 1], "and only its owner deletes it");
   assert.equal(await remove(A.subject, facePrivate), 0);
-  assert.equal((await call(0, `companions/${shy}`, "DELETE")).status, 200);
+  // While something that names it is being stored (a reply, whose foreign key holds its row), it is not waited for: each would wait for the other.
+  const storing = await pool.connect();
+  try {
+    await storing.query("begin"); await storing.query("select 1 from public.companions where id = $1 for key share", [shy]);
+    assert.equal((await call(0, `companions/${shy}`, "DELETE")).status, 200);
+  } finally { await storing.query("rollback"); storing.release(); }
   assert.equal(await remove(A.subject, facePrivate), 0, "a deleted Companion keeps its file, until a person empties it");
   await pool.query("select companion_admin.deleted_companion_clear($1, '清理')", [shy]);
   await pool.query("delete from companion_private.media_trash");
@@ -228,6 +233,10 @@ try {
   assert.equal(await count("public.life_event_inbox where companion_id = $1", [doomed]), 1, "the draft told the Owner");
   const before = (await call<CommunityDetail>(1, `community/posts/${theirs.id}?${as(humanB)}`)).data.post;
   assert.deepEqual([before.commentsCount, before.likeCount], [1, 1]);
+  // Another comment of its own, hidden by the post's author: its words go with the Companion too.
+  const hiddenOne = await call<{ id: string }>(0, `community/posts/${theirs.id}/comments?${as(doomedActor)}`, "POST", { body: "被动态作者移除的评论" });
+  assert.deepEqual([hiddenOne.status, (await call(1, `community/comments/${hiddenOne.data.id}?${as(humanB)}`, "DELETE")).status], [201, 200]);
+  assert.equal(await count("public.community_comments where id = $1 and deleted_at is not null and body = '被动态作者移除的评论'", [hiddenOne.data.id]), 1);
   passed("a Companion with chats, memory, keys, a connection and a community life");
 
   // ---- only its Owner deletes it, once ----
@@ -239,6 +248,8 @@ try {
   assert.equal((await pool.query("select status from public.companions where id = $1", [doomed])).rows[0]!.status, "DELETED");
   assert.equal(await count("public.audit_events where action = 'COMPANION_DELETE' and companion_id = $1", [doomed]), 1);
   passed("only its Owner deletes a Companion, once, and it is audited");
+
+  assert.equal(await count("public.community_comments where actor_id = $1 and body <> '[已删除]'", [me.id]), 0);
 
   // ---- what was private to it is erased ----
   const list = await roster();
@@ -385,23 +396,87 @@ try {
   assert.deepEqual([cut.type, cut.sourcePath, cut.keptCharacters], ["FIELD_CONSTRAINT", "$.data.persona", 3000]);
   assert.ok(cut.totalCharacters! > 4000 && letter.data.findings.filter(f => "totalCharacters" in f).length === 1, "only what was cut has the numbers");
   assert.deepEqual((await call<Reviewed>(0, `companion-imports/${letter.data.id}`)).data.findings, letter.data.findings, "kept with the review");
-  assert.deepEqual(letter.data.draft.candidates.map(c => [c.field, c.approvable]), [["displayName", true], ["body", true], ["dialogueExamples", true], ["memory", true], ["memory", false]]);
+  assert.deepEqual(letter.data.draft.candidates.map(c => [c.field, c.approvable]), [["displayName", true], ["body", true], ["dialogueExamples", true], ["memory", true], ["memory", true]]);
   const moved = await call<{ companionId: string }>(0, `companion-imports/${letter.data.id}/approve`, "POST",
-    { approvedCandidateIds: letter.data.draft.candidates.filter(c => c.approvable).map(c => c.id) });
+    { approvedCandidateIds: letter.data.draft.candidates.map(c => c.id) });
   assert.equal(moved.status, 201, JSON.stringify(moved.data));
   const movedPersona = (await call<{ body: string; dialogueExamples: string }>(0, `companions/${moved.data.companionId}/persona`)).data;
   assert.deepEqual([movedPersona.body.length, movedPersona.dialogueExamples], [3000, "小满：回来啦"], "the persona box shows all that was kept");
-  assert.deepEqual((await call<{ items: { body: string }[] }>(0, `companions/${moved.data.companionId}/memories`)).data.items.map(m => m.body), ["主人怕打雷"]);
+  assert.deepEqual((await call<{ items: { body: string }[] }>(0, `companions/${moved.data.companionId}/memories`)).data.items.map(m => m.body).sort(), ["主人怕打雷", "主人的电话是 （联系方式）"], "a private part is masked, the rest of the memory comes along");
   // Approved into a Companion that still has its persona in the older fields: the one text takes their place, the rest stays.
   const plain = (await call<Reviewed>(0, "companion-imports", "POST", { name: "旧的", description: "旧简介", personality: "旧性格", mes_example: "主人: 嗨\n旧的: 嗨" })).data;
   const older = (await call<{ companionId: string }>(0, `companion-imports/${plain.id}/approve`, "POST", { approvedCandidateIds: plain.draft.candidates.map(c => c.id) })).data.companionId;
+  // Another name alone leaves those fields as they are; one the Owner wrote is a text, and is answered as one.
+  assert.equal((await call(0, `companions/${older}/persona`, "PUT", { version: 1, speakingStyle: "短句" })).status, 200);
+  const renamed = (await call<Reviewed>(0, "companion-imports", "POST", { name: "新名字" })).data;
+  const kept = await call<{ displayName: string; speakingStyle: unknown }>(0, `companion-imports/${renamed.id}/approve`, "POST", { companionId: older, approvedCandidateIds: renamed.draft.candidates.map(c => c.id) });
+  assert.deepEqual([kept.status, kept.data.displayName, kept.data.speakingStyle], [201, "新名字", "短句"]);
   const second = (await call<Reviewed>(0, "companion-imports/letter", "POST", { text: "【名字】小满\n【性格】慢热" })).data;
   assert.equal((await call(0, `companion-imports/${second.id}/approve`, "POST", { companionId: older, approvedCandidateIds: second.draft.candidates.map(c => c.id) })).status, 201);
   const mergedPersona = (await call<{ body: string; identitySummary: string; dialogueExamples: string }>(0, `companions/${older}/persona`)).data;
   assert.ok(mergedPersona.body.endsWith("【性格】\n慢热") && !mergedPersona.body.includes("旧"), mergedPersona.body);
   assert.deepEqual([mergedPersona.identitySummary, mergedPersona.dialogueExamples], ["", "主人: 嗨\n旧的: 嗨"]);
-  for (const id of [older, moved.data.companionId]) assert.equal((await call(0, `companions/${id}`, "DELETE")).status, 200);
+  // The console is told how many came by which way, and what the others were turned away for (migration 0153).
+  {
+    const counts = async () => Object.fromEntries((await pool.query("select way || ' ' || what as k, sum(times)::int as n from companion_private.import_counts group by 1")).rows.map(row => [row.k as string, row.n as number]));
+    const soFar = await counts();
+    assert.deepEqual([soFar["letter MADE"], soFar["letter APPROVED"], soFar["ai-chat MADE"], soFar["ai-chat APPROVED"]], [2, 2, 1, undefined]);
+    const again = { method: "POST", headers: { Authorization: "Bearer companion-0", "Content-Type": "application/json", "Idempotency-Key": randomUUID() }, body: JSON.stringify({ text: "【名字】小满\n【性格】安静" }) };
+    for (const _ of [0, 1]) assert.equal((await fetch(`${bases[0]}/v0/companion-imports/letter`, again)).status, 201);
+    assert.equal((await call(0, "companion-imports/letter", "POST", { text: "【性格】安静" })).status, 400);
+    assert.equal((await call(0, "companion-imports", "POST", { description: "没有名字" })).status, 400);
+    const now = await counts();
+    assert.deepEqual(Object.entries(now).filter(([k, n]) => n !== (soFar[k] ?? 0)).map(([k, n]) => [k, n - (soFar[k] ?? 0)]).sort(),
+      [["character-card-json IMPORT_NAME_REQUIRED", 1], ["letter IMPORT_NAME_REQUIRED", 1], ["letter MADE", 1]], "a request sent again counts once");
+    await pool.query("insert into companion_private.import_counts values (current_date - 7, 'letter', 'MADE', 5), (current_date - 30, 'letter', 'MADE', 50)");
+    const listed = (await pool.query("select companion_admin.import_counts() as r")).rows[0]!.r as { way: string; what: string; week: number; month: number }[];
+    assert.deepEqual(listed.find(c => c.way === "letter" && c.what === "MADE"), { way: "letter", what: "MADE", week: now["letter MADE"], month: now["letter MADE"]! + 5 }, "the last 7 and the last 30 days");
+    await pool.query("delete from companion_private.import_counts where day < current_date");
+    const may = (await pool.query(`select has_function_privilege('companion_support', 'companion_admin.import_counts()', 'EXECUTE') as support, has_function_privilege('companion_admin', 'companion_admin.import_counts()', 'EXECUTE') as boss,
+      has_function_privilege('authenticated', 'public.companion_import_refused(text,text)', 'EXECUTE') as app, has_table_privilege('companion_api', 'companion_private.import_counts', 'SELECT') as api`)).rows[0];
+    assert.deepEqual(may, { support: false, boss: true, app: false, api: false });
+  }
   passed("an AI companion comes by its own chats or by the letter it wrote; a cut says how much is kept");
+
+  // ---- the public introduction (migration 0150): a persona in one text has no field that may go public ----
+  const publicly = (companion: string, input: object, key?: string) => call<{ code?: string; persona: { version: number; bio?: string; projectionManifest: { targetField: string }[] } }>(
+    0, `companions/${companion}/social-persona`, "PUT", { profileVisibility: "PUBLIC", autonomyMode: "NORMAL", selections: [{ sourceField: "displayName", targetField: "displayName" }], ...input }, undefined, key);
+  const identityOf = async (companion: string) => (await call<{ items: { companionId: string; identityId: string }[] }>(0, "companions")).data.items.find(c => c.companionId === companion)!.identityId;
+  const seenBio = async (companion: string) => {
+    const id = (await call<CommunityProfile>(0, `community/profile?actorKind=COMPANION&actorId=${companion}`)).data.id;
+    return (await call<CommunityProfile>(1, `community/profile/${id}?${viewerB}`)).data.bio;
+  };
+  const newcomer = { sourceIdentityVersionId: await identityOf(moved.data.companionId), handle: "xiaoman_intro" };
+  const taken = await publicly(moved.data.companionId, { ...newcomer, handle: actorAi.handle, bio: "你好" });
+  assert.deepEqual([taken.status, taken.data.code], [409, "HANDLE_TAKEN"]);
+  for (const bio of ["", "  ", "长".repeat(201), 5, "a\u0007b"]) assert.equal((await publicly(moved.data.companionId, { ...newcomer, bio })).status, 400, JSON.stringify(bio).slice(0, 20));
+  const bioKey = randomUUID(), introduced = await publicly(moved.data.companionId, { ...newcomer, bio: ` ${"🐾".repeat(200)} ` }, bioKey);
+  assert.deepEqual([introduced.status, await seenBio(moved.data.companionId)], [200, "🐾".repeat(200)], JSON.stringify(introduced.data));
+  assert.equal((await publicly(moved.data.companionId, { ...newcomer, bio: "别的" }, bioKey)).status, 409, "the same key with other words");
+  assert.equal((await publicly(moved.data.companionId, newcomer)).status, 200);
+  assert.equal(await seenBio(moved.data.companionId), "🐾".repeat(200), "left out: it stays");
+  assert.equal((await publicly(moved.data.companionId, { ...newcomer, bio: null })).status, 200);
+  assert.equal(await seenBio(moved.data.companionId), "", "null takes it away");
+  // One from the persona's older fields: kept when they can no longer be selected, replaced by the Owner's own words.
+  const fields = await makeCompanion("Fields", true, { identitySummary: "人设里的简介", personaTraits: "calm" });
+  const again = { sourceIdentityVersionId: await identityOf(fields), handle: `del_${fields.replaceAll("-", "").slice(0, 20)}` };
+  const chosen = { selections: [{ sourceField: "displayName", targetField: "displayName" }, { sourceField: "identitySummary", targetField: "bio" }, { sourceField: "personaTraits", targetField: "publicTraits" }] };
+  const targets = (r: Awaited<ReturnType<typeof publicly>>) => r.data.persona.projectionManifest.map(m => m.targetField).sort();
+  assert.equal((await publicly(fields, again)).data.persona.bio, "fixture", "what was public stays public");
+  assert.deepEqual(targets(await publicly(fields, { ...again, ...chosen })), ["bio", "displayName", "publicTraits"]);
+  assert.equal(await seenBio(fields), "人设里的简介");
+  const nameOnly = await publicly(fields, again);
+  assert.deepEqual([nameOnly.data.persona.bio, targets(nameOnly)], ["人设里的简介", ["bio", "displayName", "publicTraits"]]);
+  const both = await publicly(fields, { ...again, ...chosen, bio: "用户自己写的" });
+  assert.deepEqual([both.data.persona.bio, targets(both)], ["用户自己写的", ["displayName", "publicTraits"]], "the Owner's words go first, and do not come from the persona");
+  const readable = async () => Object.keys((await call<{ publicProfile: object }>(1, `companions/${fields}/profile`)).data.publicProfile).sort();
+  assert.deepEqual(await readable(), ["bio", "publicTraits"]);
+  assert.equal((await publicly(fields, { ...again, ...chosen, remove: ["publicTraits"] })).status, 400, "selected and taken back at once");
+  const takenBack = await publicly(fields, { ...again, remove: ["publicTraits", "publicVoice"] });
+  assert.deepEqual([takenBack.status, takenBack.data.persona.bio, targets(takenBack), await readable()], [200, "用户自己写的", ["displayName"], ["bio"]], "taken back, the rest stays; one that was not public is no error");
+  assert.deepEqual((await call<{ supported: { socialTwinVisibility: string[] } }>(0, `controls?companionId=${fields}`)).data.supported.socialTwinVisibility, ["PRIVATE", "PUBLIC"]);
+  for (const id of [older, fields, moved.data.companionId]) assert.equal((await call(0, `companions/${id}`, "DELETE")).status, 200);
+  passed("the Owner writes the public introduction; what is public stays until it is replaced; a used handle says so");
 
   // ---- what an import leaves behind (migrations 0139, 0140) ----
   {
@@ -482,6 +557,19 @@ try {
     assert.equal((await call<Chat>(0, "chats", "POST", { companionIds: [opened] })).data.replying, false, "opened again: nothing more");
     assert.equal((await said(opened)).length, 1);
 
+    // The Owner writes while the first word is being written: it is let go, and what they wrote is answered.
+    const hurried = await makeCompanion("HurriedNewcomer");
+    await older(hurried, 3);
+    await new ChatReplies({ reply: async turn => {
+      if (turn.replyTo !== "SELF") return { messages: ["听到了"] };
+      const id = (await pool.query("select id from companion_private.chats where direct_companion_id = $1", [hurried])).rows[0]!.id as string;
+      await portA.send(id, "今天好累", [], createHash("sha256").update(randomUUID()).digest("hex"));
+      return { messages: ["我来啦"] };
+    } }).firstWord(hurried, portA);
+    assert.deepEqual((await said(hurried)).filter(m => !m.owner).map(m => [m.status, m.reply_to, m.body]), [["PASSED", "SELF", null], ["SENT", "OWNER", "听到了"]]);
+    assert.equal((await portA.firstWordBegin(hurried)).status, "NOT_DUE");
+    assert.equal((await call(0, `companions/${hurried}`, "DELETE")).status, 200);
+
     // Its chat is deleted right after the first word, or while that is being written: it does not come back by itself.
     for (const writing of [false, true]) {
       const brief = await makeCompanion(writing ? "InterruptedNewcomer" : "BriefNewcomer");
@@ -496,11 +584,22 @@ try {
       assert.equal((await call(0, `companions/${brief}`, "DELETE")).status, 200);
     }
 
-    // One that is nothing but a name (it lives elsewhere, or waits for the Owner's own agent) has nothing to speak from: the Owner starts.
+    // One that is nothing but a name may live elsewhere, or wait for the Owner's own agent: it says nothing until the Owner opens its chat.
     const named = await makeCompanion("OnlyAName", false, { displayName: "OnlyAName" }), written = await makeCompanion("Written", false, { displayName: "Written", body: "慢热" });
     for (const id of [named, written]) await older(id, 3);
     assert.deepEqual(await due(), [{ companionId: written, subject: A.subject }]);
     assert.deepEqual([(await portA.firstWordBegin(named)).status, await said(named)], ["NOT_DUE", []]);
+    // A key was made for it, also one that does not take its chat over: an agent is on its way. Without one it speaks as soon as the chat is opened.
+    await pool.query(`insert into companion_private.agent_keys(owner_id, companion_id, name, token_hash, scopes, expires_at)
+      values ($1, $2, 'laptop', encode(sha256('only a name'), 'hex'), array['COMMUNITY_READ'], now() + interval '1 day')`, [A.owner, named]);
+    assert.equal((await call<Chat>(0, "chats", "POST", { companionIds: [named] })).data.replying, false);
+    assert.deepEqual([(await due()).filter(d => d.companionId === named), await said(named)], [[], []]);
+    await pool.query("update companion_private.agent_keys set revoked_at = now() where companion_id = $1", [named]);
+    assert.deepEqual((await due()).filter(d => d.companionId === named), [{ companionId: named, subject: A.subject }], "and the timer tries again for a chat that is open");
+    const namedChat = (await call<Chat>(0, "chats", "POST", { companionIds: [named] })).data;
+    assert.equal(namedChat.replying, true);
+    assert.deepEqual((await settle(namedChat.id)).items.map(m => [m.companionId, m.reach]), [[named, "GREETING"]]);
+    assert.equal((await portA.firstWordBegin(named)).status, "NOT_DUE", "once");
     for (const id of [named, written]) assert.equal((await call(0, `companions/${id}`, "DELETE")).status, 200);
 
     // The Owner spoke first: never.

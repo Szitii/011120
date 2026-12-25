@@ -148,7 +148,8 @@ it("clones a voice at MiniMax: uploads the recording, names the voice, and delet
   const signal = AbortSignal.timeout(5000);
 
   answers.push([200, { file: { file_id: 281211669533090, purpose: "voice_clone" }, ...fine }], [200, { input_sensitive: false, ...fine }]);
-  assert.equal(await cloner.clone(new Uint8Array([1, 2, 3]), "audio/mp4", signal), "ownabc123");
+  assert.equal(cloner.newId(), "ownabc123");
+  await cloner.clone(new Uint8Array([1, 2, 3]), "audio/mp4", "ownabc123", signal);
   assert.deepEqual(asked.map(call => [call.url, call.auth]), [["https://speech.example/v1/files/upload", "Bearer secret"], ["https://speech.example/v1/voice_clone", "Bearer secret"]]);
   const form = asked[0]!.body as FormData, recording = form.get("file") as File;
   // The form sets its own content type (with the boundary): none is given for it.
@@ -156,15 +157,21 @@ it("clones a voice at MiniMax: uploads the recording, names the voice, and delet
     [null, "voice_clone", "sample.m4a", "audio/mp4", [1, 2, 3]]);
   assert.deepEqual([asked[1]!.type, JSON.parse(asked[1]!.body as string)], ["application/json", { file_id: 281211669533090, voice_id: "ownabc123" }]);
 
-  // The id of the uploaded file as a text is taken too; a voice id of our own making when none is given.
+  // The id of the uploaded file as a text is taken too; the voice ids are of our own making.
   answers.push([200, { file: { file_id: "f-1" }, ...fine }], [200, fine]);
-  assert.match(await new MiniMaxCloner(file.provider, "k", fetchImpl).clone(new Uint8Array([1]), "audio/wav", signal), /^own[0-9a-f]{24}$/);
+  await new MiniMaxCloner(file.provider, "k", fetchImpl).clone(new Uint8Array([1]), "audio/wav", "own1", signal);
+  assert.match(new MiniMaxCloner(file.provider, "k", fetchImpl).newId(), /^own[0-9a-f]{24}$/);
   assert.equal((JSON.parse(asked.at(-1)!.body as string) as { file_id: unknown }).file_id, "f-1");
 
   asked.length = 0;
   answers.push([200, fine]);
   await cloner.forget("ownabc123", signal);
   assert.deepEqual([asked[0]!.url, JSON.parse(asked[0]!.body as string)], ["https://speech.example/v1/delete_voice", { voice_type: "voice_cloning", voice_id: "ownabc123" }]);
+
+  // One that is not there (any more) is deleted; any other refusal is not taken for that.
+  answers.push([200, { base_resp: { status_code: 2054, status_msg: "voice id not exist" } }], [200, { base_resp: { status_code: 1004 } }]);
+  await cloner.forget("ownabc123", signal);
+  await assert.rejects(cloner.forget("ownabc123", signal), { code: "REFUSED_1004" });
 
   // What can go wrong, each with a code that is safe to log.
   const failing: [[number, unknown][], string][] = [
@@ -179,7 +186,7 @@ it("clones a voice at MiniMax: uploads the recording, names the voice, and delet
   for (const [replies, code] of failing) {
     answers.length = 0;
     answers.push(...replies);
-    await assert.rejects(cloner.clone(new Uint8Array([1]), "audio/mpeg", signal), (error: unknown) => error instanceof SpeechError && error.code === code, code);
+    await assert.rejects(cloner.clone(new Uint8Array([1]), "audio/mpeg", "own1", signal), (error: unknown) => error instanceof SpeechError && error.code === code, code);
   }
   answers.push([401, {}]);
   await assert.rejects(cloner.forget("x", signal), (error: unknown) => error instanceof SpeechError && error.code === "HTTP_401");
@@ -189,17 +196,19 @@ it("clones through whatever is configured: a provider, the dev stand-in, or noth
   const signal = AbortSignal.timeout(5000);
   const made: string[] = [];
   const voices = new Voices(catalog, devSpeaker, undefined, {
-    async clone(sample, type) { made.push(`${type}:${sample.length}`); return "provider-voice"; },
+    newId: () => "provider-voice",
+    async clone(sample, type, voice) { made.push(`${type}:${sample.length}:${voice}`); },
     async forget(voice) { made.push(`forget:${voice}`); },
   });
   assert.equal(voices.cloning, true);
-  assert.equal(await voices.clone(new Uint8Array(4), "audio/wav", signal), "provider-voice");
+  await voices.clone(new Uint8Array(4), "audio/wav", voices.newVoiceId(), signal);
   await voices.forget("provider-voice", signal);
-  assert.deepEqual(made, ["audio/wav:4", "forget:provider-voice"]);
+  assert.deepEqual(made, ["audio/wav:4:provider-voice", "forget:provider-voice"]);
   // A cloned voice is said like one of the catalog: by the provider's id of it.
   assert.equal((await voices.speak("你好", { id: "own-1", providerVoice: "provider-voice" }, null, signal)).mime, "audio/wav");
 
-  assert.match(await devCloner.clone(new Uint8Array(1), "audio/mp4", signal), /^dev[0-9a-f]{12}$/);
+  assert.match(devCloner.newId(), /^dev[0-9a-f]{12}$/);
+  await devCloner.clone(new Uint8Array(1), "audio/mp4", "dev1", signal);
   await devCloner.forget("dev1", signal);
   assert.equal(Voices.fromEnvironment("stage1-mobile-dev", {}).cloning, true);
   assert.equal(Voices.fromEnvironment("supabase-auth", { MINIMAX_API_KEY: "k" }).cloning, true);
@@ -208,7 +217,8 @@ it("clones through whatever is configured: a provider, the dev stand-in, or noth
   assert.equal(new Voices(catalog, undefined, undefined, devCloner).cloning, false);
   const none = Voices.fromEnvironment("supabase-auth", {});
   assert.equal(none.cloning, false);
-  await assert.rejects(none.clone(new Uint8Array(1), "audio/wav", signal), /no voice cloning/);
+  await assert.rejects(none.clone(new Uint8Array(1), "audio/wav", "x", signal), /no voice cloning/);
+  assert.throws(() => none.newVoiceId(), /no voice cloning/);
   await assert.rejects(none.forget("x", signal), /no voice cloning/);
 });
 
@@ -243,7 +253,10 @@ it("reads voice marks and tells the model about them only when the Companion has
   assert.deepEqual(splitVoice("[语音:开心] 你回来啦"), { text: "你回来啦", voice: "happy" });
   assert.deepEqual(splitVoice("[语音：难过]唉"), { text: "唉", voice: "sad" });
   assert.deepEqual(splitVoice("[语音:跳舞]嗯"), { text: "嗯", voice: null }, "an unknown tone is no tone");
-  assert.deepEqual(splitVoice("我说[语音]"), { text: "我说[语音]", voice: false });
+  for (const wide of ["【语音】你好", "［语音］你好", "【 语音 】你好"]) assert.deepEqual(splitVoice(wide), { text: "你好", voice: null }, "in the brackets a model writes now and then");
+  assert.deepEqual(splitVoice("【语音：开心】你好"), { text: "你好", voice: "happy" });
+  assert.deepEqual(splitVoice("嗯［语音:开心］抱抱[语音]"), { text: "嗯抱抱", voice: false }, "one inside a line marks nothing, and is not shown");
+  assert.deepEqual(splitVoice("【语音版】在这"), { text: "【语音版】在这", voice: false });
   assert.deepEqual(splitVoice("[语音:厌恶]咦"), { text: "咦", voice: "disgusted" });
   assert.match(replyPrompt(turn("warm")).system, /\[语音:开心\]/);
   assert.doesNotMatch(replyPrompt(turn(null)).system, /语音/);
@@ -463,7 +476,7 @@ it("lists voices, plays samples and serves voice messages with ranges", async ()
 it("gives an Owner voices of their own: cloned from a recording, listed, heard, spoken, deleted", async () => {
   const mine = "own-0123456789ab", theirs = "own-ffffffffffff", elsewhere = "own-aaaaaaaaaaaa";
   const calls: unknown[][] = [], booked: unknown[][] = [], saved: unknown[] = [];
-  const state = { cloning: true, limit: 2, items: [] as { id: string; name: string; createdAt: string }[], finish: true };
+  const state = { cloning: true, limit: 2, items: [] as { id: string; name: string; createdAt: string }[], finish: true, capped: false };
   const port = {
     ownVoices: async () => ({ items: state.items, limit: state.limit, cloning: state.cloning }),
     voiceCloneBegin: async (...args: unknown[]) => { calls.push(["begin", ...args]); return { id: mine }; },
@@ -480,7 +493,7 @@ it("gives an Owner voices of their own: cloned from a recording, listed, heard, 
       return { provider: id === elsewhere ? "other" : "minimax", providerVoice: "pv-1" };
     },
     ownVoiceForgotten: async (...args: unknown[]) => { calls.push(["forgotten", ...args]); },
-    voiceLeft: async () => ({ companion: 5, owner: 5 }),
+    voiceLeft: async () => ({ companion: 5, owner: 5, ...(state.capped ? { capped: "SPEAK" } : {}) }),
     voiceUsed: async (...args: unknown[]) => { booked.push(args); },
     settings: async () => ({ voice: "warm" }),
     saveSettings: async (_id: string, value: unknown) => { saved.push(value); return value; },
@@ -489,7 +502,8 @@ it("gives an Owner voices of their own: cloned from a recording, listed, heard, 
   const said: [string, string][] = [];
   const speaker: Speaker = { speak: async (text, voice) => { said.push([text, voice.providerVoice]); return clip(text); } };
   const cloner = {
-    clone: async (bytes: Uint8Array, type: string) => { calls.push(["clone", bytes.length, type]); if (provider.fail) throw new SpeechError("REFUSED_2038", "no"); return "pv-1"; },
+    newId: () => "pv-1",
+    clone: async (bytes: Uint8Array, type: string, voice: string) => { calls.push(["clone", bytes.length, type, voice]); if (provider.fail) throw new SpeechError("REFUSED_2038", "no"); },
     forget: async (voice: string) => { calls.push(["forget", voice]); if (provider.fail) throw new Error("down"); },
   };
   const replies = new ChatReplies(undefined, undefined, new Voices(catalog, speaker, undefined, cloner));
@@ -506,7 +520,7 @@ it("gives an Owner voices of their own: cloned from a recording, listed, heard, 
   // Made: the place is taken, the provider clones, the database keeps which voice it is. The recording goes nowhere else.
   const made = (await call(get("voices", {}, "POST", recording)))!;
   assert.deepEqual([made.status, made.body], [201, { id: mine, name: "我的声音", createdAt: "2026-12-14T00:00:00Z" }]);
-  assert.deepEqual(calls, [["begin", "我的声音", true], ["clone", 4, "audio/mp4"], ["finish", mine, "minimax", "pv-1"]]);
+  assert.deepEqual(calls, [["begin", "我的声音", true, "minimax", "pv-1"], ["clone", 4, "audio/mp4", "pv-1"], ["finish", mine, "minimax", "pv-1"]]);
 
   // What is refused before anything is asked of the database or the provider.
   calls.length = 0;
@@ -527,10 +541,15 @@ it("gives an Owner voices of their own: cloned from a recording, listed, heard, 
   state.items = [{ id: mine, name: "a", createdAt: "x" }, { id: elsewhere, name: "b", createdAt: "y" }];
   const full = (await call(get("voices", {}, "POST", recording)))!;
   assert.deepEqual([full.status, full.body], [409, { code: "OWN_VOICE_LIMIT" }]);
-  assert.deepEqual(calls, []);
   state.items = [];
+  // Nor while the platform's daily cap is reached: the first words of a new voice are what it costs.
+  state.capped = true;
+  assert.deepEqual((await call(get("voices", {}, "POST", recording)))!.body, { code: "VOICE_CLONE_UNAVAILABLE" });
+  state.capped = false;
+  assert.deepEqual(calls, []);
 
-  // The provider cannot: the place is given back, and the log says why without the provider's words.
+  // The provider will not: the place is given back, and the log says why without the provider's words. One that gave no
+  // answer may have made it: said so, and it is deleted there later.
   provider.fail = true;
   console.error = (line: string) => { logged.push(line); };
   try {
@@ -541,16 +560,23 @@ it("gives an Owner voices of their own: cloned from a recording, listed, heard, 
   } finally {
     console.error = log;
   }
-  assert.deepEqual(calls, [["begin", "我的声音", true], ["clone", 4, "audio/mp4"], ["fail", mine], ["begin", "我的声音", true], ["fail", mine]]);
+  assert.deepEqual(calls, [["begin", "我的声音", true, "minimax", "pv-1"], ["clone", 4, "audio/mp4", "pv-1"], ["fail", mine, false],
+    ["begin", "我的声音", true, "minimax", "pv-1"], ["fail", mine, true]]);
   assert.deepEqual(logged.map(line => JSON.parse(line) as unknown), [{ event: "voice_clone", outcome: "FAILED", reason: "REFUSED_2038" }, { event: "voice_clone", outcome: "FAILED", reason: "ERROR" }]);
 
   // Made at the provider but not kept here: it is taken back there, since nobody could use or delete it.
   provider.fail = false;
-  cloner.clone = async () => "pv-9";
+  cloner.clone = async () => undefined;
   state.finish = false;
   calls.length = 0;
   await assert.rejects(call(get("voices", {}, "POST", recording)), /db down/);
-  assert.deepEqual(calls, [["begin", "我的声音", true], ["finish", mine, "minimax", "pv-9"], ["forget", "pv-9"]]);
+  const kept = [["begin", "我的声音", true, "minimax", "pv-1"], ["finish", mine, "minimax", "pv-1"], ["forget", "pv-1"]];
+  assert.deepEqual(calls, [...kept, ["fail", mine, false]]);
+  calls.length = 0;
+  provider.fail = true;
+  await assert.rejects(call(get("voices", {}, "POST", recording)), /db down/);
+  assert.deepEqual(calls, [...kept, ["fail", mine, true]], "or later, when it cannot be told now");
+  provider.fail = false;
   state.finish = true;
 
   // Heard like a voice of the catalog, in the provider's voice; somebody else's, or one of another provider, is not there.
@@ -614,8 +640,8 @@ it("keeps and reads an Owner's own voices through the database", async () => {
   assert.deepEqual(await adapter.ownVoices(), { items: [], limit: 0, cloning: false });
 
   rows = [{ payload: { id: "own-0123456789ab" } }];
-  assert.deepEqual(await adapter.voiceCloneBegin("我的声音", true), { id: "own-0123456789ab" });
-  assert.deepEqual(asked(), ["select public.voice_clone_begin($1,$2) as payload", ["我的声音", true]]);
+  assert.deepEqual(await adapter.voiceCloneBegin("我的声音", true, "minimax", "pv-1"), { id: "own-0123456789ab" });
+  assert.deepEqual(asked(), ["select public.voice_clone_begin($1,$2,$3,$4) as payload", ["我的声音", true, "minimax", "pv-1"]]);
   rows = [{ payload: { id: "own-0123456789ab", name: "我的声音", createdAt: "x" } }];
   assert.deepEqual(await adapter.voiceCloneFinish("own-0123456789ab", "minimax", "pv-1"), { id: "own-0123456789ab", name: "我的声音", createdAt: "x" });
   assert.deepEqual(asked(), ["select public.voice_clone_finish($1,$2,$3) as payload", ["own-0123456789ab", "minimax", "pv-1"]]);
@@ -629,8 +655,8 @@ it("keeps and reads an Owner's own voices through the database", async () => {
   // Not theirs, or gone: no voice. The three that answer nothing.
   rows = [{ payload: null }];
   assert.equal(await adapter.ownVoice("own-ffffffffffff"), null);
-  await adapter.voiceCloneFail("own-0123456789ab");
-  assert.deepEqual(asked(), ["select public.voice_clone_fail($1) as payload", ["own-0123456789ab"]]);
+  await adapter.voiceCloneFail("own-0123456789ab", true);
+  assert.deepEqual(asked(), ["select public.voice_clone_fail($1,$2) as payload", ["own-0123456789ab", true]]);
   await adapter.ownVoiceForgotten("own-0123456789ab");
   assert.deepEqual(asked(), ["select public.own_voice_forgotten($1) as payload", ["own-0123456789ab"]]);
 });

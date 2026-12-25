@@ -27,7 +27,7 @@ function redactPii(content        , keep                    = [])               
   const mask = (found        )         => {
     if (keep.includes(found.replace(/\D/g, ""))) return found;
     redactionCount += 1;
-    return "[REDACTED_PII]";
+    return "（号码略）";
   };
   // Phone numbers only: dates, ranges and the digits in a link stay (see replacePhones).
   const sanitized = replacePhones(content.replace(EMAIL, mask), mask);

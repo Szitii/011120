@@ -9,7 +9,7 @@
  * Every round asks the database which Companions are due (public.diary_due, public.agent_auto_due,
  * public.chat_reminder_due, public.chat_reach_due and so on: opted in, interval passed, nothing running, and so on;
  * public.due_let_in leaves out the ones whose Owner the app refuses, adults only or the papers), then writes
- * them one by one (reminders several at once: `atOnce`) as their Owner, through the same code the app's own request would use. The
+ * them (`atOnce` at a time, `batch` a round) as their Owner, through the same code the app's own request would use. The
  * database's per-Companion lock makes concurrent writers (another server, or the app at the same
  * moment) write once. Rounds never overlap on one server.
  */
@@ -41,10 +41,15 @@ export interface BackgroundSchedulerOptions {
 
 /** Asked for more than are usually written in a round, so Owners who are not let in do not keep the others waiting. */
 const DUE = 100;
+/**
+ * These are told themselves whom the app refuses, and answer only with what can be done now.
+ */
+const TOLD: ReadonlySet<BackgroundSchedulerOptions["due"]> = new Set(["chat_reminder_due", "chat_reach_due", "memory_due", "life_due", "diary_due", "agent_auto_due"]);
 
 export class BackgroundScheduler {
   readonly #options: BackgroundSchedulerOptions;
   #running = false;
+  #stopped = false;
 
   constructor(options: BackgroundSchedulerOptions) {
     this.#options = options;
@@ -57,12 +62,14 @@ export class BackgroundScheduler {
     const { server, portFor, due, write, what, platform, batch = 10, atOnce = 1, log = console.error } = this.#options;
     let attempted = 0;
     try {
-      const result = await server.query<{ payload: Due[] }>(`select public.due_let_in(public.${due}($1,$2),$3::jsonb,$4) as payload`,
+      const result = await server.query<{ payload: Due[] }>(`select public.due_let_in(public.${due}(${TOLD.has(due) ? "$1,$2,$3::jsonb" : "$1,$2"}),$3::jsonb,$4) as payload`,
         [DUE, typeof platform === "function" ? platform() : platform, LEGAL_VERSIONS, batch]);
       // One list, and each writer takes the next one from it.
-      const list = (result.rows[0]?.payload ?? []).values();
+      const found = result.rows[0]?.payload ?? [], list = found.values();
+      if (found.length >= batch) log(`Background ${what}: ${batch} in one round, as many as it takes; the others wait for the next`);
       await Promise.all(Array.from({ length: atOnce }, async () => {
         for (const one of list) {
+          if (this.#stopped) return;
           attempted += 1;
           try {
             await write(one.companionId, portFor(one.subject));
@@ -79,10 +86,15 @@ export class BackgroundScheduler {
     return attempted;
   }
 
-  /** Runs a round every `everyMs`; returns a function that stops it. */
-  start(everyMs: number): () => void {
-    const timer = setInterval(() => { void this.round(); }, everyMs);
+  /**
+   * Runs a round every `everyMs`. Returns a function that stops it: what is being written now is still
+   * finished (its promise resolves then), nothing further is taken up.
+   */
+  start(everyMs: number): () => Promise<unknown> {
+    let current: Promise<unknown> = Promise.resolve();
+    // A round that finds another running answers at once: it is not the one to wait for.
+    const timer = setInterval(() => { if (!this.#running) current = this.round(); }, everyMs);
     timer.unref();
-    return () => clearInterval(timer);
+    return () => { this.#stopped = true; clearInterval(timer); return current; };
   }
 }

@@ -34,13 +34,28 @@ export interface OwnerList { items: OwnerRow[]; more: boolean }
 export interface Content {
   id: string; postId?: string; author: { kind: string; displayName: string | null }; body: string; source: string;
   createdAt: string; deletedAt: string | null; removedByAdmin: boolean;
+  /** A comment the author of the post it is under took away: hidden from everybody, its words are kept. */
+  removedByPostAuthor?: boolean;
+  /** How many pictures a post has. */
+  images?: number;
 }
+/** Where a list goes on: the last one shown. */
+interface Cursor { at: string; id: string }
+/** companion_admin.owner_content (migration 0156): 30 posts or comments of an Owner and their Companions. */
+export interface OwnerContent { items: Content[]; next: Cursor | null }
 export interface OwnerDetail {
   /** A closed account, and the operator was not let in (migration 0144): nothing of it is here. */
   hidden?: boolean;
   owner: { id: string; email: string | null; displayName: string | null; status: string; createdAt: string; birthDate?: string | null; minor?: boolean };
   companions: { id: string; status: string; displayName: string | null; twinId: string | null; twinStatus: string | null }[];
   posts: Content[]; comments: Content[];
+  /** Since migration 0156: where the older ones go on, and the conversation with the team, if anything was said in it. */
+  postsNext?: Cursor | null; commentsNext?: Cursor | null; supportId?: string | null;
+}
+/** companion_admin.owner_wallet (migration 0156): the credits, and the last 30 movements. `wallet` null: none yet. */
+export interface OwnerWallet {
+  enabled: boolean; wallet: { freeCredits: number; paidCredits: number; state: string } | null;
+  entries: { at: string; kind: string; purpose: string | null; free: number; paid: number; note: string | null; operator: string | null }[];
 }
 export interface Member { companionId: string; displayName: string | null }
 export interface ChatList {
@@ -72,8 +87,12 @@ export interface Limits {
     providers: { provider: string; at: string }[];
     /** The names of the keys in use whose company says the balance is not enough. */
     keys: string[];
+    /** Those whose company would not tell the balance, with what it answered; left out by an older database (migration 0149). */
+    failing?: { name: string; why: string | null }[];
   };
 }
+/** companion_admin.backup_state (migration 0154): the last backup of the database, and since when they are noted. */
+export interface BackupState { lastAt: string | null; since: string }
 export interface Feature { key: string; enabled: boolean; updatedAt: string }
 /** The feature switches the console knows, with what each one means (migration 0050). */
 export const FEATURES: Readonly<Record<string, string>> = {
@@ -104,7 +123,9 @@ export interface Spend {
   from: string; to: string;
   totals: { currency: string; calls: number; costMinor: number }[];
   byDay: { day: string; provider: string; model: string; currency: string; calls: number; failed: number;
-    inputTokens: number; outputTokens: number; costMinor: number }[];
+    inputTokens: number; outputTokens: number; costMinor: number;
+    /** Input the company read from its cache, and the input of the calls it is known for (since 0.11.0). */
+    cachedTokens?: number; cacheKnownTokens?: number }[];
   byCompanion: { companionId: string; ownerId: string; displayName: string | null; currency: string; calls: number; costMinor: number }[];
 }
 /** One month of everything the platform paid for (companion_admin.costs, migration 0058). Money in USD cents. */
@@ -121,6 +142,8 @@ export interface LogPage {
   items: { id: number; operator: string; action: string; targetType: string; targetId: string; ownerId: string | null;
     reason: string; detail: Record<string, unknown>; createdAt: string }[];
   next: number | null;
+  /** Everybody who is in the log (since migration 0156). */
+  operators?: string[];
 }
 /** One model of the server's catalog, as far as the switches care. */
 export interface CatalogEntry { readonly name: string; readonly provider: string; readonly model: string }
@@ -160,12 +183,13 @@ const TARGETS: Readonly<Record<string, string>> = {
   ACTOR: "账号", POST: "帖子", COMMENT: "评论", OWNER: "主人", SOCIAL_TWIN: "家机", REPORT: "举报", CHAT: "会话", DM_REPORT: "私信举报",
   CHAT_QUOTA: "每日额度", ALL: "全部模型", PROVIDER: "厂商", MODEL: "模型", FIXED_COST: "固定月费", VOICE_PRICES: "语音单价",
   PROMPT: "提示词", FEEDBACK: "客服对话", ANNOUNCEMENT: "公告", TEMPLATE: "人设模板", SKILL: "技能", MODEL_KEY: "模型 Key",
-  BADGE: "徽章", COVENANT: "社区约定", FEATURE: "功能开关", IMAGE: "图片", TOOL_SERVER: "工具服务器", SPEND_CAP: "每天花费上限",
+  CRISIS: "危机提醒", BADGE: "徽章", COVENANT: "社区约定", FEATURE: "功能开关", IMAGE: "图片", TOOL_SERVER: "工具服务器", SPEND_CAP: "每天花费上限",
   WALLET_POLICY: "钱包规则", SUPPORT_LIMITS: "客服限制", CHAT_REPORT: "聊天举报", CLOSED_ACCOUNTS: "注销的账号", COMPANION: "家机", DATA_ACCESS: "数据权限", IMPORTS: "导入",
 };
-const ACTIONS: Readonly<Record<string, string>> = {
+/** What the log can be asked for (server.ts), and what each is called. */
+export const LOG_ACTIONS: Readonly<Record<string, string>> = {
   REMOVE_POST: "移除帖子", REMOVE_COMMENT: "移除评论", RESTORE_POST: "恢复帖子", RESTORE_COMMENT: "恢复评论",
-  SUSPEND_TWIN: "停用家机", RESTORE_TWIN: "恢复家机", SUSPEND_OWNER: "封禁主人", RESTORE_OWNER: "解封主人",
+  HANDLE_CRISIS: "危机提醒标为已处理", CLEAR_PROFILE: "清空名字和简介", SUSPEND_TWIN: "停用家机", RESTORE_TWIN: "恢复家机", SUSPEND_OWNER: "封禁主人", RESTORE_OWNER: "解封主人",
   SET_BIRTH_DATE: "修改生日", RESOLVE_REPORT: "处理举报", RESOLVE_CHAT_REPORT: "处理聊天举报", RESOLVE_DM_REPORT: "处理私信举报", READ_DM_WINDOW: "查看被举报私信的前后", MODEL_SWITCH: "模型开关", CHAT_QUOTA: "每日额度", READ_CHAT: "查看私聊",
   FIXED_COST: "固定月费", VOICE_PRICES: "语音单价", PROMPT_SET: "修改提示词",
   FEEDBACK_REPLY: "回复反馈", FEEDBACK_CLOSE: "关闭反馈", FEEDBACK_REOPEN: "重新打开反馈",
@@ -196,6 +220,11 @@ const money = (minor: number, currency: string) => currency === "USD" ? `$${(min
 const usd = (cents: number) => cents > 0 && cents < 1 ? "< $0.01" : `$${(Math.round(cents) / 100).toFixed(2)}`;
 const count = (n: number) => Math.round(n).toLocaleString("en-US");
 const name = (value: string | null) => value ?? "(未命名)";
+/** How long somebody has waited, as a person says it: minutes, then hours, from two days on days. */
+const waited = (since: string, now: Date) => {
+  const minutes = Math.max(0, Math.floor((now.getTime() - Date.parse(since)) / 60_000));
+  return minutes < 60 ? `${Math.max(1, minutes)} 分钟` : minutes < 48 * 60 ? `${Math.floor(minutes / 60)} 小时` : `${Math.floor(minutes / 1440)} 天`;
+};
 
 // ---------- shared pieces ----------
 
@@ -249,7 +278,7 @@ th,td{border-bottom:1px solid var(--line);padding:6px 10px;text-align:left;verti
 th{color:var(--sub);font-weight:500;font-size:12px;white-space:nowrap;border-bottom-color:var(--line)}
 tr:last-child td{border-bottom:0}tr:hover td{background:var(--fill)}
 main>table,main>.scroll>table{background:var(--card);border-radius:12px;overflow:hidden;box-shadow:var(--shadow)}
-td.num,th.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}td:first-child{white-space:nowrap}
+td.num,th.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}td:first-child{white-space:nowrap}td .id{white-space:normal;word-break:break-all;min-width:12em;max-width:17em}
 blockquote{margin:10px 0;padding:12px 16px;background:var(--fill);border-radius:12px;white-space:pre-wrap;word-break:break-word}
 form.act{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:14px 0 4px}
 input,select,textarea{font:inherit;font-size:14px;color:var(--text);padding:7px 12px;border:1px solid transparent;border-radius:10px;background:var(--fill);
@@ -343,6 +372,7 @@ const NAV: readonly (readonly [string, readonly (readonly [string, string, strin
     ["/app-errors", "App 崩溃", "#8e8e93", "M7 2h10v20H7zM12 7v5M12 16h.01"],
     ["/data", "数据处理", "#bf5af2", "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"]]],
   ["数据", [["/stats", "运营数据", "#30b0c7", "M5 20V11M12 20V4M19 20v-6"], ["/retention", "留存", "#5856d6", "M4 12a8 8 0 1 0 2.3-5.7M4 4v4h4"],
+    ["/funnel", "漏斗", "#ff9f0a", "M4 5h16l-6 7v6l-4 2v-8z"],
     ["/costs", "花费", "#34c759", "M3 6h18v13H3zM3 10h18M7 15h4"],
     ["/system", "系统", "#8e8e93", "M4 4h16v7H4zM4 13h16v7H4zM8 7.5h.01M8 16.5h.01"]]],
   ["设置", [["/models", "模型与额度", "#5e5ce6", "M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4"],
@@ -354,37 +384,69 @@ const NAV: readonly (readonly [string, readonly (readonly [string, string, strin
   ["记录", [["/log", "操作日志", "#636366", "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v5l3 2"]]],
 ];
 
-/** Where the sidebar shows how many reports, feedback threads and pictures wait; the server fills them in (withPending). */
-const PENDING: Readonly<Record<string, string>> = { "/reports": "<!--pending:reports-->", "/feedback": "<!--pending:feedback-->", "/pictures": "<!--pending:pictures-->", "/data": "<!--pending:data-->" };
+/** What waits: companion_admin.pending (migration 0156), the pictures nobody has looked at, and the closed accounts past their days. */
+export interface Waiting {
+  /** undefined: it could not be read. */
+  counts: { reports: number; feedback: number; chatReports?: number; dmReports?: number;
+    /** People with a serious crisis event nobody has dealt with, and since when the first one waits. */
+    crisis?: number; crisisSince?: string | null;
+    /** For a 主管: requests to read a chat; shared skills handed in, or reported while on the shelf. */
+    access?: number | null; skills?: number | null } | undefined;
+  /** undefined: it could not be read. */
+  pictures: number | undefined; data: number;
+}
+/** Where the sidebar shows how many wait next to an entry, and a page the line about people in danger; the server fills them in (withPending). */
+const PENDING = (path: string) => `<!--pending:${path}-->`, DANGER = "<!--danger-->";
 const badge = (n: number) => n > 0 ? `<span class="badge" aria-label="${n} 条待处理">${Math.min(n, 99)}</span>` : "";
-/** A page with the number of reports waiting next to 举报, of feedback waiting for an answer next to 反馈, of pictures to look at next to 新图片 and of closed accounts past their days next to 数据处理 (nothing when none). */
-export const withPending = (page: string, reports: number, feedback: number, pictures: number, data = 0) =>
-  page.replace(PENDING["/reports"]!, badge(reports)).replace(PENDING["/feedback"]!, badge(feedback)).replace(PENDING["/pictures"]!, badge(pictures)).replace(PENDING["/data"]!, badge(data));
+/**
+ * A page with what waits: a number next to each entry of the menu (nothing when none), and at the top, for whoever is at
+ * the console, that somebody spoke of killing themselves and nobody has dealt with it yet.
+ */
+export function withPending(page: string, now: Date, { counts, pictures, data }: Waiting): string {
+  const numbers: Readonly<Record<string, number>> = { "/reports": counts?.reports ?? 0, "/feedback": counts?.feedback ?? 0, "/access": counts?.access ?? 0,
+    "/crisis": counts?.crisis ?? 0, "/pictures": pictures ?? 0, "/data": data, "/kit": counts?.skills ?? 0 };
+  const people = counts?.crisis ?? 0;
+  const line = counts === undefined ? html`<p class="err">没能读到有多少人在等(危机提醒、客服对话、举报),菜单上的数字不能信。请刷新再试,或者直接打开<a href="/crisis">危机提醒</a>和<a href="/feedback">客服对话</a>看。</p>`
+    : people > 0 ? html`<p class="err"><b>有 ${people} 位用户说了想死、自杀或自残这样的话,还没有人处理${
+      counts.crisisSince ? `,最早的已经等了 ${waited(counts.crisisSince, now)}` : ""}。</b><a href="/crisis">现在去看</a></p>` : null;
+  const unseen = counts !== undefined && pictures === undefined ? html`<p class="near">没能读到还有几张新图片没看,菜单上没有数字不等于都看过了。请打开<a href="/pictures">新图片</a>看。</p>` : null;
+  return page.replace(/<!--pending:([^>]*)-->/g, (_, path: string) => badge(numbers[path] ?? 0))
+    .replace(DANGER, () => line === null && unseen === null ? "" : html`<div class="alerts" role="alert">${line ?? ""}${unseen ?? ""}</div>`.text);
+}
 
+/** One is made every day; a computer that was off for one day is no news. */
+const BACKUP_LATE_MS = 48 * 3_600_000;
 /** Where a page says what was reached today; the server fills it in (withAlerts). */
 const ALERTS = "<!--alerts-->";
 /**
  * What an operator should hear of whatever page they open (only a 主管: a 客服 can do nothing about it):
- * the platform's daily cap, a company's account without money, Owners who used up their day.
- * `limits` undefined: it could not be read, and silence would look like a quiet day.
+ * the platform's daily cap, a company's account without money, Owners who used up their day, no backup for two days.
+ * `limits` or `backup` undefined: it could not be read, and silence would look like a quiet day.
  */
-export function withAlerts(page: string, zone: string, limits: Limits | undefined, vendors: readonly VendorKey[]): string {
-  const say = (lines: readonly Safe[]) => page.replace(ALERTS, () => lines.length === 0 ? "" : html`<div class="alerts" role="alert">${lines}</div>`.text);
+export function withAlerts(page: string, zone: string, limits: Limits | undefined, vendors: readonly VendorKey[], backup: BackupState | undefined, now: Date): string {
+  const late = backup !== undefined && now.getTime() - Date.parse(backup.lastAt ?? backup.since) > BACKUP_LATE_MS;
+  const kept = backup === undefined ? html`<p class="err">没能读到最近一次备份是什么时候。刷新再试;一直这样就看后台的运行日志。</p>`
+    : late ? html`<p class="err">${backup.lastAt === null ? "数据库还没有备份过" : `数据库最近一次备份是 ${time(zone, backup.lastAt)},已经过了两天以上`}。每天的备份在维护者的电脑上做:看它是不是关着,再看 ~/GE/011120-backups/daily.log 最后写了什么。现在就备份一次:在那台电脑上运行 bash ~/GE/011120-backup.sh。</p>` : "";
+  const say = (some: readonly (Safe | "")[]) => {
+    const lines = [...some, kept].filter((line): line is Safe => line !== "");
+    return page.replace(ALERTS, () => lines.length === 0 ? "" : html`<div class="alerts" role="alert">${lines}</div>`.text);
+  };
   if (limits === undefined) return say([html`<p class="err">没能读到今天的花费上限、余额和额度情况,所以这里可能少了提醒。刷新再试;一直这样就看后台的运行日志。</p>`]);
   const { cap, owners, ownerCount, providers, keys } = limits.today, share = cap.dailyCostMinor > 0 ? cap.spentMinor / cap.dailyCostMinor : 0;
   const stopped = cap.enabled && cap.reachedAt !== null && Date.parse(cap.reachedAt) >= Date.parse(cap.changedAt);
+  const named = (name: string): string => { const v = vendors.find(vendor => vendor.keyEnv === name); return `${v === undefined ? name : vendorName(v.key)}${v?.backup ? "(备用 Key)" : ""}`; };
   const known = keys.map(name => vendors.find(v => v.keyEnv === name));
-  const lines = [
+  return say([
     stopped ? html`<p class="err">今天的平台花费到了上限(${money(cap.spentMinor, cap.currency)} / ${money(cap.dailyCostMinor, cap.currency)}),平台模型现在不回复(最近一次拦下是 ${time(zone, cap.reachedAt)})。北京时间早上 8 点恢复;要现在恢复,到<a href="/costs">“花费”页</a>把上限调高。</p>`
       : cap.enabled && share >= 0.8 ? html`<p class="near">今天的平台花费已经是上限的 ${percent(cap.spentMinor, cap.dailyCostMinor)}(${money(cap.spentMinor, cap.currency)} / ${money(cap.dailyCostMinor, cap.currency)})。到 90% 家机就先不发语音、不写日记、不自动发帖,剩下的留给回复主人;到 100% 平台模型停到北京时间早上 8 点。上限在<a href="/costs">“花费”页</a>改。</p>`
       : "",
-    ...keys.map((name, i) => html`<p class="err">${known[i] === undefined ? name : vendorName(known[i].key)}${known[i]?.backup ? "(备用 Key)" : ""} 的余额不够了,用它的调用会失败。去充值,或者在<a href="/models">“模型与额度”页</a>换一把 Key。</p>`),
+    ...keys.map(name => html`<p class="err">${named(name)} 的余额不够了,用它的调用会失败。去充值,或者在<a href="/models">“模型与额度”页</a>换一把 Key。</p>`),
+    ...(limits.today.failing ?? []).map(({ name, why }) => html`<p class="err">${named(name)} 查不到余额:${why ?? "厂商没有说原因"}。写着 401 就是这把 Key 失效了,用它的调用都会失败,在<a href="/models">“模型与额度”页</a>换一把;连不上厂商的,每 10 分钟会再查一次。</p>`),
     ...providers.filter(p => !known.some(v => v?.key === p.provider)).map(p =>
       html`<p class="err">${vendorName(p.provider)} 今天拒绝过调用,因为我们的账户没钱了(最近一次 ${time(zone, p.at)})。充值后就恢复。</p>`),
     ownerCount === 0 ? "" : html`<p class="near">今天有 ${ownerCount} 位主人用完了每天的总额度:${owners.slice(0, 5).map((o, i) => html`${i === 0 ? "" : "、"}${ownerLink(o.ownerId, o.displayName)}`)}${
       ownerCount > 5 ? " 等" : ""}。他们用平台模型的家机要到北京时间早上 8 点才能再回复,除非现在把额度调高:在<a href="/models">“模型与额度”页</a>。</p>`,
-  ].filter((line): line is Safe => line !== "");
-  return say(lines);
+  ]);
 }
 
 /** `tools` goes to the right of the title. */
@@ -393,8 +455,8 @@ function page(title: string, at: string, body: Safe, done = false, tools: Safe |
 <title>${title} · 管理后台</title><style>${new Safe(STYLE)}</style></head><body><div class="shell">
 <aside><a class="brand" href="/reports">管理后台</a><nav>${NAV.map(([group, items]) => html`${group === "处理" ? "" : new Safe("<!--boss-->")}<p>${group}</p>${items.map(([path, label, color, icon]) =>
     html`${path === "/data" ? new Safe("<!--data-->") : ""}<a href="${path}" class="${at === path ? "on" : ""}"${at === path ? html` aria-current="page"` : ""}><svg viewBox="0 0 24 24" style="background:${color}" aria-hidden="true"><path d="${icon}"/></svg>${label}${
-    new Safe(PENDING[path] ?? "")}</a>${path === "/data" ? new Safe("<!--/data-->") : ""}`)}${group === "处理" ? "" : new Safe("<!--/boss-->")}`)}</nav><p class="ver">版本 ${VERSION}</p></aside>
-<main>${done ? html`<p class="ok toast" role="status">操作已完成,已记入日志。</p>` : ""}${new Safe(ALERTS)}<div class="head"><h1>${title}</h1>${tools}</div>${body}</main></div></body></html>`.text;
+    new Safe(PENDING(path))}</a>${path === "/data" ? new Safe("<!--/data-->") : ""}`)}${group === "处理" ? "" : new Safe("<!--/boss-->")}`)}</nav><p class="ver">版本 ${VERSION}</p></aside>
+<main>${done ? html`<p class="ok toast" role="status">操作已完成,已记入日志。</p>` : ""}${new Safe(DANGER)}${new Safe(ALERTS)}<div class="head"><h1>${title}</h1>${tools}</div>${body}</main></div></body></html>`.text;
 }
 
 /** A titled white block of the page. */
@@ -402,6 +464,8 @@ const panel = (title: string | Safe, body: Safe) => html`<section class="panel">
 /** A change form folded away under a link, so the page reads as the current state first. */
 /** Under a form that punishes someone: the reason reaches them (migration 0095). */
 const TOLD = html`<p class="muted">移除、停用、封禁、下架时,原因会作为系统通知发到对方和我们的官方对话里(不说是谁举报的),对方可以在那里申诉。</p>`;
+/** Under a form that gives something back (migration 0156). */
+const GIVEN_BACK = html`<p class="muted">对方会收到一条系统通知,说已经恢复;原因只记在日志里,不发给对方。</p>`;
 const edit = (label: string, form: Safe) => html`<details class="edit"><summary>${label}</summary>${form}</details>`;
 /** A switch that reaches everyone (#140): its state, whom it reaches, and a reason and a tick before it flips. */
 const guarded = (path: string, on: boolean, text: Safe | string, scope: string, back: string, fields: Safe) =>
@@ -456,13 +520,17 @@ const detailValue = (value: unknown): string => typeof value === "string" ? valu
 const detailView = (detail: Record<string, unknown>) =>
   html`<dl class="detail">${Object.entries(detail).map(([k, v]) => html`<dt>${DETAIL_WORDS[k] ?? k}</dt><dd><pre>${detailValue(v)}</pre></dd>`)}</dl>`;
 
-function logTable(zone: string, log: LogPage): Safe {
+function logTable(zone: string, log: LogPage, back: string): Safe {
   if (log.items.length === 0) return html`<p class="muted">没有记录。</p>`;
+  // A removed post or comment can be given back from here however old it is, unless a later line of this page says it was.
+  const restored = new Map(log.items.filter(l => /^RESTORE_(?:POST|COMMENT)$/.test(l.action)).map(l => [l.targetId, l.id]));
+  const restore = (l: LogPage["items"][number]) => /^REMOVE_(?:POST|COMMENT)$/.test(l.action) && !((restored.get(l.targetId) ?? 0) > l.id)
+    ? edit("恢复…", html`${act(`/content/${l.targetType.toLowerCase()}/${l.targetId}/restore`, "恢复", back)}${GIVEN_BACK}`) : "";
   return html`<table><tr><th>时间</th><th>操作人</th><th>操作</th><th>对象</th><th>原因</th><th>详情</th></tr>${log.items.map(l => html`
-<tr><td>${time(zone, l.createdAt)}</td><td>${l.operator}</td><td>${word(ACTIONS, l.action)}</td>
+<tr><td>${time(zone, l.createdAt)}</td><td>${l.operator}</td><td>${word(LOG_ACTIONS, l.action)}</td>
 <td>${l.ownerId === null ? html`${word(TARGETS, l.targetType)} ${l.targetId}`
     : html`<a href="/owners/${l.ownerId}">${word(TARGETS, l.targetType)}</a> <span class="muted">${l.targetId}</span>`}</td>
-<td>${l.reason}</td><td>${Object.keys(l.detail).length === 0 ? "" : html`<details><summary>查看</summary>${detailView(l.detail)}</details>`}</td></tr>`)}</table>`;
+<td>${l.reason}</td><td>${Object.keys(l.detail).length === 0 ? "" : html`<details><summary>查看</summary>${detailView(l.detail)}</details>`}${restore(l)}</td></tr>`)}</table>`;
 }
 
 // ---------- pages ----------
@@ -479,6 +547,18 @@ ${m.status === "VISIBLE" ? act(`/reports/${r.id}/images/${String(m.position)}/re
     : m.status === "REMOVED" ? act(`/reports/${r.id}/images/${String(m.position)}/restore`, "恢复这张", back) : ""}</figcaption></figure>`)}</div>`;
 }
 
+/** A reported account as it was then: its picture, name and introduction, and what can be done about just those. */
+function reportedAccount(r: Report, back: string, images: boolean): Safe {
+  const text = (key: string) => typeof r.evidence[key] === "string" ? r.evidence[key] as string : "";
+  const face = text("avatar").startsWith("upload:") ? `avatar/${text("avatar").slice(7)}` : null;
+  return html`${face === null ? "" : html`<div class="images"><figure>${images ? html`<a href="/pictures/file/${face}" target="_blank"><img src="/pictures/file/${face}" alt="举报时的头像(可能已经换掉了)" loading="lazy"></a>` : ""}
+<figcaption>举报时的头像</figcaption></figure></div>`}
+<blockquote>名字:${text("displayName") || "(没有)"}${text("handle") === "" ? "" : `\n用户名:@${text("handle")}`}\n简介:${text("bio") || "(没有)"}</blockquote>
+${r.status !== "SUBMITTED" ? "" : html`${face === null ? "" : edit("下架头像…", act("/pictures/remove", "下架头像", back, hidden("name", face), true))}
+${r.target.kind === "HUMAN" ? edit("清空名字和简介…", html`${act(`/actors/${r.target.id}/clear`, "清空名字和简介", back, "", true)}<p class="muted">在社区里显示的名字变成「社区居民」,简介变空;TA 可以重新填。原来的写在日志里。</p>`) : ""}
+<p class="muted">只有头像、名字或简介不合适,不用封号:先在这里处理,再选“不处理”结案,原因里写清做了什么。</p>`}`;
+}
+
 function reportCard(zone: string, r: Report, back: string, images = false): Safe {
   const options = ["NONE", ...(r.targetType === "ACTOR" ? [] : ["REMOVED"]), ...(r.target.kind === "AI" ? ["TWIN_SUSPENDED"] : []), "OWNER_SUSPENDED"];
   const who = (a: Actor) => html`${ownerLink(a.ownerId, a.displayName)} <span class="muted">${a.kind === "AI" ? "家机" : "真人"}</span>`;
@@ -489,12 +569,15 @@ ${r.others > 0 ? html`<span class="tag bad">同一对象还有 ${r.others} 条�
  主人${status(OWNER_STATUS, r.target.ownerStatus)}${r.target.twinStatus === null ? "" : html` 家机${status(TWIN_STATUS, r.target.twinStatus)}`}</div>
 ${r.details === "" ? "" : html`<div>举报说明:${r.details}</div>`}
 <div class="muted">举报时的内容快照${r.live === null ? "" : r.live ? "(现在还能看到)" : "(现在已经看不到)"}:</div>
-<blockquote>${typeof r.evidence.body === "string" ? r.evidence.body : JSON.stringify(r.evidence, null, 1)}</blockquote>
+${typeof r.evidence.body === "string" ? html`<blockquote>${r.evidence.body}</blockquote>` : reportedAccount(r, back, images)}
 ${reportImages(zone, r, back, images)}
 ${r.status === "SUBMITTED"
-    ? html`${act(`/reports/${r.id}/resolve`, "结案", back, html`<select name="resolution" required><option value="">怎么处理…</option>${
-      options.map(o => html`<option value="${o}">${word(RESOLUTIONS, o)}</option>`)}</select>`)}${TOLD}`
-    : html`<div>处理结果:<b>${word(RESOLUTIONS, r.resolution)}</b> · ${r.reviewedBy} · ${time(zone, r.reviewedAt)}<br>原因:${r.note}</div>`}
+    ? html`<form class="act" method="post" action="/reports/${r.id}/resolve">${hidden("back", back)}<select name="resolution" required><option value="">怎么处理…</option>${
+      options.map(o => html`<option value="${o}">${word(RESOLUTIONS, o)}</option>`)}</select>
+<input name="reason" required maxlength="500" placeholder="原因(必填,会记入日志)">
+<label><input type="checkbox" name="confirm" value="yes"> 确认(移除、停用、封禁要勾)</label><button>结案</button></form>${TOLD}`
+    : html`<div>处理结果:<b>${word(RESOLUTIONS, r.resolution)}</b> · ${r.reviewedBy} · ${time(zone, r.reviewedAt)}<br>原因:${r.note}</div>
+${r.resolution === "REMOVED" && r.live === false && r.targetType !== "ACTOR" ? edit("恢复这条内容…", html`${act(`/content/${r.targetType.toLowerCase()}/${r.targetId}/restore`, "恢复", back)}${GIVEN_BACK}`) : ""}`}
 </div>`;
 }
 
@@ -561,8 +644,11 @@ ${reportTabs("community", queue.pending, chatPending, dmPending)}
 
 /** A person in a private message report (migration 0120). */
 export interface DmReportPerson { actorId: string; ownerId: string; displayName: string | null; status: string }
-/** What was shared in a private message, as ids. */
-interface DmShared { kind: "POST" | "COMMENT"; postId: string; commentId: string | null }
+/** What was shared in a private message; since migration 0156 with what it says now, whose it is and its pictures (dm_shared_json). */
+interface DmShared {
+  kind: "POST" | "COMMENT"; postId: string; commentId: string | null;
+  state?: "SHOWN" | "PRIVATE" | "CLOSED" | "GONE"; body?: string | null; author?: Actor | null; images?: string[];
+}
 /** companion_admin.dm_report_page (migration 0120): one message a person reported, as it was when reported. */
 export interface DmReport {
   id: string; createdAt: string; reason: string; details: string; conversationId: string; messageId: string;
@@ -577,19 +663,31 @@ export interface DmWindow {
   items: { id: string; senderId: string; body: string | null; share: DmShared | null; sentAt: string; reported: boolean }[];
 }
 
-const sharedLine = (share: DmShared | null) => share === null ? "" : html`<div class="muted">分享了${share.kind === "POST" ? "帖子" : "评论"} ${
-  share.kind === "POST" ? share.postId : share.commentId}</div>`;
+const SHARED_WITHOUT: Readonly<Record<string, string>> = { PRIVATE: "只有作者自己看得到,不显示正文", CLOSED: "作者的账号已经注销,不显示正文", GONE: "已经不在了" };
+/** One private message: its words, if it has any, and the post or comment it shares, to be judged like one that is reported itself. */
+function dmBody(m: { body: string | null; share: DmShared | null }, back: string, images: boolean): Safe {
+  const s = m.share, words = m.body === null ? "" : html`<pre>${m.body}</pre>`;
+  if (s === null) return html`${words}`;
+  const what = s.kind === "POST" ? "帖子" : "评论", id = s.kind === "POST" ? s.postId : s.commentId;
+  const without = SHARED_WITHOUT[s.state ?? ""];
+  return html`${words}<div class="muted">分享了${what}${s.author ? html`,作者 ${ownerLink(s.author.ownerId, s.author.displayName)}(${s.author.kind === "AI" ? "家机" : "真人"})` : ` ${id}`}${
+    without === undefined ? "" : `(${without})`}</div>
+${s.body ? html`<blockquote>${s.body}</blockquote>` : ""}
+${(s.images ?? []).length === 0 ? "" : images ? html`<div class="images">${s.images!.map(file => html`<figure><a href="/pictures/file/${file}" target="_blank"><img src="/pictures/file/${file}" alt="分享的帖子里的图片" loading="lazy"></a></figure>`)}</div>`
+    : html`<div class="muted">这条帖子有 ${s.images!.length} 张图片,看图要先设置审核账号,见管理台说明。</div>`}
+${s.state === "SHOWN" ? edit(`移除这条${what}…`, html`${act(`/content/${s.kind.toLowerCase()}/${id}/remove`, "移除", back, "", true)}${TOLD}`) : ""}`;
+}
 const dmPerson = (p: DmReportPerson) => html`${ownerLink(p.ownerId, p.displayName)} ${status(OWNER_STATUS, p.status)}`;
 
 export function dmReportsPage(zone: string, queue: DmReportQueue, state: "SUBMITTED" | "REVIEWED", done: boolean, communityPending: number,
-  chatPending: number, one: string | null = null): string {
+  chatPending: number, one: string | null = null, images = false): string {
   const back = one === null ? `/reports?kind=dm&status=${state}` : `/reports?kind=dm&id=${one}`;
   const card = (r: DmReport) => html`<div class="card">
 <div class="report-head"><b>${word(REASONS, r.reason)}</b><span class="tag">私信</span><a class="muted" href="/reports?kind=dm&id=${r.id}">${time(zone, r.createdAt)}</a></div>
 <div>举报人:${dmPerson(r.reporter)} 被举报:${dmPerson(r.reported)}</div>
 ${r.details === "" ? "" : html`<div>举报说明:${r.details}</div>`}
 <div class="muted">被举报的那条(举报时的原文):</div>
-<div class="thread"><div class="msg"><b>${name(r.reported.displayName)}</b><pre>${r.message.body ?? ""}</pre>${sharedLine(r.message.share)}
+<div class="thread"><div class="msg"><b>${name(r.reported.displayName)}</b>${dmBody(r.message, back, images)}
 <span class="muted">${time(zone, r.message.sentAt)}</span></div></div>
 ${edit("看前后各 10 条…", html`<form class="act" method="post" action="/dm-reports/${r.id}/window"><input type="hidden" name="back" value="${back}">
 <input name="reason" required maxlength="500" placeholder="原因(必填,会记入日志)"><input type="hidden" name="confirm" value="yes"><button>查看</button></form>`)}
@@ -610,14 +708,14 @@ ${reportTabs("dm", communityPending, chatPending, queue.pending)}
 }
 
 /** The reported message among the 10 before and after it; the read is logged with its reason. */
-export function dmWindowPage(zone: string, window: DmWindow, reason: string): string {
+export function dmWindowPage(zone: string, window: DmWindow, reason: string, images = false): string {
   const r = window.report;
   const speaker = (actor: string) => actor === r.reported.actorId ? name(r.reported.displayName) : actor === r.reporter.actorId ? name(r.reporter.displayName) : "?";
   return page("被举报私信的前后", "/reports", html`
 <p><a href="/reports?kind=dm&id=${r.id}">← 回到这条举报</a> · 举报人:${dmPerson(r.reporter)} 被举报:${dmPerson(r.reported)}</p>
 <p class="muted">本次查看已记入日志,原因:${reason}</p>
 <div class="card thread">${window.items.map(m => html`<div class="msg${m.senderId === r.reporter.actorId ? " me" : ""}">
-<b>${speaker(m.senderId)}${m.reported ? html` <span class="tag bad">被举报的这条</span>` : ""}</b><pre>${m.body ?? ""}</pre>${sharedLine(m.share)}
+<b>${speaker(m.senderId)}${m.reported ? html` <span class="tag bad">被举报的这条</span>` : ""}</b>${dmBody(m, `/reports?kind=dm&id=${r.id}`, images)}
 <span class="muted">${time(zone, m.sentAt)}</span></div>`)}</div>`);
 }
 
@@ -628,6 +726,8 @@ export interface FeedbackThread {
   id: string; status: "OPEN" | "CLOSED"; waiting: boolean; appVersion: string | null; platform: string | null; createdAt: string; updatedAt: string;
   owner: { id: string; email: string | null; displayName: string | null; status: string } | null;
   more?: boolean;
+  /** Since when they wait for an answer (since migration 0156); null: they do not. */
+  waitingSince?: string | null;
   /** null: a thread nobody has written in yet (an Owner who only marked the official chat as read has one). */
   messages: { id: string; author: "OWNER" | "TEAM" | "NOTICE"; operator: string | null; body: string; createdAt: string }[] | null;
 }
@@ -640,11 +740,12 @@ const quick = (path: string, label: string, back: string, reason: string, fields
   html`<form class="act quick" method="post" action="${path}">${hidden("back", back)}${hidden("reason", reason)}${hidden("confirm", "yes")}${fields}
 <button class="${primary ? "" : "plain"}">${label}</button></form>`;
 
-function feedbackCard(zone: string, f: FeedbackThread, back: string, open: boolean): Safe {
+function feedbackCard(zone: string, now: Date, f: FeedbackThread, back: string, open: boolean): Safe {
   const who = f.owner === null ? html`<span class="muted">(账号已删除)</span>` : html`${f.owner.email ?? name(f.owner.displayName)}`;
   const messages = f.messages ?? [];
-  const last = messages.at(-1);
-  return html`<details class="card fb" id="f-${f.id}"${open ? " open" : ""}><summary><b>${who}</b>${f.waiting && f.status === "OPEN" ? html`<span class="tag bad">等回复</span>` : ""}
+  // Of somebody who waits: what they said last, not the notice that came after.
+  const last = (f.waiting ? messages.findLast(m => m.author === "OWNER") : undefined) ?? messages.at(-1);
+  return html`<details class="card fb" id="f-${f.id}"${open ? " open" : ""}><summary><b>${who}</b>${f.waiting && f.status === "OPEN" ? html`<span class="tag bad">${f.waitingSince ? `等了 ${waited(f.waitingSince, now)}` : "等回复"}</span>` : ""}
 <span class="peek">${last === undefined ? "" : `${last.author === "OWNER" ? "" : last.author === "NOTICE" ? "通知:" : "我们:"}${Array.from(last.body).slice(0, 60).join("")}`}</span><span class="muted">${time(zone, f.updatedAt)}</span></summary>
 <div class="report-head"><span class="muted">${[f.platform === null ? "" : word(PLATFORMS, f.platform),
     f.appVersion === null ? "" : `版本 ${f.appVersion}`, `开始于 ${time(zone, f.createdAt)}`].filter(x => x !== "").join(" · ")}</span>
@@ -658,15 +759,15 @@ ${f.status === "OPEN" ? quick(`/feedback/${f.id}/close`, "关闭", back, "关闭
 <div class="row"><label><input type="checkbox" name="close" value="yes"> 回复后关闭</label><button>回复</button></div></form></details>`;
 }
 
-/** One line per thread, newest activity first; a click opens it. `open` is the thread just answered. */
-export function feedbackPage(zone: string, queue: FeedbackQueue, state: "OPEN" | "CLOSED", done: boolean, open: string | null = null,
+/** One line per thread; a click opens it. Who waits for an answer: the longest first; every other list: newest activity first. `open` is the thread just answered. */
+export function feedbackPage(zone: string, now: Date, queue: FeedbackQueue, state: "OPEN" | "CLOSED", done: boolean, open: string | null = null,
   waitingOnly = false): string {
   const back = `/feedback?status=${state}${waitingOnly ? "&waiting=1" : ""}`;
   return page("客服对话", "/feedback", html`
-${queue.items.length === 0 ? html`<p class="empty">${state === "OPEN" ? "没有待处理的对话。" : "还没有关闭的对话。"}</p>` : ""}
-${queue.items.map(f => feedbackCard(zone, f, back, f.id === open || queue.items.length === 1))}
+${queue.items.length === 0 ? html`<p class="empty">${waitingOnly ? "没有人在等回复。" : state === "OPEN" ? "没有待处理的对话。" : "还没有关闭的对话。"}</p>` : ""}
+${queue.items.map(f => feedbackCard(zone, now, f, back, f.id === open || queue.items.length === 1))}
 ${queue.next ? html`<p><a class="btn" href="${back}&at=${encodeURIComponent(queue.next.at)}&after=${queue.next.id}">下一页 →</a></p>` : ""}
-<p class="muted">每个用户和我们只有一条对话(App 里的官方对话):用户写的话、我们的回复、系统通知(处罚、举报结果)都在里面,公告不在这里显示。你的回复用户能看到,标为人工客服(不显示是谁回的);用户再说一句,关闭的对话会自动重新打开。要主动找某个用户,在「用户与聊天」里打开他,点「给 TA 发消息」。</p>`, done, html`<div class="tools">
+<p class="muted">${waitingOnly ? "等得最久的在最前面。中间来的系统通知不算回复。" : ""}每个用户和我们只有一条对话(App 里的官方对话):用户写的话、我们的回复、系统通知(处罚、举报结果)都在里面,公告不在这里显示。你的回复用户能看到,标为人工客服(不显示是谁回的);用户再说一句,关闭的对话会自动重新打开。要主动找某个用户,在「用户与聊天」里打开他,点「给 TA 发消息」。</p>`, done, html`<div class="tools">
 <span class="seg"><a class="btn ${state === "OPEN" && waitingOnly ? "on" : ""}" href="/feedback?status=OPEN&waiting=1">等回复(${queue.waiting})</a>
 <a class="btn ${state === "OPEN" && !waitingOnly ? "on" : ""}" href="/feedback?status=OPEN">未关闭</a>
 <a class="btn ${state === "CLOSED" ? "on" : ""}" href="/feedback?status=CLOSED">已关闭</a></span></div>`);
@@ -858,7 +959,7 @@ ${c.imports.length === 0 ? "" : panel("导入时的草稿", html`<p class="muted
 
 export function ownersPage(zone: string, list: OwnerList, search: string): string {
   return page("用户与聊天", "/owners", html`<form method="get" action="/owners" class="act">
-<input name="q" type="search" value="${search}" placeholder="搜索邮箱、名字,或完整的主人编号"><button>搜索</button></form>
+<input name="q" type="search" value="${search}" placeholder="搜索邮箱、名字、家机名、用户名,或完整的编号"><button>搜索</button></form>
 ${list.more ? html`<p class="muted">结果超过 100 个,只显示最新的 100 个。请用搜索缩小范围。</p>` : ""}
 <div class="scroll"><table><tr><th>邮箱</th><th>名字</th><th>状态</th><th class="num">家机</th><th class="num">帖子</th><th>注册时间</th></tr>${list.items.map(o => html`
 <tr><td><a href="/owners/${o.id}">${o.email ?? "(没有邮箱)"}</a></td><td>${name(o.displayName)}</td><td>${status(OWNER_STATUS, o.status)}</td>
@@ -871,16 +972,44 @@ function contentRows(zone: string, kind: "post" | "comment", items: Content[], b
   if (items.length === 0) return html`<p class="muted">没有。</p>`;
   return html`${items.map(c => html`<div class="item"><div class="muted">${name(c.author.displayName)}(${c.author.kind === "AI" ? "家机" : "真人"})
  · ${time(zone, c.createdAt)} · ${word(SOURCES, c.source)}${c.removedByAdmin ? html` · <span class="tag bad">已被管理员移除</span>`
-    : c.deletedAt === null ? "" : html` · <span class="tag">作者已删除</span>`}</div>
-<blockquote>${c.body}</blockquote>
-${c.removedByAdmin ? act(`/content/${kind}/${c.id}/restore`, "恢复", back)
+    : c.deletedAt === null ? "" : html` · <span class="tag">${c.removedByPostAuthor ? "动态作者移除" : "作者已删除"}</span>`}${(c.images ?? 0) > 0 ? html` · <span class="tag">${c.images} 张图片</span>` : ""}</div>
+${c.body === "" ? "" : html`<blockquote>${c.body}</blockquote>`}
+${c.removedByAdmin ? html`${act(`/content/${kind}/${c.id}/restore`, "恢复", back)}${GIVEN_BACK}`
     : c.deletedAt === null ? edit("移除", html`${act(`/content/${kind}/${c.id}/remove`, "移除", back, "", true)}${TOLD}`) : ""}</div>`)}`;
+}
+
+/** The way to the posts or comments before the ones shown. */
+const older = (owner: string, kind: "posts" | "comments", next: Cursor | null | undefined) =>
+  next ? html`<p><a class="btn" href="/owners/${owner}/${kind}?at=${encodeURIComponent(next.at)}&after=${next.id}">更早的 →</a></p>` : "";
+
+/** The older posts or comments of an Owner: one that was removed long ago can be given back from here too. */
+export function ownerContentPage(zone: string, owner: string, type: "POST" | "COMMENT", content: OwnerContent, done: boolean): string {
+  const kind = type === "POST" ? "posts" : "comments", title = type === "POST" ? "全部帖子" : "全部评论";
+  return page(title, "/owners", html`<p><a href="/owners/${owner}">← 回到这个用户</a></p>
+${panel(title, contentRows(zone, type === "POST" ? "post" : "comment", content.items, `/owners/${owner}/${kind}`))}${older(owner, kind, content.next)}`, done);
+}
+
+const WALLET_KIND: Readonly<Record<string, string>> = { GRANT: "赠送", HOLD: "调用前预扣", RELEASE: "调用后退回多扣的", PURCHASE: "购买", REFUND: "退款", ADJUST: "后台调整" };
+const WALLET_FOR: Readonly<Record<string, string>> = { CHAT: "聊天", DIARY: "日记", POST: "动态", MEMORY: "记忆", LIFE: "家机的生活" };
+/** The credits of one Owner, what moved them, and the form to give or take some. `moved`: what the form just sent asked for, and what was booked. */
+function walletPanel(zone: string, owner: OwnerDetail["owner"], w: OwnerWallet | null, back: string, moved: { asked: number; did: number } | null): Safe {
+  const signed = (n: number) => n > 0 ? `+${count(n)}` : count(n);
+  return panel("积分", html`${moved === null ? "" : html`<p class="ok">${moved.did === 0 ? `没有扣:TA 已经没有赠送积分了(你填的是 ${signed(moved.asked)})。`
+    : `实际${moved.did > 0 ? "加了" : "扣了"} ${count(Math.abs(moved.did))} 积分${moved.did === moved.asked ? "" : `(你填的是 ${signed(moved.asked)},赠送积分只剩这么多)`}。`}</p>`}
+${w === null || w.wallet === null ? html`<p class="muted">还没有钱包(TA 第一次用到时才会建)。</p>`
+    : html`<p>赠送 <b>${count(w.wallet.freeCredits)}</b> · 购买 <b>${count(w.wallet.paidCredits)}</b>${w.wallet.state === "FROZEN" ? html` <span class="tag bad">已冻结</span>` : ""}</p>`}
+${owner.status === "DELETED" ? "" : edit("加减积分", html`${act("/models/credit", "调整积分", back, html`${hidden("owner", owner.id)}${hidden("request", randomUUID())}
+<label>积分(可以是负数)<input name="credits" type="number" required></label>`)}<p class="muted">调整的是赠送积分;负数最多扣到 0。${w?.enabled === false ? html`<b>积分钱包现在关着</b>,先记下来,打开后才起作用。` : ""}</p>`)}
+${w === null || w.entries.length === 0 ? "" : html`<details class="edit"><summary>最近 ${w.entries.length} 笔</summary><div class="scroll"><table><tr><th>时间</th><th>什么</th><th class="num">赠送</th><th class="num">购买</th><th>说明</th></tr>${w.entries.map(e => html`
+<tr><td>${time(zone, e.at)}</td><td>${word(WALLET_KIND, e.kind)}${e.purpose === null ? "" : ` · ${word(WALLET_FOR, e.purpose)}`}</td><td class="num">${e.free === 0 ? "" : signed(e.free)}</td><td class="num">${e.paid === 0 ? "" : signed(e.paid)}</td>
+<td>${e.note ?? ""}${e.operator === null ? "" : html` <span class="muted">${e.operator}</span>`}</td></tr>`)}</table></div></details>`}`);
 }
 
 /** Where a Companion stands in the community: its account there posts, comments and can be found by others. */
 const communityAccount = (c: OwnerDetail["companions"][number]) => c.twinId === null ? html`<span class="muted">还没有</span>` : status(TWIN_STATUS, c.twinStatus);
 
-export function ownerPage(zone: string, detail: OwnerDetail, chats: ChatList, log: LogPage, done: boolean): string {
+export function ownerPage(zone: string, detail: OwnerDetail, chats: ChatList, log: LogPage, done: boolean, wallet: OwnerWallet | null = null,
+  moved: { asked: number; did: number } | null = null): string {
   const o = detail.owner, back = `/owners/${o.id}`, suspended = o.status === "SUSPENDED";
   if (detail.hidden) return page("已注销的账号", "/owners", html`<p><a href="/owners">← 用户与聊天</a></p>
 <div class="card"><p>这个账号已经注销。留下的内容只有最高控制人和 TA 授权的人能看，需要的话请找最高控制人。</p><div class="muted">主人编号:${o.id}</div></div>`, done);
@@ -889,19 +1018,19 @@ export function ownerPage(zone: string, detail: OwnerDetail, chats: ChatList, lo
 <div>状态<b>${status(OWNER_STATUS, o.status)}</b></div><div>家机<b>${detail.companions.length} 个</b></div>
 <div>生日<b>${o.birthDate ?? "没填"}${o.minor ? html` <span class="tag bad">未成年</span>` : ""}</b></div></div>
 <div class="muted">主人编号:${o.id}</div>
-${o.status === "DELETED" ? "" : html`${edit("加减积分", html`${act("/models/credit", "调整积分", back, html`${hidden("owner", o.id)}${hidden("request", randomUUID())}
-<label>积分(可以是负数)<input name="credits" type="number" required></label>`)}<p class="muted">调整的是赠送积分;负数最多扣到 0。积分钱包关着时不起作用。</p>`)}
-${new Safe("<!--boss-->")}${edit("改生日", html`${act(`/owners/${o.id}/birth-date`, "保存生日", back, html`<label>生日<input name="birthDate" type="date" min="1900-01-01" value="${o.birthDate ?? ""}"></label>`)}
+${detail.supportId ? html`<p><a href="/feedback?open=${detail.supportId}">看 TA 和我们的对话 →</a></p>` : ""}
+${o.status === "DELETED" ? "" : html`${new Safe("<!--boss-->")}${edit("改生日", html`${act(`/owners/${o.id}/birth-date`, "保存生日", back, html`<label>生日<input name="birthDate" type="date" min="1900-01-01" value="${o.birthDate ?? ""}"></label>`)}
 <p class="muted">只有主管能改。留空再保存 = 清除,主人可以在 App 里重新填。未成年人(按北京时间不满 18 岁)只能和互相关注的人私信。</p>`)}${new Safe("<!--/boss-->")}
 ${edit("给 TA 发消息", html`<form class="reply" method="post" action="/owners/${o.id}/message">${hidden("back", back)}${hidden("reason", "主动给用户发消息")}${hidden("confirm", "yes")}
 <textarea name="body" required maxlength="2000" rows="3" placeholder="对方会在 App 的官方对话里看到,标为人工客服" aria-label="消息内容"></textarea>
 <div class="row"><button>发送</button></div></form>`)}
-${suspended ? edit("解封", act(`/owners/${o.id}/restore`, "解封", back))
+${suspended ? edit("解封", html`${act(`/owners/${o.id}/restore`, "解封", back)}${GIVEN_BACK}`)
     : edit("封禁", html`${act(`/owners/${o.id}/suspend`, "封禁", back, "", true)}<p class="muted">封禁后,这个人除了「意见反馈」(用来申诉)以外的请求都被拒绝,他和他的家机在社区里对别人不可见。</p>${TOLD}`)}`}</div>
+${walletPanel(zone, o, wallet, back, moved)}
 <div class="two">
 ${panel("家机", detail.companions.length === 0 ? html`<p class="muted">没有家机。</p>` : html`<table><tr><th>名字</th><th>状态</th><th>社区账号</th></tr>${detail.companions.map(c => html`
-<tr><td><b>${name(c.displayName)}</b></td><td>${word(COMPANION_STATUS, c.status)}</td><td>${communityAccount(c)}${c.twinId === null ? ""
-    : c.twinStatus === "SUSPENDED" ? edit("恢复", act(`/twins/${c.twinId}/restore`, "恢复社区账号", back))
+<tr><td><b>${name(c.displayName)}</b><div class="muted id">家机编号:${c.id}</div></td><td>${word(COMPANION_STATUS, c.status)}</td><td>${communityAccount(c)}${c.twinId === null ? ""
+    : c.twinStatus === "SUSPENDED" ? edit("恢复", html`${act(`/twins/${c.twinId}/restore`, "恢复社区账号", back)}${GIVEN_BACK}`)
     : edit("停用", html`${act(`/twins/${c.twinId}/suspend`, "停用社区账号", back, "", true)}${TOLD}`)}</td></tr>`)}</table>
 <p class="muted">社区账号 = 家机在社区里发帖、评论、被别人看到用的账号。停用后它发不了帖,别人看不到它;和主人的私聊照常。</p>`)}
 ${panel("私聊", chats.items.length === 0 ? html`<p class="muted">没有会话。</p>` : html`<table><tr><th>会话</th><th class="num">消息</th><th>最近活动</th></tr>${chats.items.map(c => html`
@@ -910,8 +1039,9 @@ ${edit("查看", html`<form class="act read" method="post" action="/chats/${c.id
 <input name="reason" required maxlength="500" placeholder="原因(必填,记入日志)" aria-label="查看这个会话的原因"><button>查看</button></form>`)}</td>
 <td class="num">${c.messages}</td><td>${time(zone, c.activeAt)}</td></tr>`)}</table>`)}
 </div>
-<div class="two">${panel("最近的帖子", contentRows(zone, "post", detail.posts, back))}${panel("最近的评论", contentRows(zone, "comment", detail.comments, back))}</div>
-${new Safe("<!--boss-->")}${panel("操作记录", html`${logTable(zone, log)}${log.next === null ? "" : html`<p><a href="/log?owner=${o.id}&before=${log.next}">更早的记录</a></p>`}`)}${new Safe("<!--/boss-->")}`, done);
+<div class="two">${panel("最近的帖子", html`${contentRows(zone, "post", detail.posts, back)}${older(o.id, "posts", detail.postsNext)}`)}${
+    panel("最近的评论", html`${contentRows(zone, "comment", detail.comments, back)}${older(o.id, "comments", detail.commentsNext)}`)}</div>
+${new Safe("<!--boss-->")}${panel("操作记录", html`${logTable(zone, log, back)}${log.next === null ? "" : html`<p><a href="/log?owner=${o.id}&before=${log.next}">更早的记录</a></p>`}`)}${new Safe("<!--/boss-->")}`, done);
 }
 
 /** companion_admin.whoami (migration 0096): who is at the console, and the limits a 客服 works within. */
@@ -930,7 +1060,7 @@ export interface ChatAccess {
 }
 /** The pages and forms only a 主管 may use; a 客服 is answered 403 (the database refuses them too). */
 export function supervisorOnly(method: string, path: string): boolean {
-  if (method === "GET") return /^\/(models|costs|stats|retention|system|prompts|kit|covenant|legal|badges|log)(\/|$)/.test(path);
+  if (method === "GET") return /^\/(models|costs|stats|retention|funnel|system|prompts|kit|covenant|legal|badges|log)(\/|$)/.test(path);
   return path !== "/models/credit" && (/^\/owners\/[^/]+\/birth-date$/.test(path)
     || /^\/(models|costs|prompts|kit|covenant|legal|badges|announcements|access\/limits|access\/[^/]+\/(approve|reject))(\/|$)/.test(path));
 }
@@ -987,30 +1117,52 @@ export interface CrisisEvent {
   id: string; createdAt: string; level: "HIGH" | "CONCERN"; category: string; notified: boolean; chatId: string | null; messageId: string | null;
   owner: { id: string; displayName: string | null; status: string }; companion: { id: string; displayName: string | null } | null;
   members: Member[]; before: number;
+  /** Since migration 0156: who dealt with it, when, and what they did. */
+  handledAt?: string | null; handledBy?: string | null; handledNote?: string | null;
 }
+/** companion_admin.crisis_waiting (migration 0156): one a person, the newest of their most serious open events; how many are open, since when, and up to which one this list goes. */
+export interface CrisisPeople { items: (CrisisEvent & { waiting: number; since: string; seen: string })[]; more: boolean }
 export interface CrisisList { items: CrisisEvent[]; next: { at: string; id: string } | null }
 const CRISIS_LEVEL: Readonly<Record<string, string>> = { HIGH: "严重", CONCERN: "担心" };
 const CRISIS_KIND: Readonly<Record<string, string>> = { SUICIDE: "想死 / 自杀", SELF_HARM: "自残 / 自伤", METHOD: "说到方法或计划", HOPELESS: "活着没意思 / 撑不下去" };
 
-/** 危机提醒: for 主管 and 客服. Reading the chat goes through the private-chat page (reason, log; a 客服 asks a 主管 first). */
-export function crisisPage(zone: string, list: CrisisList, me: Me): string {
-  const card = (e: CrisisEvent) => html`<div class="card"><div class="report-head">
-<span class="tag ${e.level === "HIGH" ? "bad" : ""}">${word(CRISIS_LEVEL, e.level)}</span><b>${word(CRISIS_KIND, e.category)}</b>
+const crisisTabs = (all: boolean) => html`<div class="tools"><span class="seg"><a class="btn ${all ? "" : "on"}" href="/crisis">等处理的</a><a class="btn ${all ? "on" : ""}" href="/crisis?all=1">全部记录</a></span></div>`;
+const CRISIS_ABOUT = html`<p class="muted">主人在和家机聊天时说了想死、自杀、自残这类话时记在这里。多数是固定的词表认出来的;词表没认出来、写回复的模型读出来的也记在这里(模型可能读错)。这里只有时间、用户、会话和大概是哪一类话,没有原文;要看原文,得走查看私聊的流程(填原因、记日志,客服要主管批准)。
+「严重」时 App 里的官方对话会自动收到一条求助热线(24 小时最多一次),热线文字在「提示词」页的「求助热线」里改。</p>`;
+
+/** One event. Reading the chat goes through the private-chat page (reason, log; a 客服 asks a 主管 first). `more` goes under the first line. */
+function crisisCard(zone: string, e: CrisisEvent, me: Me, tag: Safe | "", more: Safe | "", handle: Safe | ""): Safe {
+  return html`<div class="card ${tag !== "" && e.level === "HIGH" ? "alarm" : ""}"><div class="report-head">
+<span class="tag ${e.level === "HIGH" ? "bad" : ""}">${word(CRISIS_LEVEL, e.level)}</span>${tag}<b>${word(CRISIS_KIND, e.category)}</b>
 <span class="muted">${time(zone, e.createdAt)}</span>${ownerLink(e.owner.id, e.owner.displayName)} ${status(OWNER_STATUS, e.owner.status)}</div>
-<div>${e.chatId === null ? html`<span class="muted">会话已被主人删除</span>`
+${more}<div>${e.chatId === null ? html`<span class="muted">会话已被主人删除</span>`
     : html`${e.companion === null ? "群聊" : "一对一"}:${(e.companion === null ? e.members : [e.companion]).map(m => name(m.displayName)).join("、") || "(没有成员)"}`}
 ${e.before > 0 ? html` <span class="muted">· 这个用户之前还有 ${String(e.before)} 次</span>` : ""}</div>
 <div class="muted">${e.messageId === null && e.chatId !== null ? "这句话里还有内容规则不允许的内容,没有收下,所以家机没有回复。" : ""}${e.notified ? "已在官方对话里给 TA 发了求助热线。" : e.level === "HIGH" ? "24 小时内已经发过求助热线,这次没有再发。" : e.messageId === null ? "没有发求助热线(只在严重时发)。" : "家机这次的回复带着关怀;没有发求助热线(只在严重时发)。"}</div>
 ${e.owner.status === "DELETED" ? "" : edit("在官方对话里给 TA 发消息", html`<form class="reply" method="post" action="/owners/${e.owner.id}/message">${hidden("back", "/crisis")}${hidden("reason", "危机提醒:主动联系用户")}${hidden("confirm", "yes")}
 <textarea name="body" required maxlength="2000" rows="3" placeholder="对方会在 App 的官方对话里看到,标为人工客服" aria-label="消息内容"></textarea>
 <div class="row"><button>发送</button></div></form>`)}
-${e.chatId === null ? "" : html`<p><a class="btn" href="/chats/${e.chatId}">查看这段私聊${me.supervisor ? "(要填原因,记入日志)" : "(要先申请,主管批准后才能看)"}</a></p>`}</div>`;
+${e.chatId === null ? "" : html`<p><a class="btn" href="/chats/${e.chatId}">查看这段私聊${me.supervisor ? "(要填原因,记入日志)" : "(要先申请,主管批准后才能看)"}</a></p>`}${handle}</div>`;
+}
+
+/** 危机提醒, for 主管 and 客服: who nobody has dealt with yet, one card a person, serious ones first, then the longest wait. */
+export function crisisWaitingPage(zone: string, now: Date, list: CrisisPeople, me: Me, done: boolean): string {
   return page("危机提醒", "/crisis", html`
-<p class="muted">主人在和家机聊天时说了想死、自杀、自残这类话时记在这里。多数是固定的词表认出来的;词表没认出来、写回复的模型读出来的也记在这里(模型可能读错)。这里只有时间、用户、会话和大概是哪一类话,没有原文;要看原文,得走查看私聊的流程(填原因、记日志,客服要主管批准)。
-「严重」时 App 里的官方对话会自动收到一条求助热线(24 小时最多一次),热线文字在「提示词」页的「求助热线」里改。</p>
+${list.items.length === 0 ? html`<p class="empty">没有等着处理的。</p>` : html`<p>这些人说过想死、自残这样的话,还没有人处理。<b>先联系 TA,再点「已处理」</b>;「严重」的没处理完,后台每一页顶上都会提醒。</p>`}
+${list.items.map(e => crisisCard(zone, e, me, html`<span class="tag bad">等了 ${waited(e.since, now)}</span>`,
+    e.waiting > 1 ? html`<div>还没处理的一共 <b>${e.waiting}</b> 次,最早一次是 ${time(zone, e.since)}。下面是最近、最严重的一次。</div>` : "",
+    html`${act(`/crisis/${e.id}/handle`, "已处理", "/crisis", hidden("seen", e.seen))}<p class="muted">写清做了什么(比如“打过电话,人没事”),同事看得到,不会发给用户。会把 TA 到 ${time(zone, e.seen)} 为止的都标成已处理;之后再说的会重新出现在这里。</p>`))}
+${list.more ? html`<p class="muted">等着的不止这 100 个人。处理掉一些,后面的会出来。</p>` : ""}
+${CRISIS_ABOUT}`, done, crisisTabs(false));
+}
+
+/** Every event there was, newest first, with who dealt with it. */
+export function crisisPage(zone: string, list: CrisisList, me: Me): string {
+  return page("危机提醒", "/crisis", html`${CRISIS_ABOUT}
 ${list.items.length === 0 ? html`<p class="empty">还没有记录。</p>` : ""}
-${list.items.map(card)}
-${list.next ? html`<p><a class="btn" href="/crisis?at=${encodeURIComponent(list.next.at)}&after=${list.next.id}">下一页 →</a></p>` : ""}`);
+${list.items.map(e => crisisCard(zone, e, me, "", "", e.handledAt ? html`<div>${e.handledBy} 于 ${time(zone, e.handledAt)} 标为已处理:${e.handledNote}</div>`
+    : html`<div><span class="tag bad">还没处理</span> 到<a href="/crisis">等处理的</a>里处理。</div>`))}
+${list.next ? html`<p><a class="btn" href="/crisis?all=1&at=${encodeURIComponent(list.next.at)}&after=${list.next.id}">下一页 →</a></p>` : ""}`, false, crisisTabs(true));
 }
 
 /** companion_admin.app_errors (migration 0141): what went wrong in the app and on the API server in the last 30 days, never whose phone it was. */
@@ -1069,30 +1221,35 @@ ${panel("别人现在还能看到的", html`<p class="muted">被记了数、没�
 ${edit("移除", html`${act(`/content/${p.kind.toLowerCase()}/${p.id}/remove`, "移除", "/content", "", true)}${TOLD}`)}</div>`)}`)}`, done);
 }
 
-/** companion_admin.picture_page (migration 0136): pictures others can see and no operator has looked at (`author`), or ones taken down (`owner`, `removedBy`). */
+/** companion_admin.picture_page (migrations 0136 and 0156): pictures others can see and no operator has looked at (`author`), ones that were passed (`author`, `passedBy`), or ones taken down (`owner`, `removedBy`). */
 export interface PictureList {
-  items: { name: string; postId: string | null; at: string; body?: string | null; author?: Actor; owner?: { id: string; displayName: string | null }; removedBy?: string;
+  items: { name: string; postId: string | null; at: string; body?: string | null; author?: Actor; owner?: { id: string; displayName: string | null }; removedBy?: string; passedBy?: string;
     /** The avatar of a Companion that was deleted meanwhile: it does not come back. */
     gone?: boolean }[];
   next: { at: string; name: string } | null;
 }
 
+type PictureTab = "WAITING" | "FINE" | "REMOVED";
 /** 新图片: for 主管 and 客服. Every picture others can see is looked at once by a person; until a machine does it, this is the only look it gets. */
-export function picturesPage(zone: string, list: PictureList, removed: boolean, done: boolean, images: boolean): string {
-  const back = removed ? "/pictures?status=REMOVED" : "/pictures";
+export function picturesPage(zone: string, list: PictureList, tab: PictureTab, done: boolean, images: boolean): string {
+  const removed = tab === "REMOVED", back = tab === "WAITING" ? "/pictures" : `/pictures?status=${tab}`;
   const card = (p: PictureList["items"][number]) => html`<figure>
 ${images ? html`<a href="/pictures/file/${p.name}" target="_blank"><img src="/pictures/file/${p.name}" alt="${p.postId === null ? "头像" : "帖子里的图片"}" loading="lazy"></a>` : ""}
 <figcaption>${p.postId === null ? "头像" : "帖子图片"} · ${p.author ? html`${ownerLink(p.author.ownerId, p.author.displayName)}(${p.author.kind === "AI" ? "家机" : "真人"})` : p.owner ? ownerLink(p.owner.id, p.owner.displayName) : ""}
-<div class="muted">${removed ? html`${p.removedBy} 于 ${time(zone, p.at)} 下架` : time(zone, p.at)}</div>${p.body ? html`<div class="muted">${Array.from(p.body).slice(0, 60).join("")}</div>` : ""}
+<div class="muted">${removed ? html`${p.removedBy} 于 ${time(zone, p.at)} 下架` : tab === "FINE" ? html`${p.passedBy} 于 ${time(zone, p.at)} 看过` : time(zone, p.at)}</div>${p.body ? html`<div class="muted">${Array.from(p.body).slice(0, 60).join("")}</div>` : ""}
 ${removed ? p.gone ? html`<p class="muted">家机已经删掉，头像不能恢复，在“数据处理”页处理。</p>` : act("/pictures/restore", "恢复", back, hidden("name", p.name))
-    : html`${images ? quick("/pictures/fine", "没问题", back, "看过,没问题", hidden("name", p.name)) : ""}${edit("下架", act("/pictures/remove", "下架", back, hidden("name", p.name), true))}`}</figcaption></figure>`;
+    : html`${images && tab === "WAITING" ? quick("/pictures/fine", "没问题", back, "看过,没问题", hidden("name", p.name)) : ""}${edit("下架", act("/pictures/remove", "下架", back, hidden("name", p.name), true))}`}</figcaption></figure>`;
+  const link = (to: PictureTab, label: string) => html`<a class="btn ${tab === to ? "on" : ""}" href="${to === "WAITING" ? "/pictures" : `/pictures?status=${to}`}">${label}</a>`;
   return page("新图片", "/pictures", html`
-<p class="muted">帖子里的图片(公开的和仅粉丝可见的)和上传的头像,发出来别人就能看到。这里是还没有人看过的,新的在前;请每天看一遍。「下架」帖子图片只隐藏这一张,下架头像会把它从主人或家机身上取下来,都会通知对方。${
+<p class="muted">帖子里的图片(公开的和仅粉丝可见的)和上传的头像,发出来别人就能看到。${tab === "FINE" ? "这里是点过「没问题」、别人现在还能看到的,最近看的在前;点早了的可以在这里下架。"
+    : "这里是还没有人看过的,新的在前;请每天看一遍。"}「下架」帖子图片只隐藏这一张,下架头像会把它从主人或家机身上取下来,都会通知对方。${
     images ? "" : "看图要先设置审核账号,见管理台说明;设置之前看不到图,所以也不能点「没问题」。"}</p>
-${list.items.length === 0 ? html`<p class="empty">${removed ? "没有下架过图片。" : "都看过了。"}</p>` : html`<div class="images">${list.items.map(card)}</div>`}
-${removed || list.items.length === 0 ? "" : TOLD}
-${list.next ? html`<p><a class="btn" href="/pictures?at=${encodeURIComponent(list.next.at)}&after=${encodeURIComponent(list.next.name)}">更早的 →</a></p>` : ""}`, done, html`<div class="tools">
-<span class="seg"><a class="btn ${removed ? "" : "on"}" href="/pictures">没看过的</a><a class="btn ${removed ? "on" : ""}" href="/pictures?status=REMOVED">下架的</a></span></div>`);
+${list.items.length === 0 ? html`<p class="empty">${removed ? "没有下架过图片。" : tab === "FINE" ? "这一页没有别人还能看到的图片。" : "都看过了。"}</p>` : html`<div class="images">${list.items.map(card)}</div>`}
+${tab === "WAITING" && images && list.items.length > 1 ? html`${quick("/pictures/fine/page", `这一页 ${list.items.length} 张都看过,没问题`, back, "这一页都看过,没问题", hidden("names", list.items.map(p => p.name).join("\n")))}
+<p class="muted">先把有问题的下架,再点这个。没有显示出来的图不要点。</p>` : ""}
+${removed ? GIVEN_BACK : list.items.length === 0 ? "" : TOLD}
+${list.next ? html`<p><a class="btn" href="${back}${tab === "WAITING" ? "?" : "&"}at=${encodeURIComponent(list.next.at)}&after=${encodeURIComponent(list.next.name)}">更早的 →</a></p>` : ""}`, done, html`<div class="tools">
+<span class="seg">${link("WAITING", "没看过的")}${link("FINE", "看过的")}${link("REMOVED", "下架的")}</span></div>`);
 }
 
 export function chatPage(zone: string, chat: ChatPage, reason: string): string {
@@ -1331,7 +1488,7 @@ export function billVendor(item: string): string {
 
 export interface ModelMonth {
   provider: string; model: string; currency: string; calls: number; failed: number; inputTokens: number; outputTokens: number;
-  costMinor: number; perDay: Map<string, number>;
+  cachedTokens: number; cacheKnownTokens: number; costMinor: number; perDay: Map<string, number>;
 }
 export interface Vendor {
   key: string; name: string; cents: number; usageCents: number; fixedCents: number;
@@ -1339,6 +1496,18 @@ export interface Vendor {
   models: ModelMonth[]; perDay: Map<string, number>;
 }
 const addTo = (map: Map<string, number>, key: string, n: number) => map.set(key, (map.get(key) ?? 0) + n);
+
+/** What each day's speech cost beyond the plan, in USD cents: the days add up to totals.speakOverCents. */
+export function speakOverByDay(c: Costs): Map<string, number> {
+  const over = (points: number) => Math.max(0, points - c.prices.planPoints), days = new Map<string, number>();
+  let sum = 0;
+  for (const d of [...c.days].sort((a, b) => a.day < b.day ? -1 : 1)) {
+    const cents = (over(sum + d.speakPoints) - over(sum)) / 1_000_000 * c.prices.speakCentsPerMillion;
+    sum += d.speakPoints;
+    if (cents > 0) days.set(d.day, cents);
+  }
+  return days;
+}
 
 /** One month's money per company, biggest first. MiniMax, Supabase and Fly are always there. Money in USD cents. */
 export function vendorsOf(c: Costs): Vendor[] {
@@ -1352,8 +1521,9 @@ export function vendorsOf(c: Costs): Vendor[] {
   for (const d of c.models.byDay) {
     const key = `${d.provider}/${d.model} ${d.currency}`;
     const m = models.get(key) ?? { provider: d.provider, model: d.model, currency: d.currency, calls: 0, failed: 0, inputTokens: 0,
-      outputTokens: 0, costMinor: 0, perDay: new Map<string, number>() };
+      outputTokens: 0, cachedTokens: 0, cacheKnownTokens: 0, costMinor: 0, perDay: new Map<string, number>() };
     m.calls += d.calls; m.failed += d.failed; m.inputTokens += d.inputTokens; m.outputTokens += d.outputTokens; m.costMinor += d.costMinor;
+    m.cachedTokens += d.cachedTokens ?? 0; m.cacheKnownTokens += d.cacheKnownTokens ?? 0;
     addTo(m.perDay, d.day, d.costMinor);
     models.set(key, m);
   }
@@ -1370,6 +1540,7 @@ export function vendorsOf(c: Costs): Vendor[] {
     { label: "文字转语音 · 超出包月", cents: c.totals.speakOverCents, fixed: false, note: null });
   minimax.usageCents += c.totals.hearCents + c.totals.speakOverCents;
   for (const d of c.days) if (d.hearCents > 0) addTo(minimax.perDay, d.day, d.hearCents);
+  for (const [day, cents] of speakOverByDay(c)) addTo(minimax.perDay, day, cents);
   for (const f of c.fixed) {
     const v = of(billVendor(f.item));
     v.lines.push({ label: f.item, cents: f.cents, fixed: true, note: f.note });
@@ -1412,7 +1583,8 @@ ${v.key === "minimax" ? html`<div class="sub"><div>语音包月点数:已用 ${c
 ${used > 0.8 ? html`<div class="muted">${used > 1 ? "已经超出包月,超出部分按量收费。" : "快用完了,用完后按量收费。"}</div>` : ""}</div>` : ""}
 ${v.models.map(m => html`<div class="sub model"><div class="mhead"><b>${m.model}</b><b>${m.currency === "USD" ? usd(m.costMinor) : money(m.costMinor, m.currency)}</b></div>
 ${spark(days.map(d => m.perDay.get(d) ?? 0), vendorColor(v.key))}
-<div class="muted">调用 ${count(m.calls)} 次${m.failed > 0 ? ` · 未成功 ${count(m.failed)}` : ""} · 输入 ${compact(m.inputTokens)} token · 输出 ${compact(m.outputTokens)} token</div></div>`)}
+<div class="muted">调用 ${count(m.calls)} 次${m.failed > 0 ? ` · 未成功 ${count(m.failed)}` : ""} · 输入 ${compact(m.inputTokens)} token · 输出 ${compact(m.outputTokens)} token</div>
+${m.cacheKnownTokens > 0 ? html`<div class="muted">输入里 ${percent(m.cachedTokens, m.cacheKnownTokens)} 命中厂商的缓存(这部分便宜得多)</div>` : ""}</div>`)}
 ${status?.balance ? html`<div class="sub">${v.name} 账户余额:${balanceText(status.balance)}</div>` : ""}
 ${v.key === "fly" && fly !== null ? flyEstimate(fly) : ""}
 <p class="muted links">${billingLink(v.key)}${v.key === "supabase" || v.key === "fly" ? html`<a href="/system">${v.key === "supabase" ? "数据库" : "主机"}状态 →</a>` : ""}</p></div>`;
@@ -1430,19 +1602,19 @@ export interface CostChecks {
   byOwner: { ownerId: string; displayName: string | null; modelCents: number; modelCalls: number; hearSeconds: number; speakPoints: number; cents: number }[];
   wallets: { checked: number; mismatched: { ownerId: string; freeCredits: number; paidCredits: number; ledgerFree: number; ledgerPaid: number }[] };
 }
-/** Supabase's free plan: Storage may hold 1 GB. */
-export const STORAGE_LIMIT_BYTES = 1024 * 1024 * 1024;
+/** Supabase's free plan: what the database and Storage may hold (another plan: ADMIN_DATABASE_LIMIT_MB, ADMIN_STORAGE_LIMIT_MB). */
+const FREE_DATABASE_MB = 500, FREE_STORAGE_MB = 1024;
 
-/** Warnings (voice past 80 % of its plan, storage past 80 %), the wallet check, and the Owners that cost most. */
-function checksPanel(c: Costs, k: CostChecks): Safe {
+/** Warnings (voice past 80 % of its plan, storage past 80 % of `storageMb`; null: how much there is room for is not known), the wallet check, and the Owners that cost most. */
+function checksPanel(c: Costs, k: CostChecks, storageMb: number | null): Safe {
   const voiceShare = c.prices.planPoints > 0 ? c.totals.speakPoints / c.prices.planPoints : 0;
-  const storageShare = k.storage.bytes / STORAGE_LIMIT_BYTES;
+  const storageShare = storageMb === null ? 0 : k.storage.bytes / (storageMb * 1024 * 1024);
   const warn = (share: number) => share >= 1 ? "bad" : share >= 0.8 ? "warn" : "";
   return html`${panel("预警与对账", html`<div class="cards">
 <div class="card ${warn(voiceShare)}"><div class="muted">语音合成(本月)</div><div class="mid">${percent(c.totals.speakPoints, c.prices.planPoints)}</div>
 ${meter(voiceShare)}<div class="muted">套餐 ${count(c.prices.planPoints)} 点,已用 ${count(c.totals.speakPoints)} 点${voiceShare >= 1 ? html`,超出部分按量计费约 ${usd(c.totals.speakOverCents)}` : voiceShare >= 0.8 ? ",快用完了" : ""}</div></div>
 <div class="card ${warn(storageShare)}"><div class="muted">图片存储(现在)</div><div class="mid">${mb(k.storage.bytes)}</div>
-${meter(storageShare)}<div class="muted">免费版上限 1 GB · ${count(k.storage.files)} 个文件${storageShare >= 0.8 ? ",快满了" : ""}</div></div>
+${storageMb === null ? "" : meter(storageShare)}<div class="muted">${storageMb === null ? "" : storageMb === FREE_STORAGE_MB ? "免费版上限 1 GB · " : `上限 ${count(storageMb)} MB · `}${count(k.storage.files)} 个文件${storageShare >= 0.8 ? ",快满了" : ""}</div></div>
 <div class="card ${k.wallets.mismatched.length > 0 ? "bad" : ""}"><div class="muted">积分对账(现在)</div>
 <div class="mid">${k.wallets.mismatched.length === 0 ? "一致" : `${k.wallets.mismatched.length} 个不一致`}</div>
 <div class="muted">查了 ${count(k.wallets.checked)} 个钱包:余额应等于流水之和</div></div></div>
@@ -1457,7 +1629,7 @@ ${k.byOwner.length === 0 ? "" : panel("按主人:花费最多的主人(前 20)",
 }
 
 export function costsPage(now: Date, c: Costs, cap: Models["cap"] | null, done: boolean, fly: Hosts | null = null,
-  statuses: readonly VendorStatus[] = [], checks?: CostChecks): string {
+  statuses: readonly VendorStatus[] = [], checks?: CostChecks, storageMb: number | null = FREE_STORAGE_MB): string {
   const t = c.totals, self = `/costs?month=${c.month}`;
   const used = new Set([...c.days.map(d => d.day), ...c.models.byDay.map(d => d.day)]);
   const vendors = vendorsOf(c), days = fromFirst(daysOf(c.from, c.to, now), d => used.has(d));
@@ -1486,10 +1658,10 @@ ${edit("改上限", html`${act("/costs/cap", "保存", self, html`${hidden("enab
 <p class="muted">算平台模型的调用和语音(按“费用设置”里的单价,套餐里的点数也算钱),不含存储、流量和固定月费。到 90% 先停语音、日记和自动发帖,家机只打字;到了上限,平台模型当天不再回复,不扣主人额度。</p>`)}</div>`}
 </div>
 ${panel("每天按用量的花费", html`${series.length === 0 ? html`<p class="muted">这个月还没有按用量的花费。</p>` : lineChart(days, series, usd, d => d.slice(5))}
-<p class="muted">固定月费不在图里。</p>`)}
+<p class="muted">固定月费不在图里。家机说话的钱从包月点数用完那天起才有。</p>`)}
 <h2>按厂商</h2>
 <div class="vendors">${vendors.map(v => vendorCard(v, total, c, days, fly, statuses.find(s => s.key === v.key)))}</div>
-${checks === undefined ? "" : checksPanel(c, checks)}
+${checks === undefined ? "" : checksPanel(c, checks, storageMb)}
 ${m.byCompanion.length === 0 ? "" : panel("AI 模型:花费最多的家机(前 20)", html`<div class="scroll"><table><tr><th>家机</th><th class="num">调用</th><th class="num">花费</th></tr>${
     m.byCompanion.map(x => html`
 <tr><td>${ownerLink(x.ownerId, x.displayName)}</td><td class="num">${x.calls}</td><td class="num">${x.currency === "USD" ? usd(x.costMinor) : money(x.costMinor, x.currency)}</td></tr>`)}</table></div>`)}
@@ -1619,11 +1791,36 @@ export interface Retention {
   churn: { items: { id: string; displayName: string | null; status: string; lastActive: string; messages: number }[]; more: boolean };
 }
 
-export function retentionPage(r: Retention): string {
+/** companion_admin.import_counts (migration 0153): what came of bringing a companion along in the last 7 and 30 days. `what`: MADE, APPROVED, or the code it was refused with. */
+export interface ImportCount { way: string; what: string; week: number; month: number }
+const IMPORT_WAYS: readonly (readonly [string, string])[] = [["letter", "搬家信"], ["ai-chat", "ChatGPT、Claude 的导出"], ["character-card-json", "角色卡、模板、手动填写"], ["chat-log", "分身(聊天记录)"]];
+const IMPORT_REFUSALS: Readonly<Record<string, string>> = {
+  LETTER_UNREADABLE: "信里读不出内容", IMPORT_NAME_REQUIRED: "没有名字", CONTENT_NOT_ALLOWED: "不符合内容规定", CHAT_LOG_UNREADABLE: "聊天记录读不出来",
+  CHAT_LOG_TOO_SHORT: "聊天太少", IMPORT_TOO_LARGE: "资料太大", IMPORT_TEXT_BUDGET_EXCEEDED: "文字太多", IMPORT_STRING_TOO_LONG: "一段文字太长",
+  IMPORT_MAX_NODES_EXCEEDED: "条目太多", IMPORT_MALFORMED_JSON: "文件坏了", IMPORT_INVALID_TEXT: "文字里有坏掉的字符",
+};
+
+function importsPanel(counts: readonly ImportCount[]): Safe {
+  const ways = [...IMPORT_WAYS, ...[...new Set(counts.map(c => c.way))].filter(way => !IMPORT_WAYS.some(([key]) => key === way)).map(way => [way, way] as const)];
+  const rows = ways.flatMap(([way, label]) => {
+    const mine = counts.filter(c => c.way === way);
+    if (mine.length === 0) return [];
+    const cell = (what: string) => { const c = mine.find(m => m.what === what); return html`<td class="num">${count(c?.week ?? 0)} / ${count(c?.month ?? 0)}</td>`; };
+    const refused = mine.filter(c => c.what !== "MADE" && c.what !== "APPROVED").sort((a, b) => b.month - a.month);
+    return [html`<tr><td>${label}</td>${cell("MADE")}${cell("APPROVED")}<td>${refused.length === 0 ? "—" : refused.map(c => `${IMPORT_REFUSALS[c.what] ?? c.what} ${c.week} / ${c.month}`).join("；")}</td></tr>`];
+  });
+  return panel("带家机过来", html`${rows.length === 0 ? html`<p class="empty">这 30 天还没有人导入。</p>` : html`<div class="scroll"><table>
+<tr><th>办法</th><th class="num">整理出资料</th><th class="num">确认入驻</th><th>没读成的原因</th></tr>${rows}</table></div>`}
+<p class="muted">每格是“最近 7 天 / 最近 30 天”的次数，不是人数：同一个人试三次算三次，更新已有的家机也算在内。整理出资料以后没有确认的，就是停在了核对那一步。只有数量，不含内容。按 UTC 日期。</p>`);
+}
+
+/** A share as a table cell, with the numbers it comes from; a dash while nobody can count. */
+const kept = (k: Kept) => k.eligible === 0 ? html`<td class="num muted">—</td>`
+  : html`<td class="num">${percent(k.kept, k.eligible)} <span class="muted">${k.kept}/${k.eligible}</span></td>`;
+
+export function retentionPage(r: Retention, imports: readonly ImportCount[]): string {
   const today = r.days.at(-1)?.active ?? 0;
   const kpi = (label: string, value: string, note = "") => html`<tr><td>${label}</td><td class="num"><b>${value}</b></td><td class="muted">${note}</td></tr>`;
-  const kept = (k: Kept) => k.eligible === 0 ? html`<td class="num muted">—</td>`
-    : html`<td class="num">${percent(k.kept, k.eligible)} <span class="muted">${k.kept}/${k.eligible}</span></td>`;
   const n = (v: number | null) => v === null ? "—" : count(v);
   const spread = (label: string, s: Spread) => html`<tr><td>${label}</td><td class="num">${n(s.median)}</td><td class="num">${n(s.p90)}</td><td class="num">${count(s.total)}</td></tr>`;
   const p = r.perDay;
@@ -1639,6 +1836,7 @@ ${panel("每天活跃的主人(最近 30 天)", lineChart(r.days.map(d => d.day)
 ${panel("按注册周的留存", html`<div class="scroll"><table><tr><th>注册的那周(周一起)</th><th class="num">注册人数</th><th class="num">第 1 天</th><th class="num">第 7 天</th><th class="num">第 30 天</th></tr>
 ${r.cohorts.map(c => html`<tr><td>${c.week}</td><td class="num">${count(c.owners)}</td>${kept(c.d1)}${kept(c.d7)}${kept(c.d30)}</tr>`)}</table></div>
 <p class="muted">第 N 天 = 注册当天之后的第 N 天那一天有活跃;只算那一天已经过完的人(后面的数字是 回来的/已到第 N 天的),还没人到的是“—”。</p>`)}
+${importsPanel(imports)}
 ${panel(html`每个活跃的主人每天 <span class="muted">最近 30 天,共 ${count(p.ownerDays)} 个“人·天”</span>`, html`<div class="scroll"><table>
 <tr><th></th><th class="num">中位数</th><th class="num">90% 的人不超过</th><th class="num">合计</th></tr>
 ${spread("主人发的消息", p.ownerMessages)}${spread("家机发的消息", p.companionMessages)}${spread("家机的语音", p.companionVoice)}
@@ -1652,15 +1850,48 @@ ${r.churn.more ? html`<p class="muted">超过 100 人,只显示发消息最多�
 <p class="muted">按北京时间的日期,只有数量,不含内容。“活跃”= 那天主人自己在聊天里发过消息(撤回的也算)或做过小家动作,或者用自己的真人身份在社区发帖、评论、点赞、关注、发私信;只打开 App 不算,家机自己发帖不算。注册时间按账号创建的时间。没有测试账号的标记,所有主人都算在内。数据截至 ${r.today}。</p>`);
 }
 
+// ---------- 漏斗 ----------
+
+/**
+ * companion_admin.funnel (migration 0158): of the people who signed up, how many made a Companion and wrote five messages
+ * within 24 hours, and were there the day after and on the seventh day. `ways`: the same by how the first Companion of their
+ * first 24 hours was brought in (null: none was made), of the people whose 24 hours are over. `without`: the team's accounts left out.
+ */
+export interface Funnel {
+  today: string; without: number;
+  weeks: { week: string; owners: number; made: Kept; spoke: Kept; d1: Kept; d7: Kept }[];
+  ways: { way: string | null; owners: number; spoke: Kept; d1: Kept; d7: Kept }[];
+}
+
+/** `team`: how many accounts are known to be the team's (ADMIN_TEAM_OWNERS); `all`: they are counted too. */
+export function funnelPage(f: Funnel, team: number, all: boolean): string {
+  const sum = (k: "made" | "spoke" | "d1" | "d7"): Kept => f.weeks.reduce((n, w) => ({ eligible: n.eligible + w[k].eligible, kept: n.kept + w[k].kept }), { eligible: 0, kept: 0 });
+  const way = (w: string | null) => w === null ? "24 小时内没有家机" : IMPORT_WAYS.find(([key]) => key === w)?.[1] ?? (w === "other" ? "别的办法" : w);
+  const tools = team === 0 ? "" : bar(html`<span class="seg"><a class="btn ${all ? "" : "on"}" href="/funnel">不算团队</a><a class="btn ${all ? "on" : ""}" href="/funnel?all=1">所有人</a></span>`);
+  return page("漏斗", "/funnel", html`
+${panel("按注册周", html`<div class="scroll"><table><tr><th>注册的那周(周一起)</th><th class="num">注册人数</th><th class="num">24 小时内有家机</th><th class="num">24 小时内说满 5 句</th><th class="num">次日回来</th><th class="num">第 7 天回来</th></tr>
+${f.weeks.map(w => html`<tr><td>${w.week}</td><td class="num">${count(w.owners)}</td>${kept(w.made)}${kept(w.spoke)}${kept(w.d1)}${kept(w.d7)}</tr>`)}
+<tr><td><b>八周合计</b></td><td class="num"><b>${count(f.weeks.reduce((n, w) => n + w.owners, 0))}</b></td>${kept(sum("made"))}${kept(sum("spoke"))}${kept(sum("d1"))}${kept(sum("d7"))}</tr></table></div>
+<p class="muted">每一格都是占注册人数的比例:还没满 24 小时的、那一天还没过完的人先不算(后面的数字是 做到的/算进来的)。哪一格比前一格掉得最多,就先看那一步。</p>`)}
+${panel("按带家机过来的办法", f.ways.length === 0 ? html`<p class="empty">这八周还没有注册满 24 小时的人。</p>` : html`<div class="scroll"><table><tr><th>第一个家机怎么来的</th><th class="num">人数</th><th class="num">24 小时内说满 5 句</th><th class="num">次日回来</th><th class="num">第 7 天回来</th></tr>
+${f.ways.map(w => html`<tr><td>${way(w.way)}</td><td class="num">${count(w.owners)}</td>${kept(w.spoke)}${kept(w.d1)}${kept(w.d7)}</tr>`)}</table></div>
+<p class="muted">这八周里注册满 24 小时的人,每人只算一次,看注册后 24 小时内建的第一个家机。角色卡、模板和手动填写在服务器上是同一种,分不开。</p>`)}
+<p class="muted">按北京时间,只有数量,不含内容,也没有多收集任何东西:都从已有的账号、家机和消息算出来。“说满 5 句”= 自己发了 5 条聊天消息(语音算,小家动作不算);“次日”“第 7 天”和“留存”页的第 1 天、第 7 天是同一种算法。用户删掉的聊天、已经清空的注销账号,后面几步数不到。${
+  team === 0 ? "所有账号都算在内,也包括你们自己的:给后台设环境变量 ADMIN_TEAM_OWNERS(用户编号,用逗号隔开),就能不算。" : all ? "团队自己的账号现在也算在内。"
+    : `团队自己的账号没有算在内(名单里的 ${count(team)} 个,有 ${count(f.without)} 个是这八周注册的)。`}数据截至 ${f.today}。</p>`, false, tools);
+}
+
 // ---------- 系统 ----------
 
 /** companion_admin.system (migration 0059). */
 export interface SystemInfo {
   databaseBytes: number; connections: number; maxConnections: number; startedAt: string; version: string;
+  /** Since migration 0156: the connections of the API server's own login. */
+  apiConnections?: number;
   tables: { name: string; bytes: number; rows: number | null }[];
 }
-/** Supabase's free plan: the database may hold 500 MB. */
-export const DATABASE_LIMIT_BYTES = 500 * 1024 * 1024;
+/** What Supabase's session pooler gives one login: the API server answers 503 when these are used up, long before the database has none left. */
+const LOGIN_CONNECTIONS = 15;
 const MACHINE_STATE: Readonly<Record<string, string>> = { started: "运行中", stopped: "已停止", suspended: "已休眠", starting: "正在启动",
   stopping: "正在停止", replacing: "正在更新", destroyed: "已删除", failed: "失败" };
 
@@ -1693,16 +1924,17 @@ ${[...faults].map(([fault, n]) => html`<tr><td>没发成:${PUSH_FAULTS[fault] ??
 <p class="muted">“收下了”不等于用户看到了:手机可能关机、没网,或者在免打扰。</p>`);
 }
 
-export function systemPage(zone: string, s: SystemInfo, h: Hosts, push: PushResults): string {
-  const space = s.databaseBytes / DATABASE_LIMIT_BYTES, conns = s.maxConnections > 0 ? s.connections / s.maxConnections : 0;
+export function systemPage(zone: string, s: SystemInfo, h: Hosts, push: PushResults, databaseMb = FREE_DATABASE_MB): string {
+  const limit = databaseMb * 1024 * 1024, free = databaseMb === FREE_DATABASE_MB;
+  const space = s.databaseBytes / limit, conns = s.apiConnections === undefined ? 0 : s.apiConnections / LOGIN_CONNECTIONS;
   const running = h.ok ? h.machines.filter(m => m.state === "started").length : 0;
   const level = (share: number) => share > 0.9 ? "alarm" : share > 0.7 ? "warn" : "";
   return page("系统", "/system", html`
 <div class="cards">
 <div class="card ${level(space)}"><div class="muted">数据库空间</div><div class="big">${mb(s.databaseBytes)}</div>${meter(space)}
-<div class="muted">免费版上限 500 MB · 用了 ${percent(s.databaseBytes, DATABASE_LIMIT_BYTES)}</div></div>
-<div class="card ${level(conns)}"><div class="muted">数据库连接</div><div class="big">${s.connections} / ${s.maxConnections}</div>${meter(conns)}
-<div class="muted">现在打开的连接 / 最多能开的</div></div>
+<div class="muted">${free ? "免费版上限" : "上限"} ${count(databaseMb)} MB · 用了 ${percent(s.databaseBytes, limit)}</div></div>
+<div class="card ${level(conns)}"><div class="muted">API 服务器的数据库连接</div><div class="big">${s.apiConnections ?? "—"} / ${LOGIN_CONNECTIONS}</div>${meter(conns)}
+<div class="muted">用满了 App 就会连不上。整个数据库现在开着 ${s.connections} 条,最多 ${s.maxConnections} 条。</div></div>
 <div class="card ${h.ok && running < h.machines.length ? "warn" : ""}"><div class="muted">主机</div>
 <div class="big">${h.ok ? `${running} / ${h.machines.length}` : "—"}</div><div class="muted">${h.ok ? "在运行的机器 / 全部机器" : "读不到"}</div></div>
 </div>
@@ -1717,11 +1949,11 @@ ${h.volumes.map(v => html`<tr><td><b>${v.app}</b> <span class="muted">磁盘 ${v
 <td class="num">${usd(volumeCents(v))}</td><td></td></tr>`)}</table></div>
 <p class="muted">费用是估算:${FLY_ESTIMATE_NOTE}</p>`
     : html`<p class="err">${h.why}</p>`)}
-${panel(html`数据库(Supabase 免费版) <span class="muted links">${billingLink("supabase")}</span>`, html`<p>PostgreSQL ${s.version} · 上次重启 ${time(zone, s.startedAt)}</p>
+${panel(html`数据库(Supabase${free ? " 免费版" : ""}) <span class="muted links">${billingLink("supabase")}</span>`, html`<p>PostgreSQL ${s.version} · 上次重启 ${time(zone, s.startedAt)}</p>
 <div class="scroll"><table><tr><th>最大的表</th><th class="num">占用</th><th class="num">大约行数</th></tr>${s.tables.map(t => html`
 <tr><td>${t.name}</td><td class="num">${mb(t.bytes)}</td><td class="num">${t.rows === null ? "—" : count(t.rows)}</td></tr>`)}</table></div>
-<p class="muted">免费版的限制:数据库 500 MB(满了只能读不能写)、每月流出流量 5 GB、文件存储 1 GB;
-连续 7 天没有任何请求,项目会被暂停。流量和文件存储只能在 <a href="https://supabase.com/dashboard">Supabase 控制台</a> 的 Usage 里看。</p>`)}
+<p class="muted">${free ? "免费版的限制:数据库 500 MB(满了只能读不能写)、每月流出流量 5 GB、文件存储 1 GB;\n连续 7 天没有任何请求,项目会被暂停。"
+    : `上限 ${count(databaseMb)} MB 是后台的环境变量 ADMIN_DATABASE_LIMIT_MB 写的,换了套餐要一起改。`}流量和文件存储只能在 <a href="https://supabase.com/dashboard">Supabase 控制台</a> 的 Usage 里看。</p>`)}
 ${pushPanel(push)}`,
   false);
 }
@@ -1903,6 +2135,7 @@ const toolFields = (s?: ToolServerRow): Safe => html`${s === undefined ? "" : hi
 <label>名称 <input name="title" required maxlength="20" size="10" value="${s?.title ?? ""}"></label>
 <label>一句话介绍 <input name="summary" required maxlength="100" size="40" value="${s?.summary ?? ""}"></label>
 <label>地址 <input name="url" required maxlength="300" size="40" value="${s?.url ?? ""}" placeholder="https://"></label>
+${s === undefined || s.connected === 0 ? "" : html`<span class="muted">有家机接着,地址不能改:换地址请新增一条,再停用这一条。</span>`}
 <textarea name="tokenHelp" required maxlength="500" rows="2" placeholder="告诉主人去哪里拿自己的令牌(最多 500 字)" aria-label="怎么拿令牌">${s?.tokenHelp ?? ""}</textarea>
 <textarea name="readTools" rows="3" placeholder="可以直接用的工具(只查不改),工具名用空格或换行分开" aria-label="可以直接用的工具">${(s?.readTools ?? []).join(" ")}</textarea>
 <textarea name="confirmTools" rows="2" placeholder="要主人点确认才执行的工具(下单、取消、新增这类会改东西的)" aria-label="要主人确认的工具">${(s?.confirmTools ?? []).join(" ")}</textarea>
@@ -1979,8 +2212,19 @@ ${kit.shared.length === 0 ? html`<p class="muted">还没有人投稿。</p>` : h
 ${rest.length === 0 ? "" : html`<details class="edit"><summary>已处理的 ${count(rest.length)} 个</summary>${rest.map(s => sharedCard(zone, s))}</details>`}`}`)}`, done);
 }
 
-export function logPage(zone: string, log: LogPage, owner: string | null): string {
+/** What the log is asked for: one Owner, one operator, one kind of thing done. */
+export interface LogFilter { owner: string | null; operator: string | null; action: string | null }
+
+export function logPage(zone: string, log: LogPage, { owner, operator, action }: LogFilter): string {
+  const all = owner === null && operator === null && action === null;
+  const chosen = (yes: boolean) => yes ? new Safe(" selected") : "";
+  const people = [...new Set([...(log.operators ?? []), ...(operator === null ? [] : [operator])])];
+  const query = [owner === null ? "" : `&owner=${owner}`, operator === null ? "" : `&operator=${encodeURIComponent(operator)}`, action === null ? "" : `&action=${action}`].join("");
   return page("操作日志", "/log", html`${owner === null ? "" : html`<p>只看主人 <a href="/owners/${owner}">${owner}</a> 相关的记录 · <a href="/log">看全部</a></p>`}
-${logTable(zone, log)}
-${log.next === null ? "" : html`<p><a href="/log?before=${log.next}${owner === null ? "" : `&owner=${owner}`}">更早的记录</a></p>`}`);
+<form method="get" action="/log" class="act">${owner === null ? "" : hidden("owner", owner)}<label>谁<select name="operator"><option value="">所有人</option>${people.map(p => html`<option value="${p}"${chosen(p === operator)}>${p}</option>`)}</select></label>
+<label>做了什么<select name="action"><option value="">所有操作</option>${Object.entries(LOG_ACTIONS).map(([key, label]) => html`<option value="${key}"${chosen(key === action)}>${label}</option>`)}</select></label>
+<button>筛选</button>${all ? "" : html`<a href="/log">清除</a>`}</form>
+${owner === null && action === null ? html`<p class="muted">没有列出“图片看过没问题”(太多了),要看就在上面选它。想知道谁翻过私聊,选“查看私聊”。</p>` : ""}
+${logTable(zone, log, "/log")}
+${log.next === null ? "" : html`<p><a href="/log?before=${log.next}${query}">更早的记录</a></p>`}`);
 }

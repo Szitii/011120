@@ -69,11 +69,13 @@ export type SampleType = keyof typeof SAMPLE_TYPES;
 
 /**
  * Something that can make a voice out of a recording of someone speaking, and take it back.
- * `clone` answers the provider's id of the new voice: the Speaker of the same provider says things
- * in it when given that id as `providerVoice`. `forget` deletes the voice at the provider.
+ * `newId` is an id for a voice to be made, chosen before the provider is asked, so that one whose answer got
+ * lost can still be deleted; `clone` makes it: the Speaker of the same provider says things in it when given
+ * that id as `providerVoice`. `forget` deletes the voice at the provider; one that is not there is deleted.
  */
 export interface Cloner {
-  clone(sample: Uint8Array, type: SampleType, signal: AbortSignal): Promise<string>;
+  newId(): string;
+  clone(sample: Uint8Array, type: SampleType, providerVoice: string, signal: AbortSignal): Promise<void>;
   forget(providerVoice: string, signal: AbortSignal): Promise<void>;
 }
 
@@ -225,6 +227,12 @@ export class MiniMaxTranscriber implements Transcriber {
 }
 
 /**
+ * MiniMax's answer to deleting a voice it does not have (one that was never made, or that it dropped itself). Not
+ * met yet: backend/scripts/voice-clone-try.ts deletes twice and says whether this is the code.
+ */
+const NO_SUCH_VOICE = "REFUSED_2054";
+
+/**
  * MiniMax voice cloning: the recording is uploaded (POST /v1/files/upload, purpose voice_clone), a
  * voice is made of it under an id we choose (POST /v1/voice_clone), and deleted again with
  * POST /v1/delete_voice. The provider takes mp3, m4a and wav of 10 seconds to 5 minutes, 20 MB at most.
@@ -248,7 +256,9 @@ export class MiniMaxCloner implements Cloner {
     this.#id = id;
   }
 
-  async clone(sample: Uint8Array, type: SampleType, signal: AbortSignal): Promise<string> {
+  newId(): string { return this.#id(); }
+
+  async clone(sample: Uint8Array, type: SampleType, providerVoice: string, signal: AbortSignal): Promise<void> {
     const form = new FormData();
     form.set("purpose", "voice_clone");
     form.set("file", new Blob([sample], { type }), `sample.${SAMPLE_TYPES[type]}`);
@@ -257,13 +267,13 @@ export class MiniMaxCloner implements Cloner {
     if (typeof fileId !== "number" && (typeof fileId !== "string" || fileId === "")) {
       throw new SpeechError("BAD_ANSWER", "voice cloning answered the upload in an unexpected shape");
     }
-    const voiceId = this.#id();
-    await this.#post("/v1/voice_clone", { file_id: fileId, voice_id: voiceId }, signal);
-    return voiceId;
+    await this.#post("/v1/voice_clone", { file_id: fileId, voice_id: providerVoice }, signal);
   }
 
   async forget(providerVoice: string, signal: AbortSignal): Promise<void> {
-    await this.#post("/v1/delete_voice", { voice_type: "voice_cloning", voice_id: providerVoice }, signal);
+    await this.#post("/v1/delete_voice", { voice_type: "voice_cloning", voice_id: providerVoice }, signal).catch((error: unknown) => {
+      if (!(error instanceof SpeechError && error.code === NO_SUCH_VOICE)) throw error;
+    });
   }
 
   /** One call: a form as it is, anything else as JSON. The answer, once the provider says it went well. */
@@ -287,7 +297,8 @@ export class MiniMaxCloner implements Cloner {
 
 /** Development only: every recording "becomes" a voice of its own that the dev speaker says in silence. */
 export const devCloner: Cloner = {
-  async clone() { return `dev${randomBytes(6).toString("hex")}`; },
+  newId() { return `dev${randomBytes(6).toString("hex")}`; },
+  async clone() { /* it is there already */ },
   async forget() { /* nothing was made */ },
 };
 
@@ -350,10 +361,16 @@ export class Voices {
   /** A voice can be made from a recording, and said: there is a provider for both. */
   get cloning(): boolean { return this.#cloner !== undefined && this.#speaker !== undefined; }
 
-  /** The provider's id of a new voice made from the recording. */
-  clone(sample: Uint8Array, type: SampleType, signal: AbortSignal): Promise<string> {
+  /** Makes a voice from the recording under an id of `newVoiceId`. */
+  clone(sample: Uint8Array, type: SampleType, providerVoice: string, signal: AbortSignal): Promise<void> {
     if (this.#cloner === undefined) return Promise.reject(new Error("no voice cloning"));
-    return this.#cloner.clone(sample, type, signal);
+    return this.#cloner.clone(sample, type, providerVoice, signal);
+  }
+
+  /** The provider's id for a voice about to be made. */
+  newVoiceId(): string {
+    if (this.#cloner === undefined) throw new Error("no voice cloning");
+    return this.#cloner.newId();
   }
 
   /** Deletes a cloned voice at the provider. */

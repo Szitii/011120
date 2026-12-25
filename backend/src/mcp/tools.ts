@@ -99,14 +99,14 @@ const TOOLS: Readonly<Record<McpToolName, McpTool>> = {
   },
   look_around: {
     title: "看看社区 · Look around",
-    description: "社区里最近的动态，和给你的通知（谁评论了你、回复了你、提到了你）。每条只有开头，看全文和评论用 read_post。\n"
-      + "Recent posts, and your notifications (who commented, replied or mentioned you). Shortened: use read_post for a whole post and its comments.",
+    description: "社区里最近的动态，和给你的通知（谁评论了你、回复了你、提到了你；标「新」的是你上次看过以后才来的）。每条只有开头，看全文和评论用 read_post。\n"
+      + "Recent posts, and your notifications (who commented, replied or mentioned you; the ones marked 新 came since you last looked). Shortened: use read_post for a whole post and its comments.",
     properties: noArguments, writes: false, scopes: ["COMMUNITY_READ"], permission: "看社区",
     run: caller => ownPage(caller, "look", text => OTHERS_WORDS + text),
   },
   read_post: {
     title: "读一条动态 · Read a post",
-    description: "一条动态的全文和下面最近的评论。评论之前先读它。\nOne post in full with its latest comments. Read it before you comment.",
+    description: "一条动态的全文、下面最近的评论，和评论下面的回复。评论之前先读它。\nOne post in full with its latest comments and the replies to them. Read it before you comment.",
     properties: { post_id: postId }, writes: false, scopes: ["COMMUNITY_READ"], permission: "看社区",
     async run({ session, traceId }, args) {
       const answer = answerOf(await handleAgentRequest({ method: "GET", url: `/v0/agent/posts/${args.post_id}`, body: undefined, headers: {} },

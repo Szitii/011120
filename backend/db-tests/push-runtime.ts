@@ -87,8 +87,12 @@ try {
   assert.deepEqual((await phones(A.owner)).map(p => [p.messages, p.community, p.companion]), [[true, false, true]], "a preference left out keeps its value");
   assert.deepEqual([(await register(0, "phone-a-0001", { platform: "ios", token: "not-a-token" })).data, (await register(0, "phone-a-0001", { platform: "web", token: token("x") })).data,
     (await register(0, "bad id", { platform: "ios", token: token("x") })).data], [{ code: "INVALID_PUSH_TOKEN" }, { code: "INVALID_PUSH_DEVICE" }, { code: "INVALID_PUSH_DEVICE" }]);
-  assert.equal((await call(1, "push-devices/phone-a-0001", "DELETE")).status, 204, "someone else removing it is nothing");
+  assert.equal((await call(1, "push-devices/phone-a-0002", "DELETE")).status, 204, "a phone nobody registered is nothing");
   assert.equal((await phones(A.owner)).length, 1);
+  // A signed out without a network; the App says so later, when B is signed in on this phone.
+  assert.equal((await call(1, "push-devices/phone-a-0001", "DELETE")).status, 204);
+  assert.deepEqual(await phones(A.owner), [], "the phone lets go of whoever registered it");
+  await register(0, "phone-a-0001", { platform: "ios", token: token("a1") });
   assert.equal((await call(0, "push-devices/phone-a-0001", "DELETE")).status, 204);
   assert.equal((await call(0, "push-devices/phone-a-0001", "DELETE")).status, 204, "and again");
   assert.deepEqual(await phones(A.owner), []);
@@ -209,6 +213,69 @@ try {
   assert.ok(page.items[0]!.companionId === A.companion && page.items[0]!.status === "SENT");
   assert.deepEqual(await outbox(), []);
   passed("its own messages and reminders are notified, group chats are not, and a broken outbox costs no reply");
+
+  // ---- a chat muted on one phone: nothing there but reminders; the Owner's other phone still rings ----
+  const mutedOn = async (phone: string) => (await pool.query("select muted_chats from companion_private.push_devices where installation_id = $1", [phone])).rows[0].muted_chats as string[];
+  await register(0, "phone-a-0003", { platform: "android", token: token("a3") });
+  assert.equal((await register(0, "phone-a-0001", { platform: "ios", token: token("a1"), mutedChats: [chat.id.toUpperCase()] })).status, 204);
+  await register(0, "phone-a-0001", { platform: "ios", token: token("a1") });
+  assert.deepEqual([await mutedOn("phone-a-0001"), await mutedOn("phone-a-0003")], [[chat.id], []], "an app that does not send the list keeps what is stored");
+  const heard = async () => { await dueNow(); const jobs = await claim(); await empty(); return jobs.map(job => [(job.data as { kind: string }).kind, job.devices.map(d => d.token)]); };
+  await ownerSays(chat.id, "这个会话设了免打扰");
+  assert.deepEqual(await heard(), [["REPLY", [token("a3")]]]);
+  await ownTurn(chat.id, "REMINDER");
+  assert.deepEqual(await heard(), [["REMINDER", [token("a1"), token("a3")]]], "what was asked for comes all the same");
+  const conversation = randomUUID();
+  const dm = () => pool.query(`insert into companion_private.push_outbox(owner_id, category, title, body, data, due_at, expires_at)
+    values ($1, 'MESSAGE', '小光', '给你发了一条私信', $2, now(), now() + interval '1 hour')`, [A.owner, { kind: "DM", conversationId: conversation, messageId: randomUUID() }]);
+  await dm();
+  assert.deepEqual(await heard(), [["DM", [token("a1"), token("a3")]]]);
+  await register(0, "phone-a-0001", { platform: "ios", token: token("a1"), mutedChats: [conversation] });
+  await dm();
+  assert.deepEqual(await heard(), [["DM", [token("a3")]]], "a private conversation too");
+  await ownerSays(chat.id, "又打开了");
+  assert.deepEqual(await heard(), [["REPLY", [token("a1"), token("a3")]]], "the list replaces the one before");
+  await register(0, "phone-a-0001", { platform: "ios", token: token("a1"), mutedChats: [] });
+  assert.deepEqual([await mutedOn("phone-a-0001"), (await register(0, "phone-a-0001", { platform: "ios", token: token("a1"), mutedChats: ["x"] })).data], [[], { code: "INVALID_PUSH_DEVICE" }]);
+  passed("a chat or private conversation muted on a phone is not notified there, except for reminders");
+
+  // ---- a sign-in ended somewhere else (the password was changed): that phone, perhaps lost, is sent nothing more ----
+  const signIn = (await pool.query("insert into auth.sessions(user_id) values ($1) returning id", [A.subject])).rows[0].id as string;
+  await pool.query("update companion_private.push_devices set session_id = $1 where installation_id = 'phone-a-0003'", [signIn]);
+  await dm();
+  assert.deepEqual(await heard(), [["DM", [token("a1"), token("a3")]]], "while it stands");
+  await pool.query("delete from auth.sessions where id = $1", [signIn]);
+  await dm();
+  assert.deepEqual(await heard(), [["DM", [token("a1")]]], "the phone that named no sign-in is still told");
+  await call(0, "push-devices/phone-a-0003", "DELETE");
+  passed("a phone whose sign-in was ended elsewhere gets no more notifications");
+
+  // ---- 官方对话: the team answers, the system writes ----
+  const thread = (await pool.query("insert into companion_private.feedback(owner_id) values ($1) on conflict (owner_id) do update set updated_at = now() returning id", [A.owner])).rows[0].id as string;
+  const writes = (author: "OWNER" | "TEAM" | "NOTICE") => pool.query(`insert into companion_private.feedback_messages(feedback_id, author, operator, body)
+    values ($1, $2, case when $2 <> 'OWNER' then 'x' end, '不该出现在锁屏上的话')`, [thread, author]);
+  for (const author of ["OWNER", "TEAM", "NOTICE"] as const) await writes(author);
+  assert.deepEqual((await outbox()).map(q => [q.owner_id, q.category, q.title, q.body, q.data, q.life]).sort((x, y) => String(x[3]).localeCompare(String(y[3]), "zh")),
+    [["客服回复了你", 86395], ["有一条系统通知", 86395]].sort((x, y) => String(x[0]).localeCompare(String(y[0]), "zh")).map(([says, life]) => [A.owner, "MESSAGE", "官方对话", says, { kind: "SUPPORT" }, life]),
+    "one each, never the words, for a day; the Owner's own message none");
+  assert.deepEqual((await heard()).map(job => job[1]), [[token("a1")], [token("a1")]]);
+  await writes("TEAM");
+  assert.equal((await call(0, "support/read", "PUT", {})).status, 200);
+  assert.deepEqual([await heard(), await outbox()], [[], []], "read in the app before it was sent");
+  await pool.query("alter table companion_private.push_outbox add constraint push_outbox_broken check (false) not valid");
+  await writes("TEAM");
+  await pool.query("alter table companion_private.push_outbox drop constraint push_outbox_broken");
+  await setFeature("PUSH", false);
+  await writes("TEAM");
+  assert.deepEqual([(await pool.query("select count(*)::int as n from companion_private.feedback_messages where feedback_id = $1 and author = 'TEAM'", [thread])).rows[0].n, await outbox()], [4, []],
+    "an answer is never lost for its notification; none is queued while the switch is off");
+  await setFeature("PUSH", true);
+  await register(0, "phone-a-0001", { platform: "ios", token: token("a1"), preferences: { messages: false } });
+  await writes("TEAM");
+  assert.deepEqual(await outbox(), [], "no phone wants messages");
+  await register(0, "phone-a-0001", { platform: "ios", token: token("a1"), preferences: { messages: true } });
+  await pool.query("delete from companion_private.feedback where id = $1", [thread]);
+  passed("an answer from the team or a system notice is notified without its words, unless it was read by then");
 
   // ---- the sender: Expo takes them, and a phone Expo no longer knows is forgotten ----
   await register(0, "phone-a-0002", { platform: "android", token: token("a2-gone") });

@@ -27,7 +27,7 @@ fs.writeFileSync(${JSON.stringify(seen)}, JSON.stringify(all));
 console.log(all.length === 1 ? ${JSON.stringify(LEAK)} : "晚安\\n" + ${JSON.stringify(LEAK)});
 `);
   chmodSync(program, 0o755);
-  const jobs = [{ id: "job", claimId: "claim-1", chatId: "chat", body: "睡了吗" }, { id: "job", claimId: "claim-2", chatId: "chat", body: "睡了吗" }];
+  const jobs = [{ id: "job", claimId: "claim-1", chatId: "chat", body: "睡了吗" }];
   const wrong: string[] = [];
   let answered: (body: unknown) => void = () => undefined;
   const reply = new Promise<unknown>(resolve => { answered = resolve; });
@@ -50,7 +50,7 @@ console.log(all.length === 1 ? ${JSON.stringify(LEAK)} : "晚安\\n" + ${JSON.st
   const closed = new Promise(resolve => connector.once("close", resolve));
   try {
     const sent = await Promise.race([reply, closed.then(() => { throw new Error(`the connector stopped: ${said}`); })]);
-    assert.deepEqual(sent, { id: "job", claimId: "claim-2", body: "晚安" }, "an answer that is only a tool call is not sent; the next claim is answered");
+    assert.deepEqual(sent, { id: "job", claimId: "claim-1", body: "晚安" }, "an answer that is only a tool call is not sent: the program is run once more");
     const given = JSON.parse(readFileSync(seen, "utf8")) as { message: string; session: string; env: string }[];
     assert.deepEqual(given.map(one => one.message.includes("睡了吗")), [true, true]);
     assert.ok(given.every(one => one.session.includes("chat") && !one.env.includes(KEY)), "the program never gets the key");

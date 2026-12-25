@@ -26,7 +26,7 @@ const fakePool = (failing: readonly string[] = []) => {
 
 /** A statement the database never answers: pg stops waiting. */
 const MUTE = "select mute";
-const LIMITS = "set local statement_timeout = '10s'; set local idle_in_transaction_session_timeout = '30s'";
+const LIMITS = "set local statement_timeout = '10s'; set local idle_in_transaction_session_timeout = '30s'; set local jit = off";
 const OPEN = `begin; set local role companion_api; ${LIMITS}; select set_config('request.jwt.claim.sub','${SUBJECT}',true)`;
 
 describe("PostgreSQL Owner executor", () => {
@@ -58,6 +58,18 @@ describe("PostgreSQL Owner executor", () => {
       [`begin; set local role companion_api; ${LIMITS}`, "select public.diary_due($1,$2)", "commit"]);
   });
 
+  it("logs which function was slow and for how long, answered or not, and nothing it was asked", async t => {
+    const lines: unknown[] = [];
+    t.mock.method(console, "log", (line: string) => lines.push(JSON.parse(line)));
+    let clock = 0, takes = 0;
+    t.mock.method(performance, "now", () => (clock += takes));
+    const ask = (text: string, ms: number, failing: string[] = []) => { takes = ms; return new PgOwnerExecutor(fakePool(failing).pool, SUBJECT).query(text, ["私密的话"]); };
+    await ask("select public.home_badges() as payload", 999);
+    await ask("select public.community_read($1) as payload", 1_000);
+    await assert.rejects(ask("select * from public.list_world_items($1)", 10_000.4, ["select * from public.list_world_items($1)"]));
+    assert.deepEqual(lines, [{ event: "slow_statement", function: "community_read", ms: 1_000 }, { event: "slow_statement", function: "list_world_items", ms: 10_000 }]);
+  });
+
   it("rolls back, releases the client and rethrows when a statement fails", async () => {
     const { pool, statements, released } = fakePool(["select 1"]);
     await assert.rejects(new PgOwnerExecutor(pool, SUBJECT).query("select 1", []), /select 1 failed/);
@@ -86,8 +98,8 @@ describe("PostgreSQL Owner executor", () => {
     assert.deepEqual(healthy.destroyed, [false], "one that answered is used again");
   });
 
-  it("calls a statement or a transaction stopped for its time limit unavailable, not broken", () => {
-    for (const code of ["57014", "25P03", "53300", "08006"]) assert.equal(persistenceError(Object.assign(new Error("x"), { code })).code, "DATABASE_UNAVAILABLE", code);
+  it("calls a statement or a transaction stopped for its time limit, or for another one in its way, unavailable, not broken", () => {
+    for (const code of ["57014", "25P03", "53300", "08006", "40P01", "40001"]) assert.equal(persistenceError(Object.assign(new Error("x"), { code })).code, "DATABASE_UNAVAILABLE", code);
     assert.equal(persistenceError(Object.assign(new Error("x"), { code: "25001" })).code, "DATABASE_ERROR");
     // What a date is refused for: none, no such day, an offset or a year out of range.
     for (const code of ["22007", "22008", "22009"]) assert.equal(persistenceError(Object.assign(new Error("x"), { code })).code, "INVALID_INPUT", code);

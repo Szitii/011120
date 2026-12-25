@@ -165,7 +165,7 @@ it("has the picture-reading model describe a picture, and hands the pictures the
   assert.match(requests[0]![1].user, /发图的人同时说了：「我家的猫」/);
   const { inputTokens, ...booked } = reserved[0]!;
   assert.deepEqual(booked, { replyId: "reply", claimId: "claim", purpose: "REPLY", traceId: "reply", provider: "other", model: "other-vision",
-    pricingVersion: "chat-pricing/2", outputTokens: 400, costMinor: 1, step: "see:11111111-1111-4111-8111-111111111111" },
+    pricingVersion: "chat-pricing/3", outputTokens: 400, costMinor: 1, step: "see:11111111-1111-4111-8111-111111111111" },
   "booked with the turn it is looked at for, as an entry of its own: the reply and each other picture have theirs");
   assert.ok(inputTokens >= 1024 && inputTokens < 1024 + 600, "a picture is booked as the most it can be billed, with the words");
   answer = { text: "", refused: true };
@@ -201,6 +201,36 @@ it("has the picture-reading model describe a picture, and hands the pictures the
   assert.deepEqual(await connected.see(job, { port, signal }), { description: "好香" });
   assert.equal(requests[0]![0], "other-vision");
   assert.deepEqual(await new ConnectedChatModel(undefined, new SecretBox(Buffer.alloc(32, 7))).see(job, { port, signal }), { failed: "UNAVAILABLE" });
+});
+
+it("has several pictures described in one call, and one by one when it is not clear which line is which", async () => {
+  const requests: ModelRequest[] = [];
+  let say = "1. 一只橘猫\n2、一碗面\n第3张：下雨的街";
+  const call: CallModel = async (_model, request) => { requests.push(request); return { text: say, inputTokens: 3000, outputTokens: 60, refused: say === "", cutOff: false }; };
+  const platform = new PlatformChatModel(new ChatCatalog(file, keys), call);
+  const job = (path: string, words: string): SeeJob => ({ replyId: "reply", claimId: "claim", path, said: words, picture: pic(jpeg, "image/jpeg") });
+  const jobs = [job(one, "我家的猫"), job(two, "我家的猫"), job(three, "[图片]")] as const;
+  const { port, reserved } = bookingPort();
+  assert.deepEqual(await platform.seeAll(jobs, { port, signal }), { descriptions: ["一只橘猫", "一碗面", "下雨的街"] });
+  assert.deepEqual([requests.length, requests[0]!.images!.length, requests[0]!.maxTokens, reserved[0]!.step, reserved[0]!.inputTokens > 3 * 1024], [1, 3, 1200, "see:all", true], "one booking for all");
+  assert.match(requests[0]!.system, /正好 3 行/);
+  assert.equal(requests[0]!.user, "发第 1 张时，发图的人同时说了：「我家的猫」。描述时照顾到这句话问到的地方。\n请描述附上的这 3 张图片。");
+  for (say of ["1. 猫\n2. 面", "1. 猫\n3. 街\n2. 面", "一只猫、一碗面和一条街", ""]) assert.deepEqual(await platform.seeAll(jobs, { port, signal }), { descriptions: null }, say);
+
+  const run = async (seeAll: ChatModel["seeAll"] & object, history: Line[]) => {
+    const kept: [string, string | null][] = [], alone: string[] = [], queue = [turn(history)];
+    const port = { claim: async () => queue.shift() ?? null, finish: async () => true, memoryBegin: async () => ({ status: "OFF" }),
+      imageSeen: async (path: string, description: string | null) => { kept.push([path, description]); return { noted: true }; } } as unknown as ChatPort;
+    const model: ChatModel = { reply: async () => ({ messages: ["好"] }), seeAll, see: async given => { alone.push(given.path); return given.path === two ? { refused: true } : { description: "单看" }; } };
+    await new ChatReplies(model).drain(chatId, port, async () => pic(jpeg, "image/jpeg"));
+    return { kept, alone };
+  };
+  const both = () => [said("看", [image(one), image(two)])];
+  assert.deepEqual(await run(async () => ({ descriptions: ["猫", "面 password: hunter2hunter2"] }), both()), { kept: [[one, "猫"], [two, "面 [REDACTED_CREDENTIAL]"]], alone: [] });
+  for (const unclear of [async () => ({ descriptions: null }), async () => { throw new ProviderError("p", 400); }]) {
+    assert.deepEqual(await run(unclear, both()), { kept: [[one, "单看"], [two, null]], alone: [one, two] }, "so the one that is refused is found, and the other is not lost with it");
+  }
+  assert.deepEqual((await run(async () => { throw new Error("not for one"); }, [said("看", [image(one)])])).alone, [one], "a single picture is asked for as ever");
 });
 
 /** What a turn's looking did: the calls to the picture-reading model, what was kept, what the reply model got. */
@@ -256,6 +286,7 @@ it("looks at the pictures nobody has described yet when the Companion's turn com
   ] as const) {
     const failed = await looked([said("看", [image(one)])], options as Parameters<typeof looked>[1]);
     assert.deepEqual([failed.kept, failed.images[0]!.description, failed.images[0]!.tries, "seen" in failed.trace], [[[one, null]], null, 1, false], why);
+    assert.deepEqual(failed.attached, [], "and it is not put before the reply model, whose answer would fail for it");
   }
   // What is not: nobody to describe it now, no budget, the provider or Storage failing, the turn having moved on, no way
   // to fetch it. The picture waits for another turn.
@@ -267,13 +298,14 @@ it("looks at the pictures nobody has described yet when the Companion's turn com
   ] as const) {
     const waiting = await looked([said("看", [image(one)])], options as Parameters<typeof looked>[1]);
     assert.deepEqual([waiting.kept, waiting.images[0]!.tries], [[], 0], why);
+    assert.equal(waiting.attached.length, ["a turn no request started", "Storage cannot be reached now"].includes(why) ? 0 : 1, "nothing is known against it");
   }
   const slow = await looked([said("看", [image(one), image(two)])], { lookMs: 20,
     see: job => new Promise(resolve => { setTimeout(() => resolve({ description: `慢${job.picture.mime}` }), 60); }) });
   assert.deepEqual([slow.kept, slow.seen.length], [[[one, "慢image/jpeg"]], 1], "past the time for looking, the rest waits for the next turn");
   // Two tries are all a picture gets; a Companion's own messages never have pictures looked at.
   const given = await looked([said("看", [image(one, null, 2)]), said("我也发一张", [image(two)], companion)]);
-  assert.deepEqual([given.seen, given.kept, given.attached], [[], [], [one]]);
+  assert.deepEqual([given.seen, given.kept, given.attached], [[], [], []]);
   // A description with a credential in it is kept masked.
   const masked = await looked([said("看", [image(one)])], { see: async () => ({ description: "一张便签，写着 password: hunter2hunter2" }) });
   assert.deepEqual(masked.kept, [[one, "一张便签，写着 [REDACTED_CREDENTIAL]"]]);

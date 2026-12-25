@@ -44,6 +44,14 @@ it("computes the four pillars of a birth moment, and says only facts", () => {
     "说明：按所给的时间（当作北京时间）排，没有做真太阳时校正；年柱以立春、月柱以节的交接时刻为界；23 点以后出生按晚子时算：日柱还是当天的，时柱用次日的子时。",
   ].join("\n"));
 
+  // The summers of 1986 to 1991, when the clocks were an hour ahead: the chart as asked for, and what it is by standard time.
+  const summer = (hour: number, minute: number, month = 7, year = 1988) => { const text = baziChart(born(year, month, 15, hour, { minute, gender: "female" }), now); return [line(text, "四柱：").slice(3), line(text, "夏令时：")]; };
+  assert.deepEqual(summer(9, 20)[0], "戊辰 己未 辛未 癸巳");
+  assert.match(summer(9, 20)[1]!, /标准时间就是 1988-07-15 08:20，四柱是 戊辰 己未 辛未 壬辰。先问清楚/);
+  assert.match(summer(10, 20)[1]!, /标准时间就是 1988-07-15 09:20，四柱不变。$/);
+  assert.match(summer(0, 30)[1]!, /标准时间就是 1988-07-14 23:30，四柱是 戊辰 己未 庚午 戊子。/, "past midnight it is the day before");
+  assert.deepEqual([summer(9, 20, 1)[1], summer(9, 20, 7, 1985)[1], summer(9, 20, 7, 1992)[1], line(baziChart(born(1988, 7, 15), now), "夏令时：")], ["", "", "", ""], "not in winter, not before or after, not without an hour");
+
   // The year pillar changes at 立春 (2024: 4 February, 16:27), not on 1 January and not at the lunar new year (10 February).
   assert.deepEqual([pillars(born(2024, 1, 1, 12)), pillars(born(2024, 2, 4, 16)), pillars(born(2024, 2, 4, 17)), pillars(born(2024, 2, 10, 12))],
     ["癸卯 甲子 甲子 庚午", "癸卯 乙丑 戊戌 庚申", "甲辰 丙寅 戊戌 辛酉", "甲辰 丙寅 甲辰 庚午"]);
