@@ -4,7 +4,8 @@ import { it } from "node:test";
 import { appErrorReport, maskPrivate } from "../src/errors/report.ts";
 import { ServerFaults } from "../src/errors/faults.ts";
 import { createMobileHttpServer } from "../src/http/mobile-server.ts";
-import { OwnerSessionError, type OwnerSessionResolver } from "../src/http/types.ts";
+import { OwnerSessionError } from "../src/base/http.ts";
+import type { OwnerSessionResolver } from "../src/http/types.ts";
 import type { SqlExecutor } from "../src/persistence/postgres/types.ts";
 
 const HERMES = `TypeError: Cannot read property 'body' of undefined

@@ -12,8 +12,9 @@
  * answer private chat; the address is never written to a log, an answer or an error; and a key that is
  * unknown, expired or revoked gets one and the same answer.
  */
-import type { MvpHttpRequest, MvpHttpResponse, OwnerSessionResolver } from "../http/types.ts";
-import { ApiAuthenticationError } from "../http/types.ts";
+import type { MvpHttpRequest, MvpHttpResponse } from "../base/http.ts";
+import type { OwnerSessionResolver } from "../http/types.ts";
+import { ApiAuthenticationError } from "../base/http.ts";
 import { VERSION } from "../version.ts";
 import { answerOf, callTool, toolsFor, type McpCaller } from "./tools.ts";
 

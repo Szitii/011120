@@ -1,9 +1,10 @@
-import { sha256 } from "../companion-import/canonical.ts";
+import { sha256 } from "../base/canonical.ts";
 import { PostgresPersistenceError } from "../persistence/postgres/types.ts";
-import type { AuthenticatedOwnerSession, MvpHttpRequest, MvpHttpResponse } from "../http/types.ts";
+import type { AuthenticatedOwnerSession } from "../http/types.ts";
+import type { MvpHttpRequest, MvpHttpResponse } from "../base/http.ts";
 import { admit, childAmong, contentOf, storedItem } from "../content/guard.ts";
 import type { CommunityCommand, CommunityPort, CommunityRead, CommunitySearch } from "./port.ts";
-import { AGENT_TOOLS, WRITE_TOOLS, runAgentTool, type AgentArgs, type AgentTool } from "../agent/tools.ts";
+import { AGENT_TOOLS, WRITE_TOOLS, runAgentTool, type AgentArgs, type AgentTool } from "./text-tools.ts";
 import type { AgentSettings, HumanProfileSettings, PostMediaInput, PostVisibility } from "../../../contracts/community.ts";
 
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;

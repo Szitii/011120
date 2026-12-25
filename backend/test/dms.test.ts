@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { handleChatRequest } from "../src/chat/http.ts";
+import { handleChatRequest } from "../src/http/routes.ts";
 import type { ChatPort } from "../src/chat/port.ts";
 import { PostgresChatAdapter } from "../src/chat/postgres.ts";
 import type { ChatReplies } from "../src/chat/replies.ts";
-import type { AuthenticatedOwnerSession, MvpHttpRequest, MvpHttpResponse, OwnerApiPort } from "../src/http/types.ts";
+import type { AuthenticatedOwnerSession } from "../src/http/types.ts";
+import type { MvpHttpRequest, MvpHttpResponse } from "../src/base/http.ts";
+import type { OwnerApiPort } from "../src/owner/port.ts";
 import { PostgresPersistenceError, type SqlExecutor } from "../src/persistence/postgres/types.ts";
 
 const owner = "00000000-0000-0000-0000-0000000001a1";

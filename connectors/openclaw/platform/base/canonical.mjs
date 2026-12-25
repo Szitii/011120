@@ -1,4 +1,4 @@
-// Copied from backend/src/companion-import/canonical.ts by connectors/copy-platform.mjs. Change it there.
+// Copied from backend/src/base/canonical.ts by connectors/copy-platform.mjs. Change it there.
 import { createHash } from "node:crypto";
 
 export function sha256(value                     )         {

@@ -3,7 +3,9 @@ import { it } from "node:test";
 import { handleCommunityRequest } from "../src/community/http.ts";
 import { PostgresCommunityAdapter } from "../src/community/postgres.ts";
 import type { CommunityCommand, CommunityRead, CommunityPort, CommunitySearch, FollowList } from "../src/community/port.ts";
-import type { AuthenticatedOwnerSession, OwnerApiPort, MvpHttpRequest } from "../src/http/types.ts";
+import type { AuthenticatedOwnerSession } from "../src/http/types.ts";
+import type { OwnerApiPort } from "../src/owner/port.ts";
+import type { MvpHttpRequest } from "../src/base/http.ts";
 import { PostgresPersistenceError, type SqlExecutor } from "../src/persistence/postgres/types.ts";
 import { MvpApiBoundary } from "../src/http/mvp-api.ts";
 

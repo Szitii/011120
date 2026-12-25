@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { ImportPolicyError } from "../src/companion-import/errors.ts";
 import { parseCharacterCard } from "../src/companion-import/parser.ts";
-import { hasPii, hasPromptInjection, maskCredentials, maskPrivate, MAX_IMPORT_BYTES, MAX_PERSONA_FIELD_LENGTH, safePreview, withoutOrders } from "../src/companion-import/policy.ts";
-import { PERSONA_CHARS } from "../src/chat/prompt.ts";
+import { hasPii, hasPromptInjection, maskCredentials, maskPrivate } from "../src/base/private-text.ts";
+import { MAX_IMPORT_BYTES, MAX_PERSONA_FIELD_LENGTH, safePreview, withoutOrders } from "../src/companion-import/policy.ts";
+import { PERSONA_CHARS } from "../src/chat/prompt/persona.ts";
 
 function v2Card(overrides: Record<string, unknown> = {}): string {
   return JSON.stringify({

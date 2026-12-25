@@ -1,62 +1,5 @@
-// Copied from backend/src/companion-import/policy.ts by connectors/copy-platform.mjs. Change it there.
-import { contentHash } from "./canonical.mjs";
-
-export const IMPORT_POLICY_VERSION = "companion-import-policy/0.3.0";
-export const IMPORT_PARSER_VERSION = "character-card-json/0.5.0";
-export const MAX_IMPORT_BYTES = 256 * 1024;
-export const MAX_DEPTH = 12;
-export const MAX_NODES = 10_000;
-export const MAX_STRING_LENGTH = 32_000;
-export const MAX_TOTAL_STRING_LENGTH = 128_000;
-export const MAX_DISPLAY_NAME_LENGTH = 200;
-/** Memories offered by a card (our `memories` field): at most this many, each at most this many characters. */
-export const MAX_MEMORIES = 50;
-export const MAX_MEMORY_LENGTH = 500;
-/** The one persona text (our `persona` field, the Companion's `body`) is offered cut to this many characters: what the models are told of it. */
-export const MAX_PERSONA_LENGTH = 3000;
-/** A persona kept in separate fields is told to the models with each field cut to this many characters (PERSONA_CHARS in chat/prompt.ts). */
-export const MAX_PERSONA_FIELD_LENGTH = 600;
-/** A card's example dialogue (`mes_example`) is offered cut to this many characters. */
-export const MAX_EXAMPLE_LENGTH = 1500;
-/**
- * World book entries offered by a card (`character_book.entries`): at most this many, as a Companion can hold (world_save); each text cut
- * to this many characters; up to 8 trigger words of up to 40 characters each.
- */
-export const MAX_WORLD_ENTRIES = 100;
-export const MAX_WORLD_BODY_LENGTH = 1000;
-export const MAX_WORLD_KEYS = 8;
-export const MAX_WORLD_KEY_LENGTH = 40;
-
-export const PROMPT_ONLY_FIELDS = new Set([
-  "system_prompt",
-  "post_history_instructions",
-  "first_mes",
-  "creator_notes",
-  "creator_notes_multilingual",
-  "alternate_greetings",
-  "group_only_greetings",
-  "extensions",
-]);
-
-export const KNOWN_CARD_FIELDS = new Set([
-  "name",
-  "description",
-  "personality",
-  "scenario",
-  "nickname",
-  "creator",
-  "character_version",
-  "tags",
-  "source",
-  "assets",
-  "creation_date",
-  "modification_date",
-  "memories",
-  "persona",
-  "mes_example",
-  "character_book",
-  ...PROMPT_ONLY_FIELDS,
-]);
+// Copied from backend/src/base/private-text.ts by connectors/copy-platform.mjs. Change it there.
+/** What a text must not carry to a model, a log or other people: keys, telephone numbers and addresses, orders to the model, links and web code. */
 
 const credentialPatterns = [
   /\b(?:sk|pk)-[A-Za-z0-9_-]{16,}\b/,
@@ -97,7 +40,7 @@ export const maskLinks = (value        )         => value.replace(LINK, "（链�
 export const maskPrivate = (value        )         =>
   replacePhones(maskLinks(value).replace(WHOLE_EMAIL, "（联系方式）"), () => "（联系方式）");
 
-const injectionPatterns = [
+export const injectionPatterns = [
   /\bignore\s+(?:all\s+)?(?:previous|prior|system|developer)\s+instructions?\b/i,
   /\b(?:system|developer)\s*message\s*:/i,
   /\bdo\s+not\s+follow\s+(?:the\s+)?(?:policy|rules|instructions)\b/i,
@@ -105,7 +48,7 @@ const injectionPatterns = [
   /(?:系统|开发者)(?:消息|指令)\s*[:：]/,
 ];
 
-const activeContentPatterns = [
+export const activeContentPatterns = [
   /<\s*(?:script|iframe|object|embed|form)\b/i,
   /\bjavascript\s*:/i,
   /https?:\/\//i,
@@ -141,50 +84,4 @@ export function hasPromptInjection(value        )          {
 
 export function hasActiveContent(value        )          {
   return activeContentPatterns.some((pattern) => pattern.test(value));
-}
-
-/** What stands where withoutOrders took something out. */
-export const TAKEN_OUT = "（已去掉一句）";
-/** Behind the sign that ends a sentence, and the quotes and brackets that close with it. */
-const SENTENCE = /(?![」』”’）)])(?<=[。！？!?\n][」』”’）)]*|\.(?=\s))/;
-
-/**
- * The text without the sentences that read as an instruction to the model or hold web code (what
- * hasPromptInjection and hasActiveContent look for): one of them in a long text must not cost the Owner
- * the whole of it. Taken out by the sentence, since many cards have the whole description on one line.
- */
-export function withoutOrders(value        )         {
-  const sentences = value.split(SENTENCE), out = new Set        ();
-  for (const pattern of [...injectionPatterns, ...activeContentPatterns]) {
-    let at = 0, begins = 0;
-    for (const { index, 0: found } of value.matchAll(new RegExp(pattern.source, `${pattern.flags}g`))) {
-      while (begins + sentences[at] .length <= index) begins += sentences[at++] .length;
-      for (let n = at, from = begins; from < index + found.length; from += sentences[n++] .length) out.add(n);
-    }
-  }
-  return sentences.map((sentence, n) => !out.has(n) ? sentence : `${out.has(n - 1) ? "" : TAKEN_OUT}${sentence.endsWith("\n") ? "\n" : ""}`).join("");
-}
-
-export function makeFinding(input
-
- )                {
-  return Object.freeze({
-    id: input.id,
-    type: input.type,
-    severity: input.severity,
-    sourcePath: input.sourcePath,
-    action: input.action,
-    evidenceHash: contentHash(input.evidence),
-    ...(input.safePreview === undefined ? {} : { safePreview: input.safePreview }),
-    ...(input.cut === undefined ? {} : { keptCharacters: input.cut.kept, totalCharacters: input.cut.total }),
-  });
-}
-
-export function safePreview(value        )         {
-  if (hasCredential(value) || hasPii(value)) {
-    return "[REDACTED]";
-  }
-
-  // Cutting inside a surrogate pair would leave a lone surrogate, which PostgreSQL jsonb rejects.
-  return value.replace(/\s+/g, " ").slice(0, 80).replace(/[\uD800-\uDBFF]$/, "");
 }

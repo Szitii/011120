@@ -8,7 +8,8 @@
  * when, where, which rule and what was done; and whose, unless it is private and was let through.
  * Never the words.
  */
-import { RequestProblem, type AuthenticatedOwnerSession, type MvpHttpRequest, type MvpHttpResponse } from "../http/types.ts";
+import { RequestProblem, type MvpHttpRequest, type MvpHttpResponse } from "../base/http.ts";
+import type { AuthenticatedOwnerSession } from "../http/types.ts";
 import { contentCategory, type ContentCategory, type Setting } from "./rules.ts";
 
 /** Where a text stood (companion_private.content_hits has the same list). COMPANION_POST: posts and comments a Companion wrote. */

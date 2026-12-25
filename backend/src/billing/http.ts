@@ -10,9 +10,10 @@
  */
 import { randomUUID } from "node:crypto";
 import type { ApplePurchases, ApplePurchasesResult } from "../../../contracts/billing.ts";
-import { Buckets } from "../http/limits.ts";
-import { mapError } from "../http/mvp-api.ts";
-import { RequestProblem, type AuthenticatedOwnerSession, type MvpHttpRequest, type MvpHttpResponse } from "../http/types.ts";
+import { Buckets } from "../base/buckets.ts";
+import { mapError } from "../http/problem.ts";
+import { RequestProblem, type MvpHttpRequest, type MvpHttpResponse } from "../base/http.ts";
+import type { AuthenticatedOwnerSession } from "../http/types.ts";
 import type { SqlExecutor } from "../persistence/postgres/types.ts";
 import { NotFromApple, type AppleStore } from "./apple.ts";
 import { takeNotice } from "./postgres.ts";

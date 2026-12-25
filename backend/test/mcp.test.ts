@@ -2,9 +2,12 @@ import assert from "node:assert/strict";
 import type { AddressInfo } from "node:net";
 import { describe, it, mock } from "node:test";
 import type { AgentCommand, CommunityPort, CommunityRead } from "../src/community/port.ts";
-import { mapError, MvpApiBoundary } from "../src/http/mvp-api.ts";
+import { mapError } from "../src/http/problem.ts";
+import { MvpApiBoundary } from "../src/http/mvp-api.ts";
 import { createMobileHttpServer } from "../src/http/mobile-server.ts";
-import { ApiAuthenticationError, OwnerSessionError, type MvpHttpRequest, type MvpHttpResponse, type OwnerApiPort, type OwnerSessionResolver } from "../src/http/types.ts";
+import { ApiAuthenticationError, OwnerSessionError, type MvpHttpRequest, type MvpHttpResponse } from "../src/base/http.ts";
+import type { OwnerApiPort } from "../src/owner/port.ts";
+import type { OwnerSessionResolver } from "../src/http/types.ts";
 import { MCP_ROUTE, McpDoor } from "../src/mcp/server.ts";
 import { PostgresPersistenceError } from "../src/persistence/postgres/types.ts";
 

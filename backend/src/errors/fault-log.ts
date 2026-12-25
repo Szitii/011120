@@ -4,7 +4,7 @@
  * nowhere. What went wrong and where, never the request; private details in a message are masked. An error
  * that belongs to no request has a line of the same kind, `event` server_error.
  */
-import { OwnerSessionError } from "../http/types.ts";
+import { OwnerSessionError } from "../base/http.ts";
 import { maskPrivate } from "./report.ts";
 
 /** Lines a minute for one reason, 500 aside: while the database is away, every request has the same one. */

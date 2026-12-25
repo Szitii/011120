@@ -4,7 +4,8 @@ import type { AddressInfo } from "node:net";
 import { after, afterEach, beforeEach, it } from "node:test";
 import type pg from "pg";
 import { logFault } from "../src/errors/fault-log.ts";
-import { mapError, MvpApiBoundary } from "../src/http/mvp-api.ts";
+import { mapError } from "../src/http/problem.ts";
+import { MvpApiBoundary } from "../src/http/mvp-api.ts";
 import { SupabaseOwnerSessionResolver } from "../src/http/supabase-owner-session.ts";
 import { persistenceError } from "../src/persistence/postgres/types.ts";
 

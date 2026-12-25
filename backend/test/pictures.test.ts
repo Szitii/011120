@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { handleChatRequest } from "../src/chat/http.ts";
+import { handleChatRequest } from "../src/http/routes.ts";
 import { ChatCatalog, type CatalogFile } from "../src/chat/models.ts";
 import { pictureType, storagePictures, type Pictures } from "../src/chat/pictures.ts";
 import { PlatformChatModel } from "../src/chat/platform.ts";
@@ -8,10 +8,14 @@ import type { ChatClaim, ChatPort, ChatReservation, HistoryImage, Picture } from
 import { PostgresChatAdapter } from "../src/chat/postgres.ts";
 import { agentMessages, parseSeen, replyPrompt, seePrompt, withPictures } from "../src/chat/prompt.ts";
 import { createModelCaller, ProviderError, type CallModel, type ClaudeClient, type ModelRequest } from "../src/chat/providers.ts";
-import { ChatReplies, type ChatModel, type ReplyTrace, type SeeAnswer, type SeeJob } from "../src/chat/replies.ts";
-import { ConnectedChatModel } from "../src/connections/model.ts";
+import { ChatReplies } from "../src/chat/replies.ts";
+import type { ChatModel, SeeAnswer, SeeJob } from "../src/chat/model.ts";
+import type { ReplyTrace } from "../src/chat/trace.ts";
+import { ConnectedChatModel } from "../src/chat/connected.ts";
 import { SecretBox } from "../src/connections/secret-box.ts";
-import type { AuthenticatedOwnerSession, MvpHttpRequest, OwnerApiPort } from "../src/http/types.ts";
+import type { AuthenticatedOwnerSession } from "../src/http/types.ts";
+import type { MvpHttpRequest } from "../src/base/http.ts";
+import type { OwnerApiPort } from "../src/owner/port.ts";
 import { PostgresPersistenceError, type SqlExecutor } from "../src/persistence/postgres/types.ts";
 
 const companion = "00000000-0000-0000-0000-0000000002a1";

@@ -5,18 +5,21 @@ import type { PoolClient } from "pg";
 import { createMobileDevHttpServer } from "../src/dev/mobile-http-server.ts";
 import { createPgPool, PgOwnerExecutor } from "../src/persistence/postgres/index.ts";
 import { PostgresChatAdapter } from "../src/chat/postgres.ts";
-import { ChatReplies, ConnectionFailed, devChatModel, type ChatModel } from "../src/chat/replies.ts";
+import { ChatReplies } from "../src/chat/replies.ts";
+import { ConnectionFailed } from "../src/connections/failure.ts";
+import { devChatModel } from "../src/chat/dev-model.ts";
+import type { ChatModel } from "../src/chat/model.ts";
 import { ChatCatalog } from "../src/chat/models.ts";
 import { PlatformChatModel } from "../src/chat/platform.ts";
 import { BackgroundScheduler } from "../src/chat/background-scheduler.ts";
-import { memoryPrompt } from "../src/chat/prompt.ts";
+import { memoryPrompt } from "../src/chat/prompt/background.ts";
 import type { ChatClaim, DiaryJob, MemoryJob } from "../src/chat/port.ts";
 import type { AccountExport, Chat, ChatPage, ChatSendResult, ChatSettings, CompanionActionResult, CompanionSkills, CompanionTools, DiaryPage, DiarySettings,
   DiaryWriteResult, ToolRequest, ToolServer, VoiceList } from "../../contracts/chat.ts";
 import { SecretBox } from "../src/connections/secret-box.ts";
 import { openToolbox } from "../src/tools/box.ts";
-import type { ModelResult } from "../src/chat/providers.ts";
-import type { ReplyTrace } from "../src/chat/replies.ts";
+import type { ModelResult } from "../src/connections/completion.ts";
+import type { ReplyTrace } from "../src/chat/trace.ts";
 import { VERSION } from "../src/version.ts";
 
 const connectionString = process.env.DATABASE_URL;

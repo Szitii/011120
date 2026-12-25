@@ -9,10 +9,11 @@
 import type { AgentSettingsView } from "../../../contracts/community.ts";
 import type { McpToolName } from "../../../contracts/mcp.ts";
 import { handleAgentRequest, Heartbeats } from "../agent/heartbeat.ts";
-import { runAgentTool } from "../agent/tools.ts";
-import { sha256 } from "../companion-import/canonical.ts";
+import { runAgentTool } from "../community/text-tools.ts";
+import { sha256 } from "../base/canonical.ts";
 import type { CommunityPort } from "../community/port.ts";
-import type { AuthenticatedOwnerSession, MvpHttpResponse } from "../http/types.ts";
+import type { AuthenticatedOwnerSession } from "../http/types.ts";
+import type { MvpHttpResponse } from "../base/http.ts";
 
 /** Who is calling: an agent key's session, without the private-chat port some of them have. */
 export interface McpCaller {

@@ -1,13 +1,17 @@
 import { setTimeout as delay } from "node:timers/promises";
-import { sha256 } from "../companion-import/canonical.ts";
-import { maskCredentials } from "../companion-import/policy.ts";
-import { agentReadingRules, MAX_REPLY_MESSAGES, mergeReplyMessages, asksLong, parseReply, type Said, splitCrisis, spoken, standingRules, toldToAgent } from "../chat/prompt.ts";
+import { sha256 } from "../base/canonical.ts";
+import { maskCredentials } from "../base/private-text.ts";
+import { agentReadingRules, standingRules } from "../chat/prompt/rules.ts";
+import { MAX_REPLY_MESSAGES, mergeReplyMessages, asksLong, parseReply } from "../chat/prompt/answer.ts";
+import { type Said, spoken, toldToAgent } from "../chat/prompt/context.ts";
+import { splitCrisis } from "../chat/prompt/marks.ts";
 import { promptLines, usablePromptTexts } from "../chat/prompt-texts.ts";
 import { screenLocalAgentOutput } from "../chat/safety.ts";
 import { crisisSignal } from "../chat/crisis.ts";
 import { CARING_WAY_OUT, contentOf, stops, wayOut } from "../content/guard.ts";
 import type { Setting } from "../content/rules.ts";
-import type { AuthenticatedOwnerSession, MvpHttpRequest, MvpHttpResponse } from "../http/types.ts";
+import type { AuthenticatedOwnerSession } from "../http/types.ts";
+import type { MvpHttpRequest, MvpHttpResponse } from "../base/http.ts";
 
 /** What the database tells of a message besides its text (local_agent_said): the Agent gets it as words in the text. */
 interface Extras { action?: Said["action"]; images?: readonly { description: string | null }[] | null; share?: Said["share"] }

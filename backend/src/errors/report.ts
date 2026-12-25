@@ -4,8 +4,8 @@
  * puts all kinds of things into one: the text it could not parse, the address it called, a file name
  * with somebody's name in it.
  */
-import { sha256 } from "../companion-import/canonical.ts";
-import { maskCredentials, replacePhones } from "../companion-import/policy.ts";
+import { sha256 } from "../base/canonical.ts";
+import { maskCredentials, replacePhones } from "../base/private-text.ts";
 import type { AppErrorInput } from "../../../contracts/chat.ts";
 
 export interface AppErrorReport {

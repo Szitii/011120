@@ -2,9 +2,9 @@
  * The console's page 购买与会员 and one Owner's purchases (migration 0160), a 主管's: what is sold, what a
  * member may use, the rules, and freezing a wallet. Prices and names are at the store.
  */
-import type { AdminDb, AdminFunction } from "./db.ts";
-import { AdminRefusal } from "./db.ts";
-import { act, bar, count, edit, guarded, hidden, html, money, ownerLink, page, panel, time, word, type Safe } from "./pages.ts";
+import { type AdminDb, type AdminFunction, AdminRefusal } from "../db.ts";
+import { act, bar, edit, guarded, hidden, ownerLink, page, panel } from "./shell.ts";
+import { count, html, money, time, word, type Safe } from "./html.ts";
 
 export interface BillingPlan {
   code: string; title: string; rank: number; dailyCalls: number | null; dailyCostMinor: number | null; ownerDailyCalls: number | null; ownerDailyCostMinor: number | null;

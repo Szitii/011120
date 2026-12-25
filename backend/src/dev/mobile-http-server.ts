@@ -1,12 +1,9 @@
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import type pg from "pg";
-import {
-  ApiAuthenticationError,
-  type AuthenticatedOwnerSession,
-  type OwnerSessionResolver,
-} from "../http/types.ts";
-import { AgentKeyResolver } from "../agent/heartbeat.ts";
+import { ApiAuthenticationError } from "../base/http.ts";
+import type { AuthenticatedOwnerSession, OwnerSessionResolver } from "../http/types.ts";
+import { AgentKeyResolver } from "../agent/session.ts";
 import type { BillingDoor } from "../billing/http.ts";
 import { PostgresBillingAdapter } from "../billing/postgres.ts";
 import { createMobileHttpServer } from "../http/mobile-server.ts";
@@ -15,11 +12,8 @@ import { BackgroundScheduler } from "../chat/background-scheduler.ts";
 import { PostgresChatAdapter } from "../chat/postgres.ts";
 import { chatFromEnvironment } from "../chat/setup.ts";
 import { PostgresCommunityAdapter } from "../community/postgres.ts";
-import {
-  createPgPool,
-  PgOwnerExecutor,
-  PostgresOwnerAdapter,
-} from "../persistence/postgres/index.ts";
+import { createPgPool, PgOwnerExecutor } from "../persistence/postgres/index.ts";
+import { PostgresOwnerAdapter } from "../owner/postgres.ts";
 
 class DevOwnerSessionResolver implements OwnerSessionResolver {
   readonly #token: string;

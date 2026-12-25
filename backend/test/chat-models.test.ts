@@ -3,21 +3,28 @@ import { it } from "node:test";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { maskCredentials } from "../src/companion-import/policy.ts";
-import { handleChatRequest } from "../src/chat/http.ts";
+import { maskCredentials } from "../src/base/private-text.ts";
+import { handleChatRequest } from "../src/http/routes.ts";
 import { ChatCatalog, PRICING_VERSION, type CatalogFile } from "../src/chat/models.ts";
 import { PlatformChatModel } from "../src/chat/platform.ts";
 import type { ChatClaim, ChatPort, ChatReservation, Remembered, ReservationDecision } from "../src/chat/port.ts";
-import { PASS, PERSONA_BODY_CHARS, agentMessages, decisionPrompt, diaryPrompt, heardWords, wantsLong, joinedPersona, lifePrompt, memoryPrompt, mergeReplyMessages, parseDecision, parseFollowUps, parseLife, parseMemories, parseReply, parseSummary, personaTexts, promptContextCounts, replyPrompt, splitAction, splitCrisis, spoken } from "../src/chat/prompt.ts";
+import { PASS, splitAction, splitCrisis } from "../src/chat/prompt/marks.ts";
+import { PERSONA_BODY_CHARS, joinedPersona, personaTexts } from "../src/chat/prompt/persona.ts";
+import { agentMessages, decisionPrompt, parseDecision, promptContextCounts, replyPrompt } from "../src/chat/prompt.ts";
+import { diaryPrompt, lifePrompt, memoryPrompt, parseFollowUps, parseLife, parseMemories, parseSummary } from "../src/chat/prompt/background.ts";
+import { heardWords, wantsLong, mergeReplyMessages, parseReply } from "../src/chat/prompt/answer.ts";
+import { spoken } from "../src/chat/prompt/context.ts";
 import { knowledgeActivity, memoryActivity, sanitizeActivities, skillActivity } from "../src/chat/activities.ts";
 import { related, words } from "../src/chat/recall.ts";
-import { createModelCaller, ProviderError, readCompletion, type CallModel, type ClaudeClient, type ModelRequest } from "../src/chat/providers.ts";
+import { createModelCaller, ProviderError, type CallModel, type ClaudeClient, type ModelRequest } from "../src/chat/providers.ts";
+import { readCompletion } from "../src/connections/completion.ts";
 import { ChatReplies } from "../src/chat/replies.ts";
 import { SafetyPipeline } from "../src/chat/safety.ts";
 import { wayOut } from "../src/content/guard.ts";
 import { PostgresPersistenceError } from "../src/persistence/postgres/types.ts";
 import { chatFromEnvironment } from "../src/chat/setup.ts";
-import type { AuthenticatedOwnerSession, OwnerApiPort } from "../src/http/types.ts";
+import type { AuthenticatedOwnerSession } from "../src/http/types.ts";
+import type { OwnerApiPort } from "../src/owner/port.ts";
 
 const file: CatalogFile = {
   defaultModel: "big",

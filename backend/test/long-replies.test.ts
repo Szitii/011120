@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { parseFollowUps, parseLife, parseMemories, parseReply, parseSeenAll, parseSummary, splitAction, splitCrisis, splitFollowUps, splitMood, splitReminders, splitShare, splitVoice, unvoiced } from "../src/chat/prompt.ts";
+import { parseFollowUps, parseLife, parseMemories, parseSummary } from "../src/chat/prompt/background.ts";
+import { parseReply } from "../src/chat/prompt/answer.ts";
+import { parseSeenAll } from "../src/chat/prompt.ts";
+import { splitAction, splitCrisis, splitFollowUps, splitMood, splitReminders, splitShare, splitVoice, unvoiced } from "../src/chat/prompt/marks.ts";
 
 /** What becomes of an answer on its way to the Owner, each step as replies.ts takes it, and what is read out of an answer to the memory look. */
 const steps: Record<string, (text: string) => unknown> = {

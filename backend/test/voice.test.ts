@@ -1,15 +1,21 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { handleChatRequest } from "../src/chat/http.ts";
+import { handleChatRequest } from "../src/http/routes.ts";
 import { PostgresChatAdapter } from "../src/chat/postgres.ts";
-import { VOICE_SOUNDS, agentMessages, replyPrompt, splitVoice, unvoiced, voiced } from "../src/chat/prompt.ts";
-import { ChatReplies, devChatModel, type ChatModel, type ReplyTrace } from "../src/chat/replies.ts";
+import { VOICE_SOUNDS, splitVoice, unvoiced, voiced } from "../src/chat/prompt/marks.ts";
+import { agentMessages, replyPrompt } from "../src/chat/prompt.ts";
+import { ChatReplies } from "../src/chat/replies.ts";
+import { devChatModel } from "../src/chat/dev-model.ts";
+import type { ChatModel } from "../src/chat/model.ts";
+import type { ReplyTrace } from "../src/chat/trace.ts";
 import {
   devCloner, devSpeaker, MiniMaxCloner, MiniMaxSpeaker, MiniMaxTranscriber, SpeechError, VoiceCatalog, Voices, type Clip, type Emotion, type Speaker, type VoiceFile,
   outOfMoney,
 } from "../src/chat/voices.ts";
 import type { ChatClaim, ChatOutcome, ChatPort } from "../src/chat/port.ts";
-import type { AuthenticatedOwnerSession, MvpHttpRequest, OwnerApiPort } from "../src/http/types.ts";
+import type { AuthenticatedOwnerSession } from "../src/http/types.ts";
+import type { MvpHttpRequest } from "../src/base/http.ts";
+import type { OwnerApiPort } from "../src/owner/port.ts";
 import type { SqlExecutor } from "../src/persistence/postgres/types.ts";
 
 const chatId = "00000000-0000-0000-0000-00000000c001";

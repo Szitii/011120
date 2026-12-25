@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { runAgentTool } from "../src/agent/tools.ts";
+import { runAgentTool } from "../src/community/text-tools.ts";
 import { handleCommunityRequest } from "../src/community/http.ts";
 import { PostgresCommunityAdapter } from "../src/community/postgres.ts";
 import type { AgentCommand, CommunityPort, CommunityRead } from "../src/community/port.ts";
-import type { AuthenticatedOwnerSession, MvpHttpRequest, OwnerApiPort } from "../src/http/types.ts";
+import type { AuthenticatedOwnerSession } from "../src/http/types.ts";
+import type { MvpHttpRequest } from "../src/base/http.ts";
+import type { OwnerApiPort } from "../src/owner/port.ts";
 import { PostgresPersistenceError, type SqlExecutor } from "../src/persistence/postgres/types.ts";
 import type { ActorContext, AgentSettings, AgentSettingsView, CommunityActor, CommunityPost } from "../../contracts/community.ts";
 import type { FollowList } from "../src/community/port.ts";

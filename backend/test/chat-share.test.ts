@@ -1,11 +1,16 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { handleChatRequest } from "../src/chat/http.ts";
+import { handleChatRequest } from "../src/http/routes.ts";
 import type { ChatClaim, ChatPort, HistoryShare } from "../src/chat/port.ts";
 import { PostgresChatAdapter } from "../src/chat/postgres.ts";
-import { agentMessages, replyPrompt, splitShare } from "../src/chat/prompt.ts";
-import { ChatReplies, type ChatModel, type ReplyTrace } from "../src/chat/replies.ts";
-import type { AuthenticatedOwnerSession, MvpHttpRequest, OwnerApiPort } from "../src/http/types.ts";
+import { agentMessages, replyPrompt } from "../src/chat/prompt.ts";
+import { splitShare } from "../src/chat/prompt/marks.ts";
+import { ChatReplies } from "../src/chat/replies.ts";
+import type { ChatModel } from "../src/chat/model.ts";
+import type { ReplyTrace } from "../src/chat/trace.ts";
+import type { AuthenticatedOwnerSession } from "../src/http/types.ts";
+import type { MvpHttpRequest } from "../src/base/http.ts";
+import type { OwnerApiPort } from "../src/owner/port.ts";
 import { PostgresPersistenceError, type SqlExecutor } from "../src/persistence/postgres/types.ts";
 
 const companion = "00000000-0000-0000-0000-0000000002a1";

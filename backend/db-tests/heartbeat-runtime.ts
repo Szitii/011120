@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { AddressInfo } from "node:net";
-import { AgentKeyResolver } from "../src/agent/heartbeat.ts";
+import { AgentKeyResolver } from "../src/agent/session.ts";
 import { PostgresChatAdapter } from "../src/chat/postgres.ts";
 import { ChatReplies } from "../src/chat/replies.ts";
 import { caredAlone, wayOut } from "../src/content/guard.ts";

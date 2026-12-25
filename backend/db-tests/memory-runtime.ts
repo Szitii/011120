@@ -6,7 +6,8 @@ import { createPgPool } from "../src/persistence/postgres/index.ts";
 import type { MemoryJob, MemoryNote } from "../src/chat/port.ts";
 import { replyPrompt } from "../src/chat/prompt.ts";
 import { ProviderError } from "../src/chat/providers.ts";
-import { ChatReplies, type MemoryAnswer } from "../src/chat/replies.ts";
+import { ChatReplies } from "../src/chat/replies.ts";
+import type { MemoryAnswer } from "../src/chat/model.ts";
 import type {
   AccountExport, ChatSettings, CompanionMemory, CompanionPersona, CompanionSkills, MemoryList, OwnSkill, PersonaRefusal, PersonaTemplateList, SkillRefusal, WorldEntry, WorldEntryList, WorldEntryRefusal,
 } from "../../contracts/chat.ts";

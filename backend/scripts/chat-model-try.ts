@@ -11,7 +11,8 @@
  */
 import { ChatCatalog } from "../src/chat/models.ts";
 import type { ChatClaim } from "../src/chat/port.ts";
-import { parseReply, replyPrompt } from "../src/chat/prompt.ts";
+import { parseReply } from "../src/chat/prompt/answer.ts";
+import { replyPrompt } from "../src/chat/prompt.ts";
 import { createModelCaller } from "../src/chat/providers.ts";
 
 const [id, ...rest] = process.argv.slice(2);

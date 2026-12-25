@@ -4,7 +4,9 @@ import { connect, type AddressInfo } from "node:net";
 import { after, it } from "node:test";
 import { gunzipSync } from "node:zlib";
 import { createMobileHttpServer } from "../src/http/mobile-server.ts";
-import { ApiAuthenticationError, type AuthenticatedOwnerSession, type OwnerApiPort } from "../src/http/types.ts";
+import { ApiAuthenticationError } from "../src/base/http.ts";
+import type { AuthenticatedOwnerSession } from "../src/http/types.ts";
+import type { OwnerApiPort } from "../src/owner/port.ts";
 
 const patches: unknown[] = [];
 const owner = { updateControls: async (input: { patch: unknown }) => { patches.push(input.patch); return { ok: true }; }, listOwnerCompanions: async () => companions(), chatLogTwinOpen: async () => true } as unknown as OwnerApiPort;

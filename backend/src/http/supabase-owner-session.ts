@@ -2,10 +2,11 @@ import type pg from "pg";
 import { PostgresBillingAdapter } from "../billing/postgres.ts";
 import { PostgresChatAdapter } from "../chat/postgres.ts";
 import { PostgresCommunityAdapter } from "../community/postgres.ts";
-import { PostgresOwnerAdapter } from "../persistence/postgres/adapter.ts";
+import { PostgresOwnerAdapter } from "../owner/postgres.ts";
 import { PgOwnerExecutor } from "../persistence/postgres/client.ts";
 import { persistenceError } from "../persistence/postgres/types.ts";
-import { ApiAuthenticationError, OwnerSessionError, type AuthenticatedOwnerSession, type OwnerSessionResolver } from "./types.ts";
+import { ApiAuthenticationError, OwnerSessionError } from "../base/http.ts";
+import type { AuthenticatedOwnerSession, OwnerSessionResolver } from "./types.ts";
 import { storageDropPictures, storagePictures } from "../chat/pictures.ts";
 import { LEGAL_VERSIONS } from "../legal.ts";
 

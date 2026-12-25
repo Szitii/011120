@@ -1,15 +1,20 @@
 import assert from "node:assert/strict";
 import type { LookupAddress } from "node:dns";
 import { it } from "node:test";
-import { handleChatRequest } from "../src/chat/http.ts";
+import { handleChatRequest } from "../src/http/routes.ts";
 import type { ChatClaim, ChatPort, DiaryJob, HistoryShare, MemoryJob } from "../src/chat/port.ts";
-import { ChatReplies, ConnectionFailed, devChatModel } from "../src/chat/replies.ts";
+import { ChatReplies } from "../src/chat/replies.ts";
+import { ConnectionFailed } from "../src/connections/failure.ts";
+import { devChatModel } from "../src/chat/dev-model.ts";
 import { BlockedAddressError, checkUrl, createPostJson, isPublicAddress, publicLookup, type PostJson } from "../src/connections/guard.ts";
-import { checkConnection, ConnectedChatModel, Connections, testConnection, type Connection, type ConnectionCheck } from "../src/connections/model.ts";
+import { checkConnection, Connections, testConnection, type Connection, type ConnectionCheck } from "../src/connections/model.ts";
+import { ConnectedChatModel } from "../src/chat/connected.ts";
 import { SecretBox } from "../src/connections/secret-box.ts";
 import { wayOut } from "../src/content/guard.ts";
 import { chatFromEnvironment } from "../src/chat/setup.ts";
-import type { AuthenticatedOwnerSession, MvpHttpRequest, OwnerApiPort } from "../src/http/types.ts";
+import type { AuthenticatedOwnerSession } from "../src/http/types.ts";
+import type { MvpHttpRequest } from "../src/base/http.ts";
+import type { OwnerApiPort } from "../src/owner/port.ts";
 import type { PostgresPersistenceError } from "../src/persistence/postgres/types.ts";
 
 const companion = "00000000-0000-0000-0000-0000000002a1";

@@ -3,7 +3,9 @@ import { it } from "node:test";
 import { ChatCatalog, type CatalogFile } from "../src/chat/models.ts";
 import { PlatformChatModel, textsOf } from "../src/chat/platform.ts";
 import type { ChatClaim, ChatPort, DiaryJob, MemoryJob, PostJob } from "../src/chat/port.ts";
-import { ACTION_NAMES, VOICE_TONES, agentMessages, diaryPrompt, memoryPrompt, postPrompt, replyPrompt, splitAction, splitMood, splitReminders, splitVoice } from "../src/chat/prompt.ts";
+import { ACTION_NAMES, VOICE_TONES, splitAction, splitMood, splitReminders, splitVoice } from "../src/chat/prompt/marks.ts";
+import { agentMessages, replyPrompt } from "../src/chat/prompt.ts";
+import { diaryPrompt, memoryPrompt, postPrompt } from "../src/chat/prompt/background.ts";
 import {
   PROMPT_BLOCKS, PROMPT_TEXT_MAX, promptBlock, promptLines, promptTextRefusal, tidyPromptText, usablePromptTexts, type PromptTexts,
 } from "../src/chat/prompt-texts.ts";

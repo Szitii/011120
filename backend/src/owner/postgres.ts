@@ -1,11 +1,8 @@
-import type {
-  ActiveIdentityContext, CompanionIdentity, CompanionProfile, ControlsResource, ImportReview, LifeContinuityCollection, LifeContinuityItem,
-  LifeEventInboxCollection, LifeEventInboxItem, OwnerCompanionSummary, ProjectionResult, WorldCollection, WorldItem,
-} from "../../../../contracts/owner.ts";
-import type { OwnerApiPort } from "../../http/types.ts";
-import { LEGAL_VERSIONS, type LegalVersions } from "../../legal.ts";
-import type { LegalStatus } from "../../../../contracts/legal.ts";
-import { PostgresPersistenceError, persistenceError, type SqlExecutor } from "./types.ts";
+import type { ActiveIdentityContext, CompanionIdentity, CompanionProfile, ControlsResource, ImportReview, LifeContinuityCollection, LifeContinuityItem, LifeEventInboxCollection, LifeEventInboxItem, OwnerCompanionSummary, ProjectionResult, WorldCollection, WorldItem } from "../../../contracts/owner.ts";
+import type { OwnerApiPort } from "./port.ts";
+import { LEGAL_VERSIONS, type LegalVersions } from "../legal.ts";
+import type { LegalStatus } from "../../../contracts/legal.ts";
+import { PostgresPersistenceError, persistenceError, type SqlExecutor } from "../persistence/postgres/types.ts";
 
 type Row = Record<string, unknown>;
 

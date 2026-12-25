@@ -1,14 +1,18 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { handleChatRequest } from "../src/chat/http.ts";
+import { handleChatRequest } from "../src/http/routes.ts";
 import { ChatCatalog, type CatalogFile } from "../src/chat/models.ts";
 import { PlatformChatModel } from "../src/chat/platform.ts";
 import { PostgresChatAdapter } from "../src/chat/postgres.ts";
-import { diaryPrompt } from "../src/chat/prompt.ts";
+import { diaryPrompt } from "../src/chat/prompt/background.ts";
 import { ProviderError, type CallModel } from "../src/chat/providers.ts";
-import { ChatReplies, devChatModel, type ChatModel, type DiaryAnswer } from "../src/chat/replies.ts";
+import { ChatReplies } from "../src/chat/replies.ts";
+import { devChatModel } from "../src/chat/dev-model.ts";
+import type { ChatModel, DiaryAnswer } from "../src/chat/model.ts";
 import type { Booking, ChatPort, DiaryJob, DiaryStart, LifeJob, MemoryJob, ReservationDecision } from "../src/chat/port.ts";
-import type { AuthenticatedOwnerSession, MvpHttpRequest, OwnerApiPort } from "../src/http/types.ts";
+import type { AuthenticatedOwnerSession } from "../src/http/types.ts";
+import type { MvpHttpRequest } from "../src/base/http.ts";
+import type { OwnerApiPort } from "../src/owner/port.ts";
 import type { PostgresPersistenceError, SqlExecutor } from "../src/persistence/postgres/types.ts";
 import type { DiaryEntry, DiaryWriteResult } from "../../contracts/chat.ts";
 
