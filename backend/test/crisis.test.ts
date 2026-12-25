@@ -213,10 +213,11 @@ describe("an Owner in a crisis when the model gives nothing usable", () => {
         const called = new Promise<void>(resolve => { asked = resolve; });
         const done = run({ reply: () => { asked(); return new Promise(() => undefined); } }, claim([[null, body]]), 90_000).finally(() => { over = true; });
         await called;
-        mock.timers.tick(ms - 1);
+        // What the turn spent before it asked (real milliseconds, on a busy machine a few) is taken off its time.
+        mock.timers.tick(ms - 1000);
         for (let i = 0; i < 20; i += 1) await null;
-        assert.equal(over, false, `${body}: not before ${ms} ms`);
-        mock.timers.tick(1);
+        assert.equal(over, false, `${body}: not a second before ${ms} ms`);
+        mock.timers.tick(1000);
         return done;
       };
       const grave = await waited("我不想活了", 20_000);
