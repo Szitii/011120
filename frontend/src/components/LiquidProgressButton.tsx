@@ -4,7 +4,7 @@ import { Animated, Easing, Platform, StyleSheet, Text, View } from "react-native
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { LinearGradient } from "expo-linear-gradient";
 import { PressableScale } from "./PressableScale";
-import { RADIUS } from "../theme/layoutTokens";
+import { RADIUS, SPACING } from "../theme/layoutTokens";
 import { useReducedMotion } from "../theme/motionTokens";
 import { useSkin } from "../theme/SkinProvider";
 import { hapticImpactLight } from "../utils/haptics";
@@ -104,14 +104,14 @@ export function LiquidProgressButton({
           <Ionicons
             name={showDone ? "checkmark-circle" : icon}
             size={18}
-            color={ui.accentInk}
+            color={ui.secondaryIcon}
           />
         </View>
         <Text style={[styles.label, { color: ui.ink }]}>
           {busy ? busyLabel : showDone ? doneLabel : label}
         </Text>
       </View>
-      <Ionicons name="chevron-forward" size={15} style={opticalIcon("chevron-forward", 15)} color={ui.muted} />
+      <Ionicons name="chevron-forward" size={15} style={opticalIcon("chevron-forward", 15)} color={ui.secondaryIcon} />
     </PressableScale>
   );
 }
@@ -123,8 +123,8 @@ const styles = StyleSheet.create({
     overflow: "hidden",
   },
   row: {
-    minHeight: 52,
-    paddingHorizontal: 16,
+    minHeight: 48,
+    paddingHorizontal: SPACING.gridGap,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
@@ -142,7 +142,7 @@ const styles = StyleSheet.create({
   left: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 10,
+    gap: SPACING.concentricPadding,
   },
   iconWrap: {
     width: 24,
@@ -150,7 +150,7 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   label: {
-    fontSize: 15,
-    fontWeight: "500",
+    fontSize: 14,
+    fontWeight: "600",
   },
 });

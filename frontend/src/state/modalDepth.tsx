@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { Animated, Platform, StyleSheet, View } from "react-native";
 import { MOTION_SPRING, REDUCED_MOTION_FADE_MS, useReducedMotion } from "../theme/motionTokens";
+import { PageInFront } from "./KeptPage";
 
 interface ModalDepthContextValue {
   active: boolean;
@@ -22,8 +23,9 @@ export function ModalDepthProvider({ children }: { children: React.ReactNode }) 
   return <ModalDepthContext.Provider value={value}>{children}</ModalDepthContext.Provider>;
 }
 
-export function useModalDepthRegistration(visible: boolean) {
+export function useModalDepthRegistration(open: boolean) {
   const { register } = useContext(ModalDepthContext);
+  const visible = useContext(PageInFront) && open;
   const unregisterRef = useRef<(() => void) | undefined>(undefined);
 
   useEffect(() => {

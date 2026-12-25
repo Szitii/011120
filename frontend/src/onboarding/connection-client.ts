@@ -1,12 +1,22 @@
 import type { ConnectionInput, ConnectionSaveResult } from "../../../contracts/chat";
 
+/**
+ * The model each company is asked for until the user types another name. A company retires a name every few months, and
+ * then every reply fails: before a release, look each one up on its page (all six checked 2026-12-24).
+ */
 export const providerPresets = {
-  deepseek: { label: "DeepSeek", model: "deepseek-chat", baseUrl: "https://api.deepseek.com/v1" },
-  qwen: { label: "通义千问", model: "qwen-plus", baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1" },
-  kimi: { label: "Kimi", model: "moonshot-v1-8k", baseUrl: "https://api.moonshot.cn/v1" },
-  doubao: { label: "豆包", model: "doubao-seed-1-6-250615", baseUrl: "https://ark.cn-beijing.volces.com/api/v3" },
-  glm: { label: "智谱 GLM", model: "glm-4-flash", baseUrl: "https://open.bigmodel.cn/api/paas/v4" },
-  minimax: { label: "MiniMax", model: "MiniMax-M2.5", baseUrl: "https://api.minimaxi.com/v1" },
+  // The company's own name for its newest small model: it moves along by itself. https://api-docs.deepseek.com/updates/
+  deepseek: { label: "DeepSeek", model: "deepseek-flash", baseUrl: "https://api.deepseek.com/v1" },
+  // qwen-plus itself ends on 2027-03-01. https://help.aliyun.com/zh/model-studio/model-depreciation
+  qwen: { label: "通义千问", model: "qwen3.7-plus", baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1" },
+  // https://platform.kimi.com/docs/models
+  kimi: { label: "Kimi", model: "kimi-k3", baseUrl: "https://api.moonshot.cn/v1" },
+  // Kept until 2027-04-30 at least. https://docs.volcengine.com/docs/ark/lts-mechanism
+  doubao: { label: "豆包", model: "doubao-seed-2-0-lite-260428", baseUrl: "https://ark.cn-beijing.volces.com/api/v3" },
+  // Free of charge. https://docs.bigmodel.cn/cn/guide/start/model-overview
+  glm: { label: "智谱 GLM", model: "glm-4.7-flash", baseUrl: "https://open.bigmodel.cn/api/paas/v4" },
+  // Its newer ones cannot be told not to think. https://platform.minimax.cn/docs/api-reference/text-chat-openai
+  minimax: { label: "MiniMax", model: "MiniMax-M3", baseUrl: "https://api.minimaxi.com/v1" },
 } as const;
 
 export type ProviderId = keyof typeof providerPresets | "custom";
@@ -88,6 +98,11 @@ const connectionMessages = {
 
 export type ConnectionFeedback = Pick<ConnectionSaveResult, "result" | "httpStatus">;
 
+/** What most likely has to change is the model's name, so the form opens that field. */
+export function isModelRefused({ result, httpStatus }: ConnectionFeedback): boolean {
+  return result === "NOT_FOUND" || (result === "ERROR" && httpStatus === 400);
+}
+
 export function connectionMessage({ result, httpStatus }: ConnectionFeedback, kind: "key" | "external") {
   const code = typeof httpStatus === "number" && Number.isInteger(httpStatus) && httpStatus >= 100 && httpStatus <= 599
     ? `（HTTP ${httpStatus}）` : "";
@@ -95,9 +110,11 @@ export function connectionMessage({ result, httpStatus }: ConnectionFeedback, ki
   if (result === "AUTH_FAILED") return `服务端拒绝了密钥${code}，请核对后重试。`;
   if (result === "BAD_ANSWER") return `服务端回复格式不兼容${code}。`;
   if (httpStatus === 429) return "服务商暂时限制了请求（HTTP 429），请稍后再试或检查可用额度。";
+  if (kind === "key" && httpStatus === 402) return "密钥没问题，但账户余额不足，充值后再试。";
   if (kind === "external" && (result === "NOT_FOUND" || result === "ERROR")) {
     return `服务端未通过连通测试${code}。请确认填写了完整的 HTTPS 接口地址，包含路径。`;
   }
-  if (result === "NOT_FOUND") return `服务商找不到该接口或模型${code}，请核对配置。`;
+  if (result === "NOT_FOUND") return `服务商找不到这个模型或接口${code}。请换一个模型名再试；接口地址是自己填的，也核对一下。`;
+  if (httpStatus === 400) return `服务商不接受这次请求${code}，多半是模型名写错或已下线，请换一个模型名。`;
   return code ? `服务商返回错误${code}，请检查配置后重试。` : connectionMessages[result];
 }

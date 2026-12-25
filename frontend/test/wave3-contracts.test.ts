@@ -40,6 +40,8 @@ test("push destinations validate contract ids, respect flags and use tab-scoped 
     tab: "world", route: { type: "community-target", target: { type: "detail", id, commentId: other, parentCommentId: undefined } },
   });
   assert.equal(pushDestination({ kind: "REPLY", url: "https://fixture.invalid" }, flags), undefined);
+  assert.deepEqual(pushDestination({ kind: "SUPPORT" }, flags), { tab: "messages", route: { type: "feedback" } });
+  assert.equal(pushDestination({ kind: "SUPPORT" }, { ...flags, push: false }), undefined);
 });
 
 test("private messages gate on owner scope and server-projected reachability, including waiting requests", () => {
@@ -58,6 +60,10 @@ test("private messages gate on owner scope and server-projected reachability, in
   assert.equal(dmPermission(true, { ...conversation, requestedByMe: false, canSend: false }).canRespond, false);
   assert.equal(dmPermission(true, { ...conversation, requestedByMe: false, canSend: true }).canRespond, true);
   assert.equal(dmPermission(false, { ...conversation, canSend: true }).canWrite, false);
+  const shut = { ...conversation, requestedByMe: false, state: "OPEN" } as const;
+  assert.match(dmPermission(true, { ...shut, blockedByMe: true }).reason!, /你已屏蔽 TA/);
+  // Whoever is blocked is not told so, and an older server does not say who did it.
+  for (const blockedByMe of [false, undefined]) assert.equal(dmPermission(true, { ...shut, blockedByMe }).reason, "当前无法向这位用户发送私信。");
   assert.equal(dmErrorMessage("DM_MINOR_PROTECTED"), "根据年龄保护规则，仅互关用户可以私信。");
 });
 

@@ -5,6 +5,7 @@ import {
   readHiddenFirsts,
   setFirstHidden,
   dayIssue,
+  dayStatus,
   findNearestUpcomingKey,
   formatAnniversaryScale,
   formatDayDotDate,
@@ -51,14 +52,6 @@ type Form =
   | { kind: "edit"; id: string; original: string; editable: boolean }
   | { kind: "cleanup"; id: string }
   | { kind: "delete"; id: string; original: string; editable: boolean };
-
-function dayStatus(dateStr: string, todayStr?: string): { label: string; diffDays: number } | undefined {
-  if (!todayStr || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr) || !/^\d{4}-\d{2}-\d{2}$/.test(todayStr)) return undefined;
-  const diffDays = Math.round((Date.parse(`${dateStr}T00:00:00Z`) - Date.parse(`${todayStr}T00:00:00Z`)) / 86_400_000);
-  if (diffDays === 0) return { label: "就在今天", diffDays };
-  if (diffDays > 0) return { label: `${diffDays} 天后`, diffDays };
-  return { label: `${Math.abs(diffDays)} 天前`, diffDays };
-}
 
 export function ImportantDaysScreen({ client, scope, onBack }: { client: ChatClient; scope: HomeScope; onBack?: () => void }) {
   const s = useCommunityStyles();
@@ -151,9 +144,8 @@ export function ImportantDaysScreen({ client, scope, onBack }: { client: ChatCli
       id: item.id,
       title: item.title ?? "重要日子",
       date: item.date,
-
-      deletable: item.kind === "CUSTOM" && Boolean(client.deleteCompanionDay),
-      status: dayStatus(item.date, data.today),
+      deletable: Boolean(client.deleteCompanionDay),
+      status: dayStatus(item.date, data.today, true),
       attribution: resolveDayAttribution(item as { createdBy?: DayAttribution }),
     }));
     const firstRows = data.firsts.map(item => ({
@@ -162,9 +154,8 @@ export function ImportantDaysScreen({ client, scope, onBack }: { client: ChatCli
       id: item.kind,
       title: FIRSTS[item.kind] ?? "第一次",
       date: item.date,
-
       deletable: false,
-      status: dayStatus(item.date, data.today),
+      status: dayStatus(item.date, data.today, false),
       attribution: resolveDayAttribution({}),
     }));
     return [...customDays, ...firstRows.filter(row => showHidden || !row.hidden)];
@@ -364,7 +355,7 @@ export function ImportantDaysScreen({ client, scope, onBack }: { client: ChatCli
                   <View style={styles.rowLeft}>
                     <Text style={styles.rowTitle} numberOfLines={2}>{row.title}</Text>
                     <View style={styles.rowMetaLine}>
-                      <Text style={styles.rowDate}>{formatDayDotDate(row.date)}</Text>
+                      <Text style={styles.rowDate}>{formatDayDotDate(row.date)}{row.status?.since && ` · ${row.status.since}`}</Text>
                       {row.first && <Text style={styles.rowDate}>{row.hidden ? " · 已隐藏" : " · 自动记录"}</Text>}
                       {attr.kind === "COMPANION" ? (
                         <View style={styles.attrInline}>

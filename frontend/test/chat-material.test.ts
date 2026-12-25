@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { bubbleColors, bubbleCorners } from "../src/theme/chatBubbles.ts";
 import { BUILTIN_SKINS, deriveDynamicSkin, themePalette } from "../src/theme/skinTokens.ts";
+import { screen } from "./screen-source.ts";
 
 function luminance(color: string) {
   assert.match(color, /^#[a-f\d]{6}$/i);
@@ -44,7 +44,7 @@ test("云雾白自动气泡保持中性，连续气泡只收紧相邻角", () =>
 });
 
 test("聊天时间线不挂实时模糊，保留波形及大图本地操作", () => {
-  const chat = readFileSync(new URL("../src/chat/ChatScreen.tsx", import.meta.url), "utf8");
+  const chat = screen("src/chat/ChatScreen.tsx");
   const timeline = chat.slice(chat.indexOf("<FlatList\n"), chat.indexOf("<MediaLightbox"));
   assert.ok(timeline.startsWith("<FlatList\n"));
   assert.ok(timeline.includes("<ChatBubbleMotionRow"));

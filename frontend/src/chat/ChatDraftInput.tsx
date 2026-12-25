@@ -2,9 +2,8 @@ import { useEffect, useState, useSyncExternalStore, type ComponentRef, type RefO
 import { Platform, TextInput, type StyleProp, type TextInputProps, type TextStyle } from "react-native";
 import { INPUT_MAX_HEIGHT, INPUT_MIN_HEIGHT } from "./ChatSurface";
 import type { DraftText } from "./draft-text";
+import { growingField } from "../components/web-field";
 import { useComposerNote } from "../state/useInterruption";
-
-const webInputSizing = Platform.OS === "web" ? { fieldSizing: "content" } as TextStyle : undefined;
 
 export function ChatDraftInput({ text, focused, inputRef, style, ...props }: Omit<TextInputProps, "value" | "style" | "onContentSizeChange"> & {
   text: DraftText;
@@ -23,5 +22,5 @@ export function ChatDraftInput({ text, focused, inputRef, style, ...props }: Omi
     onContentSizeChange={({ nativeEvent }) => {
       if (value) setContentHeight(Math.ceil(nativeEvent.contentSize.height));
     }}
-    style={[style, webInputSizing, Platform.OS !== "web" || !value ? { height } : undefined]} />;
+    style={[style, growingField, Platform.OS !== "web" || !value ? { height } : undefined]} />;
 }

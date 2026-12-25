@@ -1,18 +1,20 @@
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import { Text, View } from "react-native";
 import type { ChatClient } from "../chat/client";
 import { CommunityButton, useCommunityStyles } from "../community/components";
+import { PageInFront } from "../state/KeptPage";
 import { useAppIsActive } from "../state/useAppIsActive";
 import type { Wallet } from "../../../contracts/chat";
 
 export function WalletBalance({ client }: { client: ChatClient }) {
   const s = useCommunityStyles();
-  const appActive = useAppIsActive();
+  const inFront = useContext(PageInFront);
+  const active = useAppIsActive() && inFront;
   const [attempt, retry] = useState(0);
   const [failed, setFailed] = useState(false);
   const [wallet, setWallet] = useState<Wallet>();
   useEffect(() => {
-    if (!appActive || !client.wallet) return;
+    if (!active || !client.wallet) return;
     let current = true;
     void client.wallet().then(value => {
       if (current) { setWallet(value); setFailed(false); }
@@ -20,7 +22,7 @@ export function WalletBalance({ client }: { client: ChatClient }) {
       if (current) setFailed(true);
     });
     return () => { current = false; };
-  }, [appActive, client, attempt]);
+  }, [active, client, attempt]);
 
   const recovery = failed && <CommunityButton label="积分未能更新，点此重试" onPress={() => retry(n => n + 1)} />;
   if (wallet?.enabled !== true) return recovery || null;

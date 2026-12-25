@@ -15,4 +15,6 @@ test("容量与服务端一致，删除一条后恢复", () => {
   assert.match(knowledgeCapacity("memory", 200), /已满/);
   assert.equal(memoryInput("x", 200), undefined);
   assert.equal(memoryInput("x", 199), "x");
+  assert.equal(memoryInput(" y ", 200, "x"), "y", "changing one takes no new place");
+  assert.equal(memoryInput("x ", 3, "x"), undefined, "nothing was changed");
 });

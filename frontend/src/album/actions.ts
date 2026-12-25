@@ -1,4 +1,3 @@
-import type { QuoteInput } from "./store.ts";
 
 export type AlbumPhotoKind = "room_snapshot" | "local_photo";
 
@@ -313,39 +312,6 @@ export function getShareFeedback(
     return { message: "当前环境暂不支持分享图片。", isError: true };
   }
   return { message: result.message, isError: true };
-}
-
-export function formatAlbumDate(iso: string): string {
-  const parsed = new Date(iso);
-  if (Number.isNaN(parsed.getTime())) return "";
-  return parsed.toLocaleDateString("zh-CN");
-}
-
-export function formatQuoteShareText(quote: Pick<QuoteInput, "speaker" | "text" | "sentAt">): string {
-  const text = quote.text.trim();
-  const speaker = quote.speaker.trim() || "珍藏瞬间";
-  const date = formatAlbumDate(quote.sentAt);
-  const meta = date ? `—— ${speaker} · ${date}` : `—— ${speaker}`;
-  return text ? `「${text}」\n${meta}` : meta;
-}
-
-interface WebShareNavigator {
-  share?: (data: { text?: string; title?: string; url?: string }) => Promise<void>;
-}
-
-export function canUseWebShare(
-  nav: WebShareNavigator | undefined = (globalThis as { navigator?: WebShareNavigator }).navigator,
-): boolean {
-  return typeof nav?.share === "function";
-}
-
-export async function shareTextOnWeb(
-  text: string,
-  nav: WebShareNavigator | undefined = (globalThis as { navigator?: WebShareNavigator }).navigator,
-): Promise<boolean> {
-  if (typeof nav?.share !== "function") return false;
-  await nav.share({ text });
-  return true;
 }
 
 export function isShareAbortError(error: unknown): boolean {

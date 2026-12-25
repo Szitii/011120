@@ -1,6 +1,7 @@
+import type { BrowserContext, Page } from "@playwright/test";
 import type { LegalStatus } from "../../contracts/legal.ts";
 import { API } from "./addresses.ts";
-import { askPage, button, expect, live, signIn, tab, test, words } from "./app.ts";
+import { askPage, back, button, expect, live, signIn, tab, test, words } from "./app.ts";
 import { ACCOUNT } from "./fake-supabase.ts";
 
 // These run against the played API and, with E2E_LIVE=1, against the real one.
@@ -54,6 +55,8 @@ test("没同意过协议的人：两项都勾上才能继续，同意交给服�
 test("四个主页面都打得开，来回切换不出错", async ({ page }) => {
   await signIn(page);
   await expect(button(page, "聊天")).toBeVisible();
+  const top = async () => (await button(page, "沉浸模式").boundingBox())!.y;
+  const first = await top();
   await tab(page, "社区").click();
   await expect(button(page, "发动态")).toBeVisible();
   await tab(page, "消息").click();
@@ -64,6 +67,8 @@ test("四个主页面都打得开，来回切换不出错", async ({ page }) => 
     await tab(page, name).click();
     await expect(tab(page, name)).toHaveAttribute("aria-selected", "true");
   }
+  // The page the app opens on stands where it stands later, also with 减弱动态效果 on.
+  await expect.poll(top).toBe(first);
 });
 
 test("打开聊天发一句话，家机回复，重新打开还在", async ({ page }) => {
@@ -85,7 +90,7 @@ test("浏览器的返回键一层一层退，不会把人带出 App", async ({ p
   await signIn(page);
   await button(page, "聊天").click();
   await page.getByTestId("chat-composer").fill("还没写完");
-  await page.goBack();
+  await back(page);
   await expect(page.getByTestId("chat-composer")).toHaveCount(0);
   await expect(tab(page, "小家")).toHaveAttribute("aria-selected", "true");
 
@@ -93,18 +98,51 @@ test("浏览器的返回键一层一层退，不会把人带出 App", async ({ p
   await button(page, "打开设置").click();
   await button(page, /退出登录/).click();
   await expect(page.getByRole("dialog")).toBeVisible();
-  await page.goBack();
+  await back(page);
   await expect(button(page, "确认退出")).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "设置" })).toBeVisible();
-  await page.goBack();
+  await back(page);
   await expect(tab(page, "我的")).toBeVisible();
 
   await tab(page, "小家").click();
   await button(page, "聊天").click();
   await expect(page.getByTestId("chat-composer")).toHaveValue("还没写完");
-  await page.goBack();
+  await back(page);
   await expect(tab(page, "小家")).toBeVisible();
-  await page.goBack();
+  await back(page);
+  await expect(page).toHaveURL("about:blank");
+});
+
+test("布置小家、搜索消息、沉浸模式里按返回键：先退出这一步，不离开 App", async ({ page }) => {
+  await page.goto("about:blank");
+  await signIn(page);
+  await button(page, "布置小家").click();
+  await expect(words(page, "布置小家")).toBeVisible();
+  await expect(tab(page, "小家")).toHaveCount(0);
+  await back(page);
+  await expect(tab(page, "小家")).toBeVisible();
+  await button(page, "布置小家").click();
+  await button(page, "简约搭配").click();
+  await expect(button(page, "简约搭配").getByText("使用中")).toBeVisible();
+  await back(page);
+  await expect(page.getByText("有未保存的改动，确定放弃吗？")).toBeVisible();
+  await button(page, "放弃").click();
+  await expect(tab(page, "小家")).toBeVisible();
+  await button(page, "沉浸模式").click();
+  await expect(button(page, "退出沉浸模式")).toBeVisible();
+  // The way to the chat in the room is there without having to find it.
+  await expect(button(page, "聊天")).toBeVisible();
+  await back(page);
+  await expect(button(page, "退出沉浸模式")).toHaveCount(0);
+
+  await tab(page, "消息").click();
+  await button(page, "搜索消息").click();
+  const search = page.getByRole("textbox", { name: "搜索会话" });
+  await search.fill("橘猫");
+  await back(page);
+  await expect(search).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "消息" })).toBeVisible();
+  await back(page);
   await expect(page).toHaveURL("about:blank");
 });
 
@@ -145,6 +183,12 @@ test("设置和协议打得开，数据导得出来", async ({ page }) => {
     await expect(page.getByRole("heading", { name: paper })).toBeVisible();
     await button(page, "返回").click();
   }
+  await button(page, /开源软件许可/).click();
+  await expect(page.getByRole("heading", { name: "开源软件许可" })).toBeVisible();
+  await expect(page.getByText(/Permission is hereby granted, free of charge/).first()).toBeVisible();
+  await button(page, "返回").click();
+  // Where the page was left, not at its top again.
+  await expect(button(page, /开源软件许可/)).toBeInViewport();
   const file = page.waitForEvent("download");
   await button(page, /导出我的数据/).click();
   expect((await file).suggestedFilename()).toMatch(/^家机社区-导出-\d{4}-\d{2}-\d{2}\.json$/);
@@ -172,15 +216,16 @@ test("网页带着安全头，不让搜索引擎收录，能放到手机桌面",
   await expect(page).toHaveTitle("家机社区");
 });
 
-test("录一段语音发出去", async ({ page, context }) => {
-  // A tone instead of a microphone: asking for a real one would put the system's question on somebody's screen.
+/** A tone instead of a microphone: asking for a real one would put the system's question on somebody's screen. `after`: how long it takes to open. */
+async function playMicrophone(page: Page, context: BrowserContext, after = 0) {
   await context.grantPermissions(["microphone"]);
-  await page.addInitScript(() => {
+  await page.addInitScript(delay => {
     // Chrome on a Mac has only a few AAC encoders to give, for all windows together: record in its other format.
     const supports = MediaRecorder.isTypeSupported.bind(MediaRecorder);
     MediaRecorder.isTypeSupported = type => !type.includes("mp4a") && supports(type);
     let audio: AudioContext, tone: OscillatorNode, out: MediaStreamAudioDestinationNode;
     navigator.mediaDevices.getUserMedia = async () => {
+      await new Promise(resolve => setTimeout(resolve, delay));
       audio = new AudioContext();
       tone = audio.createOscillator();
       out = audio.createMediaStreamDestination();
@@ -190,7 +235,11 @@ test("录一段语音发出去", async ({ page, context }) => {
     };
     // What nobody holds is cleared away, and the recording ends with it.
     Object.assign(window, { held: () => [audio, tone, out] });
-  });
+  }, after);
+}
+
+test("录一段语音发出去", async ({ page, context }) => {
+  await playMicrophone(page, context);
   await signIn(page);
   await button(page, "聊天").click();
   await button(page, "切换语音").click();
@@ -199,13 +248,33 @@ test("录一段语音发出去", async ({ page, context }) => {
   await hold.hover();
   await page.mouse.down();
   await expect(hold).toHaveText(/录音中/);
-  await page.waitForTimeout(900);
+  // By the clock of the sound itself: on a busy machine it starts late, and the recording would be all but empty.
+  const heard = () => page.evaluate(() => (window as unknown as { held(): [AudioContext] }).held()[0].currentTime);
+  const from = await heard();
+  await expect.poll(heard).toBeGreaterThan(from + 0.9);
   await page.mouse.up();
   const { audio, mime, durationMs } = (await sent).postDataJSON() as { audio: string; mime: string; durationMs: number };
   expect(mime).toMatch(/^audio\/(?:mp4|ogg)$/);
   expect(Buffer.from(audio, "base64").length).toBeGreaterThan(500);
   expect(durationMs).toBeGreaterThan(500);
   await expect(button(page, "播放语音").last()).toBeVisible();
+});
+
+test("话筒还没准备好就松手：不发，按钮马上又能用", async ({ page, context }) => {
+  await playMicrophone(page, context, 500);
+  await signIn(page);
+  await button(page, "聊天").click();
+  await button(page, "切换语音").click();
+  const hold = button(page, "按住说话，松开发送");
+  await hold.hover();
+  await page.mouse.down();
+  await expect(hold).toHaveText("正在准备录音…");
+  await page.waitForTimeout(150);
+  await page.mouse.up();
+  await expect(hold).toHaveText("按住说话");
+  await page.mouse.down();
+  await expect(hold).toHaveText(/录音中/);
+  await page.mouse.up();
 });
 
 test("聊天里发一张图片", async ({ page }) => {

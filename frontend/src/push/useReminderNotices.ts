@@ -3,7 +3,8 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import type { ChatClient } from "../chat/client";
 import { formatReminderTime, onRemindersChanged } from "../chat/reminders";
 import { createQueue } from "../state/in-order";
-import { askNoticePermission, canScheduleNotices, readNoticePermission, scheduleReminderNotices, type NoticePermission } from "./reminder-notices";
+import { askExactNotices, askNoticePermission, canScheduleNotices, onNoticePermission, readExactNotices, readNoticePermission, scheduleReminderNotices,
+  type NoticePermission } from "./reminder-notices";
 import type { PushStatus } from "./usePush";
 import { decodeReminderSettings, reminderSettingsKey, type ReminderNoticeSettings } from "./reminder-plan";
 
@@ -13,7 +14,7 @@ const PUSH_GRACE_MS = 10_000;
 
 /** Who rings when a reminder is due; undefined while it is not known yet, and then nothing scheduled is touched. */
 export function useReminderDelivery(messages: boolean | undefined, push: PushStatus): Delivery | undefined {
-  // The phone registers for push again each time the app comes to the front. If that does not work out, it rings itself.
+  // The phone is registering for push. If that does not work out, it rings itself.
   const registering = push === "pending";
   const [gaveUp, setGaveUp] = useState(false);
   useEffect(() => {
@@ -45,6 +46,7 @@ export function useReminderNotices({ client, ownerId, companions, active, delive
   const [loaded, setLoaded] = useState<{ ownerId: string; value: ReminderNoticeSettings }>();
   const settings = loaded && loaded.ownerId === scope ? loaded.value : undefined;
   const [permission, setPermission] = useState<NoticePermission>();
+  const [exact, setExact] = useState(true);
   /** The soonest reminder nobody will hear, for the question. */
   const [unheard, setUnheard] = useState<string>();
 
@@ -66,12 +68,13 @@ export function useReminderNotices({ client, ownerId, companions, active, delive
       items: only !== undefined && only !== companionId ? undefined
         : await list(companionId).then(result => result.items, () => undefined),
     })));
-    const allowed = await readNoticePermission();
+    const [allowed, onTheMinute] = await Promise.all([readNoticePermission(), readExactNotices()]);
     if (signal?.aborted) return;
     setPermission(allowed);
+    setExact(onTheMinute);
     if (allowed === "granted" || delivery !== "phone") {
       setUnheard(undefined);
-      await scheduleReminderNotices({ ownerId: scope, companions: reminders, showContent, signal });
+      await scheduleReminderNotices({ ownerId: scope, companions: reminders, showContent, exact: onTheMinute, signal });
       return;
     }
     const now = Date.now();
@@ -91,6 +94,7 @@ export function useReminderNotices({ client, ownerId, companions, active, delive
     if (active) void run();
   }, [active, run, sync]);
   useEffect(() => scope ? onRemindersChanged(companionId => { void run(companionId); }) : undefined, [run, scope]);
+  useEffect(() => scope ? onNoticePermission(() => { void run(); }) : undefined, [run, scope]);
 
   const save = useCallback((patch: Partial<ReminderNoticeSettings>) => {
     if (!scope || !settings) return;
@@ -104,17 +108,23 @@ export function useReminderNotices({ client, ownerId, companions, active, delive
     setPermission(allowed);
     // Android can be asked a second time: refusing the system's question is a "not now" as well.
     save({ declined: allowed !== "granted" });
-    if (allowed === "granted") await run();
-  }, [run, save]);
+  }, [save]);
+  const allowExact = useCallback(async () => {
+    await askExactNotices().catch(() => undefined);
+    await run();
+  }, [run]);
 
   if (!scope || !settings || !delivery || !permission) return undefined;
   return {
-    delivery, permission, showContent: settings.showContent,
+    delivery, permission, exact, showContent: settings.showContent,
     /** The app being closed, a reminder set now would pass unheard. */
     silent: delivery === "off" || (delivery === "phone" && permission !== "granted"),
     /** Ask now: a reminder waits, and the system's own question was never shown or answered with "not now". */
     question: delivery === "phone" && permission === "ask" && !settings.declined && unheard ? formatReminderTime(unheard) : undefined,
-    allow,
+    /** Whether to ask about messages is still open. While a reminder waits, that question comes first. */
+    askAboutPush: !settings.declined && !settings.pushDeclined && !unheard,
+    allow, allowExact,
+    declinePush: () => save({ pushDeclined: true }),
     decline: () => save({ declined: true }),
     setShowContent: (value: boolean) => save({ showContent: value }),
   };

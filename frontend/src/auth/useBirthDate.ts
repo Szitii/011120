@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { OwnerBirthDate } from "../../../contracts/chat";
 import type { ChatClient } from "../chat/client";
 import { ApiProblemError } from "../adapters/real-api";
+import { createFreshness, OWN_DETAILS_MS } from "../state/freshness";
 import { checkBirthDate, reconcileBirthDate } from "./birth-date";
 
 export function useBirthDate(
@@ -10,10 +11,11 @@ export function useBirthDate(
 ) {
   const [value, setValue] = useState<OwnerBirthDate>();
   const manualWrites = useRef(0);
+  const [read] = useState(() => createFreshness(OWN_DETAILS_MS));
   const setBirthDate = client?.saveOwnerBirthDate;
   const readBirthDate = client?.ownerBirthDate;
   useEffect(() => {
-    if (!active || !readBirthDate || !setBirthDate) return;
+    if (!active || !readBirthDate || !setBirthDate || read.holds(readBirthDate)) return;
     let current = true;
     const version = manualWrites.current;
     const isCurrent = () => current && version === manualWrites.current;
@@ -33,10 +35,11 @@ export function useBirthDate(
       }
       if (!isCurrent()) return;
       setValue(previous => reconcileBirthDate(previous, result));
+      read.mark(readBirthDate);
       if (staged && result.birthDate) await clearPending?.().catch(() => undefined);
     })().catch(() => undefined);
     return () => { current = false; };
-  }, [active, pending, clearPending, readBirthDate, setBirthDate]);
+  }, [active, pending, clearPending, readBirthDate, setBirthDate, read]);
 
   const reload = useCallback(async () => {
     const next = await readBirthDate?.();

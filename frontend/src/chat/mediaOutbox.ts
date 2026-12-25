@@ -1,6 +1,8 @@
 import type { ChatMessage, ChatSendResult, ChatVoiceInput } from "../../../contracts/chat.ts";
 import type { ChatClient } from "./client.ts";
 import { discardChatImages, stageChatImages, type ChatImageDraft } from "./chat-images.ts";
+import { isConnectionError } from "../state/connection-status.ts";
+import { CLOCK_SLACK_MS } from "./textOutbox.ts";
 
 export type MediaRequest =
   | { kind: "voice"; key: string; input: ChatVoiceInput }
@@ -14,6 +16,8 @@ export type MediaRow = {
   retryable?: boolean;
   invalidState?: boolean;
   dispatched?: boolean;
+  /** No answer came: it may have been sent all the same. */
+  unsure?: true;
 };
 type Task = {
   row: MediaRow;
@@ -25,6 +29,9 @@ type Task = {
   promise?: Promise<ChatSendResult>;
 };
 
+/** A recording ends by itself at this length (VoiceComposer.tsx). */
+export const MAX_VOICE_MS = 60_000;
+
 // Owned by the signed-in world, so requests can settle while their screen is absent.
 export function createMediaOutbox(onChange?: (id: string, rows: readonly MediaRow[]) => void) {
   const tasks = new Map<string, Map<string, Task>>();
@@ -32,6 +39,8 @@ export function createMediaOutbox(onChange?: (id: string, rows: readonly MediaRo
   const empty: readonly MediaRow[] = [];
   const list = (id: string) => rows.get(id) ?? empty;
   const previews = new Map<string, (image: ChatImageDraft) => void>();
+  /** The server's voice messages that belong to a recording here already. */
+  const heard = new Set<string>();
   const listeners = new Set<() => void>();
   const receipts = new Set<(id: string, result: ChatSendResult) => void>();
   function notify(id: string, persist = true) {
@@ -74,6 +83,7 @@ export function createMediaOutbox(onChange?: (id: string, rows: readonly MediaRo
           result = await task.client.sendMessage(id, request.body, request.mentions, request.key, images);
         }
         if (current()) {
+          if (request.kind === "voice" && result.message?.id) heard.add(result.message.id);
           tasks.get(id)?.delete(request.key);
           // A visible conversation can keep its local sticker until the screen closes.
           const take = previews.get(id);
@@ -94,6 +104,7 @@ export function createMediaOutbox(onChange?: (id: string, rows: readonly MediaRo
             ...(createdAt ? { createdAt } : {}),
             dispatched: task.dispatched,
             invalidState: code === "INVALID_STATE",
+            ...(isConnectionError(error) ? { unsure: true } : {}),
             retryable: !expired && code !== "VOICE_LIMIT" && code !== "VOICE_NOT_UNDERSTOOD" && code !== "CONTENT_NOT_ALLOWED",
             reason: expired ? "引用已失效，请移除此消息后重新编辑。"
               : !task.dispatched ? "图片上传失败，请重试或重新选择。" : task.describe(error) };
@@ -164,7 +175,19 @@ export function createMediaOutbox(onChange?: (id: string, rows: readonly MediaRo
     },
     reconcile(id: string, messages: readonly ChatMessage[]) {
       for (const [key, task] of tasks.get(id) ?? []) {
-        if (!task.dispatched || task.row.state !== "failed" || task.row.request.kind === "voice") continue;
+        if ((!task.dispatched && !task.row.unsure) || task.row.state !== "failed") continue;
+        if (task.row.request.kind === "voice") {
+          if (!task.row.unsure) continue;
+          // Asking again could have it recognised, and counted, twice. Its length in milliseconds is as good as a name,
+          // except the longest one's, which they all share.
+          const { durationMs } = task.row.request.input, since = Date.parse(task.row.createdAt ?? "") - CLOCK_SLACK_MS;
+          const found = durationMs < MAX_VOICE_MS && messages.find(m => m.companionId === null && m.audio?.durationMs === durationMs
+            && !heard.has(m.id) && Date.parse(m.sentAt) >= since);
+          if (!found) continue;
+          heard.add(found.id);
+          clear(id, key);
+          continue;
+        }
         const { images } = task.row.request;
         if (images.length && messages.some(m => m.status === "SENT" && m.companionId === null
           && m.images?.length === images.length && images.every((image, i) => image.input.path === m.images?.[i].path))) {

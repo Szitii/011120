@@ -11,7 +11,9 @@ export function ReminderNoticeRows({ notices }: { notices: ReminderNotices }) {
     subtitle="没有通知权限，App 关着时提醒不会响。"
     onPress={() => { if (notices.permission === "ask") void notices.allow(); else void Linking.openSettings().catch(() => undefined); }} />;
   return <>
-    <GlassSettingsRow kind="content" icon="alarm-outline" label="到点提醒" detail="到点在这台手机响" />
+    {notices.exact ? <GlassSettingsRow kind="content" icon="alarm-outline" label="到点提醒" detail="到点在这台手机响" />
+      : <GlassSettingsRow kind="link" icon="alarm-outline" label="到点提醒" detail="允许准时响"
+        subtitle="现在会响，但可能晚一些。在系统里允许「闹钟和提醒」后才准时。" onPress={() => void notices.allowExact()} />}
     <GlassSettingsRow kind="content" icon="eye-outline" label="通知里写出提醒内容" subtitle="打开后，锁屏上能看到家机的名字和提醒的内容。">
       <ElasticSwitch accessibilityLabel="通知里写出提醒内容" value={notices.showContent} onValueChange={notices.setShowContent} />
     </GlassSettingsRow>

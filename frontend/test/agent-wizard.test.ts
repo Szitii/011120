@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { AgentKey } from "../src/chat/client.ts";
-import { agentWizard, connectorGuide, chatPermissions, communityPermissions } from "../src/chat/agent-wizard.ts";
+import { agentWizard, connectorGuide, connectText, chatPermissions, communityPermissions } from "../src/chat/agent-wizard.ts";
 import { templatePreview } from "../src/onboarding/template-preview.ts";
 
 const now = Date.parse("2026-12-13T00:00:00Z");
@@ -74,4 +74,12 @@ test("template previews show the character's line and preserve example dialogue 
   assert.equal(previews[0].tag, "温和、细心");
   assert.equal(previews[0].opening, "坐一会儿吧。");
   assert.equal(previews[0].examples, data.mes_example);
+});
+
+test("指令和密钥一起复制时，密钥不会被当成下一条指令", () => {
+  const lines = connectText("npx connect", "secret-token").split("\n");
+  const at = lines.indexOf("secret-token");
+  assert.equal(lines[1], "npx connect");
+  assert.match(lines[at - 1], /粘贴.*不是指令/);
+  assert.equal(lines.filter(line => line.includes("secret-token")).length, 1);
 });

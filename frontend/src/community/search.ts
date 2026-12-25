@@ -76,6 +76,17 @@ export function searchResultTarget(result: CommunitySearchItem): CommunityTarget
   return result.type === "ACTOR" ? { type: "profile", id: result.actor.id, snapshot: result.actor } : { type: "detail", id: result.id };
 }
 
+/** Who is offered behind "@": what the server found, the user's own companions, then the people met here or followed. */
+export function mentionCandidates({ query, found, own, others, selfId, chosen }: {
+  query: string; found: readonly CommunityActor[]; own: readonly CommunityActor[]; others: readonly CommunityActor[];
+  selfId: string; chosen: readonly { id: string }[];
+}): CommunityActor[] {
+  const words = query.toLowerCase();
+  const near = [...own, ...others].filter(({ displayName, handle }) => [displayName, handle].some(value => value.toLowerCase().includes(words)));
+  const left = new Set([selfId, ...chosen.map(item => item.id)]);
+  return [...new Map([...found, ...near].map(actor => [actor.id, actor])).values()].filter(actor => !left.has(actor.id));
+}
+
 export async function searchMentionActors(
   search: CommunityClient["search"],
   viewer: ActorContext,

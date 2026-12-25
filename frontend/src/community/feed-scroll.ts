@@ -8,16 +8,15 @@ export type FeedBucket<TPage = unknown> = {
   failedCursor?: string;
   pages: number;
   scrollOffset: number;
+  /** Something changed since this tab was read: it is read again the next time it is in front. */
+  stale?: boolean;
+  /** When its first page was last read. */
+  loadedAt?: number;
 };
 
 export type FeedBucketStore<TPage = unknown> = {
   identityKey: string;
   buckets: Record<FeedScrollTab, FeedBucket<TPage>>;
-};
-
-export type FeedScrollState<T = unknown> = {
-  offsets: Record<FeedScrollTab, number>;
-  caches: Partial<Record<FeedScrollTab, T>>;
 };
 
 function clampScrollOffset(offset: number): number {
@@ -92,70 +91,28 @@ export function recordBucketScrollOffset<TPage>(
   }));
 }
 
-/** Whether switching to `tab` should trigger an initial network fetch (false when bucket already has cached data or is loading). */
+/** What is being read for this tab was asked before the change, so it no longer counts. The old rows stay until the new ones are here. */
+export function markFeedStale<TPage>(store: FeedBucketStore<TPage>, tab: FeedScrollTab): FeedBucketStore<TPage> {
+  return updateFeedBucket(store, tab, bucket => ({ ...bucket, stale: true, loading: false }));
+}
+
+/** Whether `tab` is read when it comes in front: not while it is being read, nor when what it holds still counts. */
 export function shouldFetchFeedBucket<TPage>(
   store: FeedBucketStore<TPage>,
   tab: FeedScrollTab,
 ): boolean {
   const bucket = store.buckets[tab];
-  return !bucket.loaded && !bucket.loading && bucket.data === undefined;
+  return !bucket.loading && (bucket.stale === true || (!bucket.loaded && bucket.data === undefined));
 }
 
-/** Create initial per-tab scroll state for Recommended and Following feeds. */
-export function createFeedScrollState<T = unknown>(
-  initialRecommendedOffset = 0,
-): FeedScrollState<T> {
-  return {
-    offsets: {
-      RECOMMENDED: clampScrollOffset(initialRecommendedOffset),
-      FOLLOWING: 0,
-    },
-    caches: {},
-  };
-}
+export const FEED_MAX_AGE_MS = 10 * 60_000;
+/** On an empty tab there is no place to lose, and the first post may be there by now. */
+export const EMPTY_FEED_MAX_AGE_MS = 15_000;
+const NEAR_TOP = 80;
 
-/** Record the latest scroll offset for the active feed tab. */
-export function recordFeedScrollOffset<T>(
-  state: FeedScrollState<T>,
-  tab: FeedScrollTab,
-  offset: number,
-): FeedScrollState<T> {
-  const clamped = clampScrollOffset(offset);
-  if (state.offsets[tab] === clamped) return state;
-  return {
-    ...state,
-    offsets: {
-      ...state.offsets,
-      [tab]: clamped,
-    },
-  };
-}
-
-/** Persist the outgoing tab's offset and snapshot, and return the incoming tab's saved offset and snapshot. */
-export function switchFeedTabScroll<T>(
-  state: FeedScrollState<T>,
-  fromTab: FeedScrollTab,
-  toTab: FeedScrollTab,
-  currentOffset: number,
-  currentData?: T,
-): {
-  state: FeedScrollState<T>;
-  targetOffset: number;
-  cachedData?: T;
-} {
-  const nextOffsets: Record<FeedScrollTab, number> = {
-    ...state.offsets,
-    [fromTab]: clampScrollOffset(currentOffset),
-  };
-  const nextCaches: Partial<Record<FeedScrollTab, T>> = currentData !== undefined
-    ? { ...state.caches, [fromTab]: currentData }
-    : state.caches;
-  return {
-    state: {
-      offsets: nextOffsets,
-      caches: nextCaches,
-    },
-    targetOffset: nextOffsets[toTab] ?? 0,
-    cachedData: nextCaches[toTab],
-  };
+/** Somebody comes back to a tab read a while ago: at its top it is read again, further down that is offered, so nobody loses their place. */
+export function feedOnReturn(bucket: FeedBucket<{ items: readonly unknown[] }>, now = Date.now()): "keep" | "reload" | "offer" {
+  const maxAge = bucket.data?.items.length === 0 ? EMPTY_FEED_MAX_AGE_MS : FEED_MAX_AGE_MS;
+  if (!bucket.loaded || bucket.loading || now - (bucket.loadedAt ?? now) < maxAge) return "keep";
+  return bucket.scrollOffset <= NEAR_TOP ? "reload" : "offer";
 }

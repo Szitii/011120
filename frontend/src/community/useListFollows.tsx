@@ -8,25 +8,6 @@ import { FollowCapsule } from "./FollowCapsule";
 import { relationships } from "./detailSnapshot";
 import { ActorLine, useCommunityStyles } from "./components";
 
-async function relationIds(client: CommunityClient, viewer: ActorContext, direction: "following" | "followers",
-  active: () => boolean, targets?: Set<string>) {
-  const result = new Set<string>();
-  const seen = new Set<string>();
-  let cursor: string | undefined;
-  while (active() && (!targets || targets.size)) {
-    const page = await client[direction](viewer, cursor);
-    for (const row of page.items) {
-      targets?.delete(row.actor.id);
-      result.add(row.actor.id);
-    }
-    if (!page.nextCursor) break;
-    if (seen.has(page.nextCursor)) throw new Error("Invalid relationship cursor");
-    cursor = page.nextCursor;
-    seen.add(cursor);
-  }
-  return result;
-}
-
 export function useFollowers(client: CommunityClient | undefined, viewer: ActorContext, ids: string[], revision = 0) {
   const { kind, id } = viewer;
   const key = JSON.stringify(ids);
@@ -34,15 +15,19 @@ export function useFollowers(client: CommunityClient | undefined, viewer: ActorC
   useEffect(() => {
     if (!client || key === "[]") return;
     let current = true;
-    void relationIds(client, { kind, id }, "followers", () => current, new Set<string>(JSON.parse(key)))
+    const subject = { kind, id };
+    void relationships(client, subject).among(client, subject, "followers", JSON.parse(key) as string[], () => current)
       .then(result => { if (current) setFollowers(result); }).catch(() => undefined);
     return () => { current = false; };
   }, [client, kind, id, key, revision]);
   return followers;
 }
 
+export interface FollowState { following: boolean; followsYou?: boolean }
+
+/** `known`: what the server said with these rows. A server before 0.11.0 says it in the search only, and not who follows back. */
 export function useListFollows(client: CommunityClient | undefined, viewer: ActorContext, actorIds: string[],
-  revision: number, onChanged: (id: string, following: boolean) => void, known?: Map<string, boolean>) {
+  revision: number, onChanged: (id: string, following: boolean) => void, known?: Map<string, FollowState>) {
   const { kind, id } = viewer;
   const scope = useMemo(() => ({ kind, id }), [client, kind, id]);
   const [state, setState] = useState<{
@@ -59,24 +44,26 @@ export function useListFollows(client: CommunityClient | undefined, viewer: Acto
   }, []);
 
   const targets = JSON.stringify(actorIds);
-  const fromSearch = known !== undefined;
+  const told = known !== undefined;
   useEffect(() => {
     if (!client || targets === "[]") return;
     let current = true;
     setError("");
     const loaded = new Set<string>(JSON.parse(targets));
-    const read = fromSearch ? new Set<string>()
-      : relationIds(client, scope, "following", () => current, new Set(loaded));
+    const social = relationships(client, scope);
+    // The viewer is not in their own list: looking for them would read it to the end.
+    const read = told ? new Set<string>()
+      : social.among(client, scope, "following", [...loaded].filter(id => id !== social.own?.id), () => current);
     void Promise.all([client.profile(scope), read]).then(([own, following]) => {
       if (current) setState({ scope, loaded, self: own.id, canPublish: own.canPublish, following });
     }).catch(problem => { if (current) setError(safeClientMessage(problem).title); });
     return () => { current = false; };
-  }, [client, targets, scope, revision, fromSearch]);
+  }, [client, targets, scope, revision, told]);
 
   function isFollowing(actorId: string) {
-    return known?.get(actorId) ?? state?.following.has(actorId) ?? false;
+    return known?.get(actorId)?.following ?? state?.following.has(actorId) ?? false;
   }
-  const followers = useFollowers(client, viewer, actorIds.filter(isFollowing), revision);
+  const followers = useFollowers(client, viewer, actorIds.filter(id => isFollowing(id) && known?.get(id)?.followsYou === undefined), revision);
 
   async function change(actor: CommunityActor, next: boolean) {
     if (!client || writing.current) return;
@@ -85,9 +72,7 @@ export function useListFollows(client: CommunityClient | undefined, viewer: Acto
     setError("");
     try {
       const { following } = await client.follow(scope, actor.id, next, communityRequestKey());
-      const social = relationships(client, scope);
-      social.writes++;
-      social.following.set(actor.id, following);
+      relationships(client, scope).wrote(actor.id, following);
       if (!active.current) return;
       setState(previous => {
         if (!previous || previous.scope !== scope) return previous;
@@ -109,7 +94,7 @@ export function useListFollows(client: CommunityClient | undefined, viewer: Acto
   function action(actor: CommunityActor) {
     if (!state || state.scope !== scope || actor.id === state.self || (!known && !state.loaded.has(actor.id))) return null;
     const following = isFollowing(actor.id);
-    return <FollowCapsule following={following} mutual={followers.has(actor.id)}
+    return <FollowCapsule following={following} mutual={known?.get(actor.id)?.followsYou ?? followers.has(actor.id)}
       disabled={busy || (!following && !state.canPublish)}
       onPress={() => following ? setConfirm(actor) : void change(actor, true)} />;
   }

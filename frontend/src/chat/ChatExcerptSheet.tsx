@@ -11,6 +11,7 @@ import { CommunityButton } from "../community/components";
 import { useSkin } from "../theme/SkinProvider";
 import { TopGlassToast } from "../components/TopGlassToast";
 import { SPACING } from "../theme/layoutTokens";
+import { AI_CHAT_MARK } from "./ai-identity";
 import { excerptLines, splitCapturePage, type CapturePage } from "./excerpt";
 
 export function ChatExcerptSheet({ messages, ids, unavailable, album, albumName, renderChat, onClose }: {
@@ -146,11 +147,14 @@ export function ChatExcerptSheet({ messages, ids, unavailable, album, albumName,
     }}>
       {renderChat(visible, selection, anonymous, path =>
         setReady(previous => previous.has(path) ? previous : new Set(previous).add(path)))}
+      {visible.some(message => message.companionId !== null) &&
+        <Text style={[styles.mark, { color: ui.muted, backgroundColor: ui.background[0] }]}>{AI_CHAT_MARK}</Text>}
     </View> : <Text style={{ color: ui.muted }}>消息已失效，请返回重新选择。</Text>}
   </BottomSheet>;
 }
 
 const styles = StyleSheet.create({
+  mark: { fontSize: 11, textAlign: "center", paddingVertical: SPACING.concentricPadding },
   pager: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", marginBottom: SPACING.concentricPadding },
   toggle: { flexDirection: "row", alignItems: "center", minHeight: 44, gap: SPACING.gridGap },
   actions: { flexDirection: "row", flexWrap: "wrap", gap: SPACING.concentricPadding },

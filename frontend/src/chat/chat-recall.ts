@@ -8,9 +8,9 @@ type IsRecalled = (id: string) => boolean;
 const unknownRecall: IsRecalled = () => false;
 
 export function canRecallMessage(message: ChatMessage, now: number): boolean {
-  const age = now - Date.parse(message.sentAt);
+  // A phone whose clock is behind the server's sees a message from the future. The server decides in the end.
   return message.status === "SENT" && message.companionId === null && !message.action
-    && age >= 0 && age < RECALL_WINDOW_MS;
+    && now - Date.parse(message.sentAt) < RECALL_WINDOW_MS;
 }
 
 export function recallEditingText(message: ChatMessage): string | undefined {

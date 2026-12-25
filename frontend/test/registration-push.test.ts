@@ -32,6 +32,7 @@ test("another device setting the date allows rechecking identity, other failures
 test("push waits for the editor even when another screen is on top", () => {
   assert.equal(deferPushNavigation([{ type: "compose-post" }, { type: "legal", doc: "PRIVACY" }]), true);
   assert.equal(deferPushNavigation([{ type: "root", tab: "world" }]), false);
+  assert.equal(deferPushNavigation([{ type: "social-activation", companionId: "c", identityId: "i", displayName: "小满" }]), true, "a public introduction is being written there");
 });
 
 test("a push waits while a sheet or identity transition covers the current tab", () => {

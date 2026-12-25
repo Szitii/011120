@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { Platform } from "react-native";
 import { TopGlassToast } from "../components/TopGlassToast";
 import { hasConnectionIssue, subscribeToConnectionStatus } from "./connection-status";
+import { wakePolling } from "./polling";
 
 export function useConnectionIssue() {
   return useSyncExternalStore(subscribeToConnectionStatus, hasConnectionIssue, () => false);
@@ -16,11 +17,12 @@ export function ConnectionBanner({ active }: { active: boolean }) {
   useEffect(() => {
     if (Platform.OS !== "web" || typeof window === "undefined") return;
     const update = () => setBrowserOffline(window.navigator.onLine === false);
-    window.addEventListener("online", update);
+    const online = () => { update(); wakePolling(); };
+    window.addEventListener("online", online);
     window.addEventListener("offline", update);
     update();
     return () => {
-      window.removeEventListener("online", update);
+      window.removeEventListener("online", online);
       window.removeEventListener("offline", update);
     };
   }, []);

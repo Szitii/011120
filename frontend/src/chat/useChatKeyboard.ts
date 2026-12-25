@@ -14,6 +14,7 @@ export function useChatKeyboard(
   const measureVersion = useRef(0);
   const frame = useRef<number | undefined>(undefined);
   const active = useRef(AppState.currentState === null || AppState.currentState === "active");
+  const behind = useRef(false);
   const anchorFrame = useRef<number | undefined>(undefined);
 
   const measure = useCallback(() => {
@@ -22,11 +23,18 @@ export function useChatKeyboard(
       if (version !== measureVersion.current || height <= 0) return;
       const top = Math.max(0, Math.round(y));
       const visible = active.current && frame.current !== undefined;
-      const overlap = visible && Platform.OS === "ios" ? keyboardOverlap(y + height, frame.current) : 0;
+      const overlap = visible ? keyboardOverlap(y + height, frame.current) : 0;
       setLayout(previous => previous.top === top && previous.overlap === overlap && previous.visible === visible
         ? previous : { top, overlap, visible });
     });
   }, [root]);
+
+  /** Behind another page, the keyboard belongs to that page. */
+  const setVisible = useCallback((visible: boolean) => {
+    behind.current = !visible;
+    frame.current = undefined;
+    measure();
+  }, [measure]);
 
   useEffect(() => {
     if (Platform.OS === "web") return;
@@ -39,7 +47,7 @@ export function useChatKeyboard(
     }
 
     function update(event?: KeyboardEvent) {
-      if (!active.current) return;
+      if (!active.current || behind.current) return;
       const before = frame.current;
       frame.current = event?.endCoordinates.height && Number.isFinite(event.endCoordinates.screenY)
         ? event.endCoordinates.screenY : undefined;
@@ -76,5 +84,5 @@ export function useChatKeyboard(
     };
   }, [anchor, input, jump, measure, offset, reduceMotion]);
 
-  return { ...layout, measure };
+  return { ...layout, measure, setVisible };
 }

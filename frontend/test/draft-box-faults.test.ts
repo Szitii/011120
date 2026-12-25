@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { DraftCapacityError, MAX_SAVED_DRAFTS, draftRepository, type SavedPostDraft } from "../src/community/draftBox.ts";
+import { DraftCapacityError, MAX_SAVED_DRAFTS, draftRepository, takenByEarlierPost, type SavedPostDraft } from "../src/community/draftBox.ts";
 
 const options = {
   readPhotos: (value: unknown) => value as SavedPostDraft["photos"],
@@ -149,4 +149,55 @@ test("确认删除期间同一篇草稿已更新，保留新版本及图片", as
   assert.deepEqual(removed, []);
   assert.equal((await repo.deleteDraftFromBox(newer, [], remove)).deleted, true);
   assert.deepEqual(removed, ["shared"]);
+});
+
+const uploaded = (localPath: string, storagePath?: string) => ({ localPath, ext: "jpg" as const, contentType: "image/jpeg" as const, ...(storagePath ? { storagePath } : {}) });
+
+test("没发出去的图：手机上和云端那份跟着最后一篇用它的草稿一起清，已经在动态里的不动", async () => {
+  const { disk } = setup();
+  const local: string[] = [], cloud: string[] = [];
+  const storage = {
+    getItem: async (key: string) => disk.get(key) ?? null,
+    setItem: async (key: string, value: string) => { disk.set(key, value); },
+    removeItem: async (key: string) => { disk.delete(key); },
+  };
+  const repo = draftRepository(storage, "owner", "box", "legacy", async path => { cloud.push(path); });
+  const remove = async (path: string) => { local.push(path); };
+  const old: SavedPostDraft = { ...draft("a"), photos: [uploaded("1.jpg", "me/1.jpg"), uploaded("2.jpg", "me/2.jpg")] };
+  await repo.saveDraftToBox(old);
+  // Taken out in the editor, while the box still has the version with both.
+  const edited = { ...old, key: "a2", photos: [old.photos[0]!] };
+  await repo.persist(edited);
+  await repo.cleanup([old.photos[1]!], remove);
+  assert.deepEqual([local, cloud], [[], []]);
+  await repo.saveDraftToBox(edited, true, { remove });
+  assert.deepEqual([local, cloud], [["2.jpg"], ["me/2.jpg"]]);
+  // Uploaded again under a new name: the copy nobody uses goes, the file on the phone stays.
+  await repo.saveDraftToBox({ ...edited, key: "a3", photos: [uploaded("1.jpg", "me/1b.jpg")] }, true, { remove });
+  assert.deepEqual([local, cloud], [["2.jpg"], ["me/2.jpg", "me/1.jpg"]]);
+  await repo.deleteDraftFromBox({ id: "a", key: "a3" }, [], remove);
+  assert.deepEqual([local, cloud], [["2.jpg", "1.jpg"], ["me/2.jpg", "me/1.jpg", "me/1b.jpg"]]);
+
+  const post = { ...draft("post"), photos: [uploaded("3.jpg", "me/3.jpg")] };
+  await repo.saveDraftToBox(post);
+  await repo.checkpoint(post, true, remove);
+  assert.deepEqual([local.at(-1), cloud.at(-1)], ["3.jpg", "me/1b.jpg"]);
+});
+
+test("草稿箱满了，写好的动态照样能发；自己存草稿仍要先删一篇", async () => {
+  const { disk, repo } = setup();
+  disk.set("box", JSON.stringify(Array.from({ length: MAX_SAVED_DRAFTS }, (_, i) => draft(String(i)))));
+  await assert.rejects(repo.saveDraftToBox(draft("new"), true), DraftCapacityError);
+  assert.equal((await repo.saveDraftToBox(draft("new"), true, { publishing: true })).length, MAX_SAVED_DRAFTS + 1);
+  await repo.checkpoint(draft("new"), true, async () => undefined);
+  assert.equal((await repo.loadDraftBox(options)).length, MAX_SAVED_DRAFTS);
+});
+
+test("上次已经发出去的图：只认服务器说请求不对的 400，内容规则的 400 不算", () => {
+  const before = [uploaded("1.jpg", "me/1.jpg")];
+  assert.equal(takenByEarlierPost({ status: 400, code: "INVALID_REQUEST" }, before), true);
+  assert.equal(takenByEarlierPost({ status: 400, code: "INVALID_REQUEST" }, [uploaded("1.jpg")]), false);
+  for (const problem of [{ status: 400, code: "CONTENT_NOT_ALLOWED" }, { status: 403, code: "INVALID_REQUEST" }, new TypeError("offline"), undefined]) {
+    assert.equal(takenByEarlierPost(problem, before), false);
+  }
 });

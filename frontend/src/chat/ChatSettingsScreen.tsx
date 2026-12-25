@@ -6,6 +6,7 @@ import { formatCreationSourceLabel, resolveCompanionProvenance, type CompanionPr
 import { companionModeLabel, type CompanionMode } from "../onboarding/companion-setup";
 import { AgentKeySettings } from "./AgentKeySettings";
 import { CompanionSecretSettings } from "./CompanionSecretSettings";
+import { listAlbum } from "../album/store";
 import { BadgeWallSettings } from "../community/BadgeWall";
 import { CommunityButton } from "../community/components";
 import { communitySuspended } from "../community/social-display";
@@ -30,14 +31,18 @@ import { BUBBLE_SKINS, CHAT_BACKGROUNDS, loadChatTheme, saveChatTheme, type Chat
 import { ChatKnowledgeSettings, KnowledgeEditor, type KnowledgeEdit } from "./ChatKnowledgeSettings";
 import { ReplyRulesSettings, replyRuleError } from "./ReplyRulesSettings";
 import { ConnectionSettings } from "./ConnectionSettings";
-import { MemoryEditor, MemorySettings } from "./MemorySettings";
+import { MemoryEditor, MemorySettings, type MemoryEdit } from "./MemorySettings";
 import { ReminderSettings } from "./ReminderSettings";
 import { PersonaSettings } from "./PersonaSettings";
 import { VoicePicker } from "./VoicePicker";
 import { preferredTitle, settingsPatchConfirmed, settingsPayload, type ChatSettingsPatch } from "./chat-settings-update";
 import type { ChatClient } from "./client";
+import { resetLabel } from "../wallet/wallet";
+import { WalletEntries } from "../wallet/WalletEntries";
+import { serverAtLeast } from "../settings/version";
 import { FREQUENCY_OPTIONS, frequencyLabel, memorySummary, countSummary, personaSummary, skillSummary, MEMORY_LIMIT, WORLD_LIMIT } from "./settings-details";
 import { useSettingsResource } from "./useSettingsResource";
+import { deleteChatMessage, deleteCompanionMessage, unusedSettingsNote } from "./settings-notes";
 
 const ACTIVITY = [["QUIET", "安静"], ["NORMAL", "适中"], ["ACTIVE", "活跃"]] as const;
 const INTERACTION = [["NONE", "不互动"], ["RARE", "偶尔"], ["NORMAL", "适中"], ["LIVELY", "热络"]] as const;
@@ -51,6 +56,7 @@ const PAGES = {
   persona: "人设与示例对话",
   proactive: "主动找你",
   usage: "自动活动与用量",
+  credits: "积分明细",
   memory: "记忆管理",
   world: "世界书",
   skills: "技能",
@@ -68,7 +74,7 @@ export function ChatSettingsScreen({
   client, companionId, companions = [], connectionKind, connectionsEnabled, groupSendEnabled, companionReachEnabled,
   featureLoadNotice, retryFeatures, onAvailabilityChanged, onBack, chatId, ownerId, onDeleteCompanion,
   companionName, companionMode, provenance, listTemplates, onConnectionUpdated,
-  onConversationDeleted, onOpenSkillHall, onOpenHistory, focusPersona = false, focusConnection, serverVersion,
+  onRename, onConversationDeleted, onOpenSkillHall, onOpenHistory, focusPersona = false, focusConnection, openAt, serverVersion, onLateNotice,
 }: {
   client: ChatClient;
   companionId?: string;
@@ -87,6 +93,7 @@ export function ChatSettingsScreen({
   provenance?: CompanionProvenanceRecord;
   listTemplates?: () => Promise<PersonaTemplateList>;
   onConnectionUpdated?: () => void;
+  onRename?: () => void;
   onBack?: () => void;
   onDeleteCompanion?: () => Promise<void>;
   onConversationDeleted?: () => void;
@@ -94,13 +101,17 @@ export function ChatSettingsScreen({
   onOpenHistory?: () => void;
   focusPersona?: boolean;
   focusConnection?: boolean;
+  /** The page to show at first; Back goes from it to the list of settings. */
+  openAt?: "persona" | "skills";
   serverVersion?: string;
+  /** What has to be told although the user is on another page by now. */
+  onLateNotice?: (message: string) => void;
 }) {
   const { ui } = useSkin();
   const s = useThemedStyles(createStyles);
   const initialPage = focusPersona ? "persona" : focusConnection || connectionKind ? "connection" : undefined;
-  const [page, setPage] = useState<SettingsPage | undefined>(initialPage);
-  const [edit, setEdit] = useState<KnowledgeEdit | "memory">();
+  const [page, setPage] = useState<SettingsPage | undefined>(initialPage ?? openAt);
+  const [edit, setEdit] = useState<KnowledgeEdit | MemoryEdit>();
   const memory = useSettingsResource(page === "memory" ? companionId : undefined, client.listMemories);
   const world = useSettingsResource(page === "world" ? companionId : undefined, client.listWorldEntries);
   const skills = useSettingsResource(page === "skills" ? companionId : undefined, client.listSkills);
@@ -127,12 +138,19 @@ export function ChatSettingsScreen({
   const scope = useRef(0);
   const preferences = useChatPreferences(chatId ? ownerId : undefined);
   const [deleteTarget, setDeleteTarget] = useState<"conversation" | "companion">();
+  const [albumPhotos, setAlbumPhotos] = useState(0);
   const [deleting, setDeleting] = useState(false);
   const deletingRef = useRef(false);
   const worldSupported = !!(client.listWorldEntries && client.saveWorldEntry && client.deleteWorldEntry);
   const skillsSupported = !!(client.listSkills && client.toggleOfficialSkill && client.saveOwnSkill && client.deleteOwnSkill);
   const ownerCompanion = companions.find(item => item.companionId === companionId);
   const clearToast = useCallback(() => setToast(""), []);
+  const knowsNewRequests = serverAtLeast(serverVersion, "0.11.0");
+  const left = useRef(false);
+  useEffect(() => {
+    left.current = false;
+    return () => { left.current = true; };
+  }, []);
   const applySettings = useCallback((next: ChatSettings) => {
     saved.current = next;
     setForm(next);
@@ -188,6 +206,7 @@ export function ChatSettingsScreen({
     setForm({ ...previous, ...patch });
     try {
       const result = await client.updateChatSettings(companionId, settingsPayload(previous, patch));
+      if (left.current && !settingsPatchConfirmed(patch, result)) onLateNotice?.("刚才的聊天设置没有存上，请重新设置。");
       if (generation !== scope.current) return;
       saved.current = result;
       setForm(result);
@@ -195,6 +214,8 @@ export function ChatSettingsScreen({
       if ("preferredUserTitle" in patch) setTitleDraft(result.preferredUserTitle ?? "");
       if (!settingsPatchConfirmed(patch, result)) setToast("服务端未确认更改，请重试。");
     } catch (failure) {
+      // Gone on, not given up: it was still being saved when the page was left. A Companion deleted meanwhile needs no settings.
+      if (left.current && !(failure instanceof ApiProblemError && failure.status === 404)) onLateNotice?.(`刚才的聊天设置没有存上。${safeClientMessage(failure).title}`);
       if (generation !== scope.current) return;
       setForm(previous);
       if ("preferredUserTitle" in patch) setTitleDraft(previous.preferredUserTitle ?? "");
@@ -230,6 +251,7 @@ export function ChatSettingsScreen({
     try {
       await saveChatTheme(ownerId, chatId, next);
     } catch {
+      if (left.current) onLateNotice?.("外观设置未保存，请重试。");
       if (generation === scope.current) {
         setThemePref(previous);
         setToast("外观设置未保存，请重试。");
@@ -244,7 +266,7 @@ export function ChatSettingsScreen({
 
   function updatePreference(key: "pinned" | "muted", value: boolean) {
     if (chatId) void preferences.update(chatId, { [key]: value })
-      .catch(() => setToast("会话设置未保存，请重试。"));
+      .catch(() => (left.current ? onLateNotice : setToast)?.("会话设置未保存，请重试。"));
   }
 
   function updateRules(rules: ReplyRule[], commit: boolean) {
@@ -253,40 +275,44 @@ export function ChatSettingsScreen({
   }
 
   const formExit = useRef<(() => void) | null>(null);
-  const exitRef = useRef(false);
-  async function handleBack() {
-    if (pending.current || themePending.current || preferences.busy || deletingRef.current || exitRef.current) return;
-    exitRef.current = true;
-    try {
-      if ((connectionMode || page === "agent") && formExit.current) { formExit.current(); return; }
-      if (connectionMode) {
-        Keyboard.dismiss();
-        setConnectionMode(undefined);
-        return;
-      }
-      if (page === "title") await save({ preferredUserTitle: preferredTitle(titleDraft) });
-      if (page === "rules" && rulesDraft) {
-        if (rulesDraft.every(rule => !replyRuleError(rule))) await save({ replyRules: rulesDraft });
-        else setToast("未完成的正则规则尚未保存。");
-      }
+  /** Whatever is being saved goes on by itself; only a deletion has to be waited for. */
+  function handleBack() {
+    if (deletingRef.current) return;
+    if ((connectionMode || page === "agent") && formExit.current) { formExit.current(); return; }
+    if (connectionMode) {
       Keyboard.dismiss();
-      if ((page === "connection" && initialPage !== "connection") || page === "rules" || page === "secret" || page === "agent") setPage("advanced");
-      else if (page && !initialPage) setPage(undefined);
-      else onBack?.();
-    } finally { exitRef.current = false; }
+      setConnectionMode(undefined);
+      return;
+    }
+    if (page === "title") void save({ preferredUserTitle: preferredTitle(titleDraft) });
+    if (page === "rules" && rulesDraft) {
+      if (rulesDraft.every(rule => !replyRuleError(rule))) void save({ replyRules: rulesDraft });
+      else setToast("未完成的正则规则尚未保存。");
+    }
+    Keyboard.dismiss();
+    if (page === "credits") setPage("usage");
+    else if ((page === "connection" && initialPage !== "connection") || page === "rules" || page === "secret" || page === "agent") setPage("advanced");
+    else if (page && !initialPage) setPage(undefined);
+    else onBack?.();
   }
   const back = useRef(handleBack);
   back.current = handleBack;
   useEffect(() => {
     const sub = BackHandler.addEventListener("hardwareBackPress", () => {
-      void back.current();
+      back.current();
       return true;
     });
     return () => sub.remove();
   }, []);
 
+  async function askDeleteCompanion() {
+    const items = ownerId && companionId ? await listAlbum({ ownerId, companionId }).catch(() => []) : [];
+    setAlbumPhotos(items.filter(item => item.kind !== "chat_quote").length);
+    setDeleteTarget("companion");
+  }
+
   async function confirmDelete() {
-    if (!deleteTarget || deletingRef.current || pending.current) return;
+    if (!deleteTarget || deletingRef.current) return;
     deletingRef.current = true;
     const generation = scope.current;
     setDeleting(true);
@@ -314,10 +340,11 @@ export function ChatSettingsScreen({
   const skillCounts = skillSummary(skills.data);
   const validRules = rulesDraft?.every(rule => !replyRuleError(rule)) ?? false;
   const resolvedProvenance = resolveCompanionProvenance(provenance, companionMode);
-  const personaCreationSubtitle = `创建方式：${formatCreationSourceLabel(resolvedProvenance, "未记录方式（可点击套用模板）")}`;
+  const personaCreationSubtitle = resolvedProvenance && `创建方式：${formatCreationSourceLabel(resolvedProvenance)}`;
   const rawPersonaDetail = personaSummary(persona.data);
   const personaDetail = rawPersonaDetail === "已填 0 项" ? "待完善" : rawPersonaDetail;
   const connectionLabel = companionModeLabel({ ...companionMode, base: connection?.kind ?? companionMode?.base });
+  const settingsNote = unusedSettingsNote(page, { base: connection?.kind ?? companionMode?.base, local: companionMode?.local });
   const pendingView = notice
     ? <GlassEmptyState compact icon="cloud-offline-outline" title={notice} actionLabel="重新加载" onAction={() => setReload(value => value + 1)} />
     : <DewdropLoader size="sm" label="正在读取聊天设置" />;
@@ -345,6 +372,7 @@ export function ChatSettingsScreen({
         </View></Group> : pendingView;
       case "persona":
         return companionId && <>
+          {ownerCompanion?.socialReady && <Text style={s.meta}>改了名字和人设，社区主页不会跟着变。主页上的名字和公开简介，在家机主页的「社区公开设置」里改。</Text>}
           <PersonaSettings
             key={companionId}
             client={client}
@@ -354,6 +382,7 @@ export function ChatSettingsScreen({
             provenance={provenance}
             companionMode={companionMode}
             listTemplates={listTemplates}
+            onRename={onRename}
           />
           {focusPersona && ownerId && ownerCompanion && client.companionBadges
             && <BadgeWallSettings key={JSON.stringify([ownerId, companionId])} client={client} id={companionId} />}
@@ -368,9 +397,13 @@ export function ChatSettingsScreen({
               <SettingsRow kind="content" label="可用积分" detail={credits.available.toLocaleString("zh-CN")} />
               <SettingsRow kind="content" label="调用中已预留" detail={credits.reserved.toLocaleString("zh-CN")}
                 subtitle="预留额已从可用积分中扣除，最终用量以结算为准。" />
+              {client.walletEntries && knowsNewRequests && <SettingsRow kind="link" label={PAGES.credits} onPress={open("credits")} />}
               {credits.state === "FROZEN" && <SettingsRow kind="content" label="积分已冻结"
                 subtitle="解冻前无法用积分支付模型调用。" />}
-            </> : credits ? <SettingsRow kind="content" label="平台积分未启用"
+            </> : credits?.daily ? <SettingsRow kind="content" label="今天还剩的免费次数"
+              detail={`${Math.max(0, credits.daily.maxCalls - credits.daily.usedCalls)} / ${credits.daily.maxCalls}`}
+              subtitle={`所有家机合计，回复、日记、主动联系都算。${resetLabel(Date.parse(credits.daily.resetsAt), Date.now())} 重新计算。`} />
+              : credits ? <SettingsRow kind="content" label="平台积分未启用"
               subtitle="平台模型按家机的每日额度使用。" />
               : <DewdropLoader size="sm" label="正在读取平台额度" />}
             {credits && !wallet.error && <SettingsRow kind="action" icon="refresh-outline" label="刷新额度" onPress={wallet.retry} />}
@@ -388,10 +421,12 @@ export function ChatSettingsScreen({
             <SettingsRow kind="content" label="自带 Key 与外部连接"
               subtitle="外部服务的用量请查看对应服务商。此页的平台额度不包含外部用量。" />
             <SettingsRow kind="content" label="社区操作次数"
-              subtitle="发帖和评论次数在家机活动设置中查看，不能用来推算模型费用。这里显示平台额度，暂不提供逐次扣费明细。" />
+              subtitle="发帖和评论次数在家机活动设置中查看，不能用来推算模型费用。" />
           </Group>
         </>;
       }
+      case "credits":
+        return client.walletEntries && <WalletEntries read={client.walletEntries} />;
       case "proactive": {
         if (!form) return pendingView;
         const value = form.proactive ?? "OFF";
@@ -412,7 +447,8 @@ export function ChatSettingsScreen({
             <Text style={s.meta}>{MEMORY_COPY[value]}</Text>
             {value !== "OFF" && <Text style={s.meta}>整理时可能调用模型，用量取决于当前连接。没有值得记的，就不会有新记忆。</Text>}
           </View></Group> : pendingView}
-          {companionId && client.listMemories && <MemorySettings client={client} companionId={companionId} resource={memory} />}
+          {companionId && client.listMemories && <MemorySettings client={client} companionId={companionId} resource={memory}
+            onEdit={client.updateMemory && knowsNewRequests ? setEdit : undefined} />}
         </>;
       }
       case "world":
@@ -501,7 +537,7 @@ export function ChatSettingsScreen({
                 detail={form && memorySummary(form.autoMemory ?? "SOMETIMES", memory.data?.items.length)} onPress={open("memory")} />
               {worldSupported && <SettingsRow kind="link" label={PAGES.world} icon="book-outline" detail={countSummary(world.data?.items.length)} onPress={open("world")} />}
               {skillsSupported && <SettingsRow kind="link" label={PAGES.skills} icon="grid-outline"
-                detail={skillCounts && `${skillCounts.enabled} / ${skillCounts.total}`} onPress={open("skills")} />}
+                detail={skillCounts && `${skillCounts.enabled} / ${skillCounts.max}`} onPress={open("skills")} />}
               {client.listReminders && client.cancelReminder && <SettingsRow kind="link" label={PAGES.reminders} icon="time-outline"
                 detail={countSummary(reminders.data?.items.length, "无")} onPress={open("reminders")} />}
             </Group>
@@ -511,7 +547,7 @@ export function ChatSettingsScreen({
           </>}
           {(onConversationDeleted || onDeleteCompanion) && <Group>
             {onConversationDeleted && <SettingsRow kind="danger" label="删除会话" icon="trash-outline" onPress={() => setDeleteTarget("conversation")} />}
-            {onDeleteCompanion && <SettingsRow kind="danger" label="删除这位家机" icon="person-remove-outline" onPress={() => setDeleteTarget("companion")} />}
+            {onDeleteCompanion && <SettingsRow kind="danger" label="删除这位家机" icon="person-remove-outline" onPress={() => void askDeleteCompanion()} />}
           </Group>}
         </>;
     }
@@ -520,7 +556,7 @@ export function ChatSettingsScreen({
   const title = connectionMode === "key" ? "自带 API Key" : connectionMode === "external" ? "连接外部 HTTPS 服务" : page ? PAGES[page] : "聊天设置";
   let headerAction: ReactNode;
   if (page === "memory" && client.addMemory && memory.data) headerAction = <GlassHeaderAction label="新增长期记忆" icon="add"
-    disabled={memory.data.items.length >= MEMORY_LIMIT} onPress={() => setEdit("memory")} />;
+    disabled={memory.data.items.length >= MEMORY_LIMIT} onPress={() => setEdit({ kind: "memory" })} />;
   if (page === "world" && world.data) headerAction = <GlassHeaderAction label="新增世界书条目" icon="add"
     disabled={world.data.items.length >= WORLD_LIMIT} onPress={() => setEdit({ kind: "world" })} />;
   if (page === "rules" && rulesDraft) headerAction = saving ? <DewdropLoader size="sm" accessibilityLabel="正在保存规则" />
@@ -531,15 +567,15 @@ export function ChatSettingsScreen({
   if (page === "skills" && onOpenSkillHall) headerAction = <GlassHeaderAction label="技能广场" onPress={() => onOpenSkillHall()} />;
   return <View style={s.root}>
     <KeyboardSafeFormView key={page ?? "settings"} contentContainerStyle={s.content}
-      header={<SubPageHeader title={title} right={headerAction} onBack={onBack ? () => void handleBack() : undefined} />}>
+      header={<SubPageHeader title={title} right={headerAction} onBack={onBack ? handleBack : undefined} />}>
+      {settingsNote && <Text style={s.note}>{settingsNote}</Text>}
       {renderPage()}
     </KeyboardSafeFormView>
-    {companionId && edit === "memory" && <MemoryEditor client={client} companionId={companionId} resource={memory} onClose={() => setEdit(undefined)} />}
-    {companionId && edit && edit !== "memory" && <KnowledgeEditor client={client} companionId={companionId}
+    {companionId && edit?.kind === "memory" && <MemoryEditor client={client} companionId={companionId} resource={memory} entry={edit.entry} onClose={() => setEdit(undefined)} />}
+    {companionId && edit && edit.kind !== "memory" && <KnowledgeEditor client={client} companionId={companionId}
       world={world} skills={skills} edit={edit} onClose={() => setEdit(undefined)} />}
     <GlassConfirmSheet visible={!!deleteTarget} title={deleteTarget === "conversation" ? "删除会话？" : "删除这位家机？"}
-      message={deleteTarget === "conversation" ? "删除后无法恢复这段聊天记录。"
-        : "删除后，这位家机的聊天、日记和记忆无法恢复，社区动态也会撤下。人设和头像在 App 里看不到了，但服务器上还留着，见隐私政策第 8 节。"}
+      message={deleteTarget === "conversation" ? deleteChatMessage(!!companionId) : deleteCompanionMessage(albumPhotos)}
       danger busy={deleting} confirmLabel="确认删除" onClose={() => setDeleteTarget(undefined)} onConfirm={() => void confirmDelete()} />
     <TopGlassToast message={toast || undefined} onHide={clearToast} />
   </View>;
@@ -564,6 +600,7 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   padded: { padding: 12, gap: 8 },
   sectionTitle: { fontSize: 13, fontWeight: "700", color: ui.muted },
   meta: { color: ui.muted, fontSize: 13, lineHeight: 18, paddingVertical: 8 },
+  note: { color: ui.accentInk, backgroundColor: ui.accentWash, borderRadius: RADIUS.cardInner, padding: 12, fontSize: 13, lineHeight: 19 },
   options: { flexDirection: "row", flexWrap: "wrap", gap: 6, paddingVertical: 6 },
   input: { minHeight: 44, color: ui.ink, paddingHorizontal: 12 },
   swatchWrap: { borderRadius: RADIUS.pill, overflow: "hidden" },

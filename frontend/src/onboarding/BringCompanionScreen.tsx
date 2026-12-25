@@ -1,5 +1,5 @@
 import { MEMORY_LIMIT, WORLD_LIMIT } from "../chat/settings-details";
-import { KeyboardSafeFormView } from "../components/KeyboardSafeFormView";
+import { KeyboardSafeFormView, OpensInSight } from "../components/KeyboardSafeFormView";
 import { templatePreview } from "./template-preview";
 import { PersonaSettings } from "../chat/PersonaSettings";
 import { useSettingsResource } from "../chat/useSettingsResource";
@@ -38,11 +38,14 @@ import { CARD_FILE_LIMIT, cardJsonFromPng, isPng } from "./card-file";
 import { isBest, isOpen, places, ways, waysFrom, type PlaceId, type WayId, type WaysOpen } from "./companion-places";
 import { openPickedFile, readPickedFile, type PickedFile } from "./picked-file";
 import { hasCommunityDoor } from "../chat/community-door";
-import { cutNotes, formatCandidatePreview, importCardName, keptOf, ownerWordNote, prepareImportCard, sendableCard } from "./import-card";
+import { serverAtLeast } from "../settings/version";
+import { blockedReason, cutNotes, formatCandidatePreview, importCardName, isCutNote, ownerWordNote, prepareImportCard, sendableCard, worldBookCard, worldBookEntries,
+  type SendableCard } from "./import-card";
+import { keepCardPicture } from "./card-picture";
 import { clearLocalAgentDraft, readLocalAgentDraft, saveLocalAgentDraft, type LocalAgentDraft } from "./localAgentDraft";
 import { connectionConsent, connectionMessage, extendedImportAvailability, validateExternal } from "./connection-client";
 
-type Step = "templates" | "entry" | "details" | "review" | "reply" | "external" | "agent-choice" | "agent-identity";
+type Step = "templates" | "entry" | "rename" | "details" | "review" | "reply" | "external" | "agent-choice" | "agent-identity";
 type Method = "card" | "manual" | "chat-log" | "letter" | "export";
 export type AgentUse = "chat" | "community";
 
@@ -67,8 +70,8 @@ const COMPANION_LIMIT_MESSAGE = `每个账号最多可接入 ${COMPANION_LIMIT} 
 
 export function BringCompanionScreen({ initialTemplateId, initialPath, api, existingCompanionId, ownerId, companionCount, companions, currentCompanionId, rosterReady, reloadRoster, modes, features, featuresPending, retryFeatures, canConfigureConnection, onCreated, onConnectAgent, onBack }: {
   initialTemplateId?: string;
-  /** Chosen before this page opened: back leaves it instead of asking again. */
-  initialPath?: "new" | "import";
+  /** Chosen before this page opened: back leaves it instead of asking again. rename: only the name of `existingCompanionId`. */
+  initialPath?: "new" | "import" | "rename";
   api: ClientApi;
   existingCompanionId?: string;
   ownerId?: string;
@@ -84,20 +87,22 @@ export function BringCompanionScreen({ initialTemplateId, initialPath, api, exis
   featuresPending: boolean;
   retryFeatures: () => void;
   canConfigureConnection: boolean;
-  onCreated: (identity: CompanionIdentity, approvedFields: string[], connectionKind?: NewConnection) => void;
+  /** `picture`: the one of the card, offered as the avatar. */
+  onCreated: (identity: CompanionIdentity, approvedFields: string[], connectionKind?: NewConnection, picture?: string) => void;
   onBack: () => void;
 }) {
   const s = useThemedStyles(createStyles);
   const { ui } = useSkin();
   const [agentDraft, setAgentDraft] = useState<LocalAgentDraft>();
-  const [confirm, setConfirm] = useState<{ kind: "exit" } | { kind: "partial"; card: Record<string, unknown>; message: string } | { kind: "bind"; companionId: string }>();
+  const [confirm, setConfirm] = useState<{ kind: "exit" } | { kind: "partial"; card: SendableCard; message: string } | { kind: "bind"; companionId: string }>();
   const bindTarget = confirm?.kind === "bind" ? resolveOwnedCompanion(companions, confirm.companionId) : undefined;
   const resumedTarget = agentDraft && "companionId" in agentDraft ? resolveOwnedCompanion(companions, agentDraft.companionId) : undefined;
   const [agentName, setAgentName] = useState("");
   const [path, setPath] = useState(initialPath);
   const [place, setPlace] = useState<PlaceId>();
   const [agentUse, setAgentUse] = useState<AgentUse>("chat");
-  const [step, setStep] = useState<Step>("entry");
+  const currentName = resolveOwnedCompanion(companions, existingCompanionId)?.displayName ?? "";
+  const [step, setStep] = useState<Step>(initialPath === "rename" ? "rename" : "entry");
   const [method, setMethod] = useState<Method>("manual");
   const [help, setHelp] = useState(false);
   const [templates, setTemplates] = useState<PersonaTemplate[]>();
@@ -112,7 +117,7 @@ export function BringCompanionScreen({ initialTemplateId, initialPath, api, exis
   const [templateNames, setTemplateNames] = useState<Record<string, string>>({});
   const templateName = template ? templateNames[template.id] ?? importCardName(template.card) : "";
   const reviewBackStep = useRef<Step>("details");
-  const [name, setName] = useState("");
+  const [name, setName] = useState(initialPath === "rename" ? currentName : "");
   const [description, setDescription] = useState("");
   const [personality, setPersonality] = useState("");
   const [extName, setExtName] = useState("");
@@ -121,7 +126,7 @@ export function BringCompanionScreen({ initialTemplateId, initialPath, api, exis
   const [extConsent, setExtConsent] = useState(false);
   const [createdExternal, setCreatedExternal] = useState<CompanionIdentity>();
   const [raw, setRaw] = useState("");
-  const [file, setFile] = useState<{ name: string; size: number; text: string }>();
+  const [file, setFile] = useState<{ name: string; size: number; text: string; picture?: Uint8Array }>();
   const [letter, setLetter] = useState(emptyLetter);
   const [aiExport, setAiExport] = useState(emptyExport);
   const [progress, setProgress] = useState<AiExportProgress>();
@@ -136,7 +141,7 @@ export function BringCompanionScreen({ initialTemplateId, initialPath, api, exis
   const [importName, setImportName] = useState("");
   const [savedImportId, setSavedImportId] = useState<string>();
   const reviewKey = ownerId ? `companion:import-review:v1:${ownerId}:${existingCompanionId ?? "new"}` : undefined;
-  const [review, setReview] = useState<ImportReview & { confirmExamples: boolean }>();
+  const [review, setReview] = useState<ImportReview & { confirmExamples: boolean; source: ImportReviewSource; notes: string[] }>();
   const [selected, setSelected] = useState<string[]>([]);
   const [connectionKind, setConnectionKind] = useState<"key">();
   const [busy, setBusy] = useState(false);
@@ -174,16 +179,26 @@ export function BringCompanionScreen({ initialTemplateId, initialPath, api, exis
     return () => { current = false; };
   }, [api, reviewKey]);
 
-  function showReview(result: ImportReview, source: ImportReviewSource) {
+  function showReview(result: ImportReview, source: ImportReviewSource, sent?: SendableCard) {
     const defaults = importReviewDefaults(result, !!existingCompanionId, source);
-    setReview({ ...result, confirmExamples: defaults.confirmExamples });
-    setSelected(defaults.selected);
+    setReview({ ...result, confirmExamples: defaults.confirmExamples, source, notes: [...(sent?.notes ?? []), ...cutNotes(result.findings, sent?.lengths)] });
+    setSelected(sent?.book ? (result.draft?.candidates ?? []).filter(canKeep).map(item => item.id) : defaults.selected);
     setStep("review");
   }
 
   async function clearSavedReview() {
     if (reviewKey) await AsyncStorage.removeItem(reviewKey).catch(() => undefined);
     if (mounted.current) setSavedImportId(undefined);
+  }
+
+  /** It was approved before, and only the answer got lost: importing it again would make a second one. */
+  async function alreadyApproved() {
+    await clearSavedReview();
+    if (!mounted.current) return;
+    setReview(undefined);
+    setStep("entry");
+    setMessage(existingCompanionId ? "这份资料已经更新好了，不用再导入。" : "这位家机已经建好了，在小家里。");
+    reloadRoster();
   }
 
   function resumeReview() {
@@ -194,6 +209,7 @@ export function BringCompanionScreen({ initialTemplateId, initialPath, api, exis
         const result = await api.getCompanionImport!(id);
         if (!mounted.current) return;
         if (result.status === "REVIEWABLE") showReview(result, "resume");
+        else if (result.status === "APPROVED") await alreadyApproved();
         else {
           await clearSavedReview();
           if (mounted.current) setMessage("上次的资料已无法继续编辑，请重新导入。");
@@ -214,6 +230,7 @@ export function BringCompanionScreen({ initialTemplateId, initialPath, api, exis
         if (discard) setAgentName("");
         setStep("agent-choice");
         break;
+      case "rename": onBack(); break;
       case "agent-choice": setStep("entry"); break;
       case "templates":
         if (discard) { setTemplate(undefined); setTemplateNames({}); void clearSavedReview(); }
@@ -240,7 +257,8 @@ export function BringCompanionScreen({ initialTemplateId, initialPath, api, exis
     }
   }
 
-  const dirty = step === "agent-identity" ? hasSetupChanges(agentName)
+  const dirty = step === "rename" ? name.trim() !== currentName
+    : step === "agent-identity" ? hasSetupChanges(agentName)
     : step === "external" ? hasSetupChanges(createdExternal ? undefined : extName, extEndpoint, extToken, extConsent)
     : step === "details" ? (method === "chat-log"
       ? hasSetupChanges(chatLogText, !!chatLogFile, chatLogName)
@@ -279,8 +297,14 @@ export function BringCompanionScreen({ initialTemplateId, initialPath, api, exis
     ids: candidates.filter(item => item.field === field && canKeep(item)).map(item => item.id) }));
   const unticked = leftBehind(candidates, selected);
   const wordNote = ownerWordNote(candidates.filter(canKeep).map(item => formatCandidatePreview(item.field, item.value)));
-  const cuts = cutNotes(review?.findings ?? []);
+  const cuts = review?.notes ?? [];
   const required = candidates.find(item => item.field === "displayName" && canKeep(item));
+  /** What was read is still on the page before, with a field for the name. */
+  const canFixName = reviewBackStep.current === "details" && (review?.source === "card" || review?.source === "letter");
+  /** A server before 0.11.0 took the letter's own name and not the one typed here: then only the letter can be put right. */
+  const typedName = letter.name.trim().replace(/\s+/g, " ");
+  const recentServer = serverAtLeast(features?.version, "0.11.0");
+  const nameIgnored = !recentServer && canFixName && review?.source === "letter" && !!typedName && candidates.some(item => item.field === "displayName" && item.value !== typedName);
   function toggleAll(ids: readonly string[]) {
     setSelected(current => {
       const rest = current.filter(id => !ids.includes(id));
@@ -323,19 +347,30 @@ export function BringCompanionScreen({ initialTemplateId, initialPath, api, exis
         : extendedImportAvailability().message);
       return;
     }
+    const worldBook = worldBookEntries(payload);
+    if (worldBook) {
+      if (!currentName) {
+        setMessage("这是世界书，不是角色卡。先把 TA 建好，再在 TA 的主页点「更新导入资料」，选「角色卡」带进来。");
+        return;
+      }
+      const book = worldBookCard(worldBook, importName.trim() || currentName, recentServer);
+      if (book) await submitCard(book, "details");
+      else setMessage(CARD_SIZE_MESSAGE);
+      return;
+    }
     const prepared = prepareImportCard(payload, method === "card" ? importName : "");
     if (!prepared) {
       setMessage("请选择包含一位家机资料的角色卡。");
       return;
     }
-    const card = sendableCard(prepared.card);
+    const card = sendableCard(prepared.card, recentServer);
     if (!card) {
       setMessage(CARD_SIZE_MESSAGE);
       return;
     }
-    if (!importCardName(card)) {
+    if (!importCardName(card.card)) {
       setMissingName(true);
-      setMessage("请在上方补填家机名字，再核对资料。");
+      setMessage("请补填家机名字，再核对资料。");
       return;
     }
     if (prepared.partial) {
@@ -345,26 +380,27 @@ export function BringCompanionScreen({ initialTemplateId, initialPath, api, exis
     await submitCard(card, "details");
   }
 
-  async function openReview(result: ImportReview, source: ImportReviewSource, returnTo: Step = "details") {
+  async function openReview(result: ImportReview, source: ImportReviewSource, returnTo: Step = "details", sent?: SendableCard) {
     reviewBackStep.current = returnTo;
     if (reviewKey && result.status === "REVIEWABLE") {
       await AsyncStorage.setItem(reviewKey, result.id).catch(() => undefined);
       if (!mounted.current) return;
       setSavedImportId(result.id);
     }
-    showReview(result, source);
+    showReview(result, source, sent);
   }
 
-  async function submitCard(card: Record<string, unknown>, returnTo: Step) {
+  async function submitCard(sent: SendableCard, returnTo: Step) {
+    const { card } = sent;
     const result = await api.createCompanionImport(card, keys.forRequest("import", card));
     if (!mounted.current) return;
     keys.complete("import");
-    await openReview(result, "card", returnTo);
+    await openReview(result, "card", returnTo, sent);
   }
 
   function submitLetter() {
     Keyboard.dismiss();
-    const input = { text: letter.text.trim(), ...(letter.needsName ? { name: letter.name.trim() } : {}) };
+    const input = { text: letter.text.trim(), ...(letter.name.trim() ? { name: letter.name.trim() } : {}) };
     void run(async () => {
       const result = await api.createLetterImport!(input, keys.forRequest("letter-import", input));
       if (!mounted.current) return;
@@ -421,6 +457,14 @@ export function BringCompanionScreen({ initialTemplateId, initialPath, api, exis
     }
     return api.approveCompanionImport(draft.id, [candidate.id], existingCompanionId,
       keys.forRequest(`${operation}-approve`, [draft.id, candidate.id]));
+  }
+
+  function rename() {
+    Keyboard.dismiss();
+    void run(async () => {
+      const identity = await createNamedIdentity(name, "rename");
+      if (identity && mounted.current) onCreated(identity, ["displayName"]);
+    });
   }
 
   async function createLocalAgent(name: string, importKey: string, approvalKey: string) {
@@ -554,7 +598,7 @@ export function BringCompanionScreen({ initialTemplateId, initialPath, api, exis
         setMessage("这张图片里没有角色资料。聊天软件发图时会压缩图片，资料会丢失，请用下载到的原文件。");
         return;
       }
-      setFile({ name, size, text: value });
+      setFile({ name, size, text: value, ...(png && { picture: bytes }) });
       setImportName("");
       setMissingName(false);
     });
@@ -643,8 +687,17 @@ export function BringCompanionScreen({ initialTemplateId, initialPath, api, exis
     if (!review || !required) return;
     const ids = [...selected].sort();
     void run(async () => {
-      const identity = await api.approveCompanionImport(review.id, ids, existingCompanionId,
-        keys.forRequest("approve", [review.id, ids, existingCompanionId]));
+      let identity: CompanionIdentity;
+      try {
+        identity = await api.approveCompanionImport(review.id, ids, existingCompanionId,
+          keys.forRequest("approve", [review.id, ids, existingCompanionId]));
+      } catch (error) {
+        const state = error instanceof ApiProblemError && error.status === 409 && error.code === "INVALID_STATE"
+          ? await api.getCompanionImport?.(review.id).catch(() => undefined) : undefined;
+        if (state?.status !== "APPROVED") throw error;
+        await alreadyApproved();
+        return;
+      }
       await clearSavedReview();
       if (!mounted.current) return;
       const fields = candidates.filter(item => ids.includes(item.id)).map(item => item.field);
@@ -682,7 +735,11 @@ export function BringCompanionScreen({ initialTemplateId, initialPath, api, exis
       }
       if (reviewBackStep.current === "templates" && api.chat?.getPersona && api.chat.savePersona) {
         setImported({ identity, fields, kind, provenance: savedProvenance });
-      } else onCreated(identity, fields, kind);
+      } else {
+        const picture = !existingCompanionId && review.source === "card" && method === "card" && file?.picture
+          ? await keepCardPicture(file.picture).catch(() => undefined) : undefined;
+        if (mounted.current) onCreated(identity, fields, kind, picture);
+      }
     });
   }
 
@@ -728,7 +785,7 @@ export function BringCompanionScreen({ initialTemplateId, initialPath, api, exis
     manual: existingCompanionId ? "填写家机资料" : path === "import" ? "写下 TA 的样子" : "从零创建",
     card: "导入角色卡", letter: ways.letter.title, export: ways.export.title, "chat-log": twinOption.title,
   };
-  const heading = step === "entry" ? (existingCompanionId ? "更新家机资料" : placeTitle ? "TA 怎么过来？"
+  const heading = step === "rename" ? "改名字" : step === "entry" ? (existingCompanionId ? "更新家机资料" : placeTitle ? "TA 怎么过来？"
       : path === "new" ? "新建家机" : path === "import" ? "TA 现在住在哪里？" : "添加家机")
     : step === "templates" ? "挑一个人设模板"
     : step === "external" ? "连接外部 HTTPS 服务"
@@ -738,6 +795,7 @@ export function BringCompanionScreen({ initialTemplateId, initialPath, api, exis
     : step === "review" ? "核对家机资料"
     : "选择回复方式";
   const subtitle = {
+    rename: "TA 的记忆、人设和聊天都不变。",
     entry: existingCompanionId ? "选择这次更新资料的方式" : atLimit ? "家机数量已达上限"
       : place ? `从「${placeTitle}」过来，带得来和带不来的都写在下面` : path === "new" ? "从模板开始，或自己填写资料"
       : path === "import" ? "从 TA 现在的地方选一个带过来的办法" : "你想从哪里开始？",
@@ -781,7 +839,7 @@ export function BringCompanionScreen({ initialTemplateId, initialPath, api, exis
       <GlassIcon label="返回" icon="chevron-back" onPress={back} disabled={busy} />
       {step === "entry" && <GlassIcon label="添加家机的方式" icon="information-circle-outline" onPress={() => setHelp(true)} />}
     </View>}>
-      {step !== "entry" && step !== "external" && step !== "templates" && step !== "agent-identity" && step !== "agent-choice" && !existingCompanionId && <View style={s.progress} accessible
+      {step !== "entry" && step !== "rename" && step !== "external" && step !== "templates" && step !== "agent-identity" && step !== "agent-choice" && !existingCompanionId && <View style={s.progress} accessible
         accessibilityLabel={step === "details" || step === "review" ? "第 1 步，共 2 步" : "第 2 步，共 2 步"}>
         <View style={[s.segment, s.segmentCurrent]} />
         <View style={[s.segment, step === "reply" && s.segmentCurrent]} />
@@ -833,18 +891,18 @@ export function BringCompanionScreen({ initialTemplateId, initialPath, api, exis
                 setTemplate(item);
                 setMessage("");
               }} />
-            {selected && <GlassCard>
+            {selected && <OpensInSight><GlassCard>
               <BringField label="名字" value={templateName} onChangeText={value => setTemplateNames(previous => ({ ...previous, [item.id]: value }))} editable={!busy} maxLength={200} />
               <BringButton label="核对模板资料" disabled={busy || !templateName.trim()}
                 onPress={() => {
                   Keyboard.dismiss();
                   setMethod("card");
-                  void run(() => submitCard({ ...item.card, data: {
+                  void run(() => submitCard({ card: { ...item.card, data: {
                     name: templateName.trim(), description: preview.description, personality: preview.personality,
                     ...(preview.examples && { mes_example: preview.examples }),
-                  } }, "templates"));
+                  } }, notes: [], lengths: {} }, "templates"));
                 }} />
-            </GlassCard>}
+            </GlassCard></OpensInSight>}
           </View>;
         })}
       </>}
@@ -878,6 +936,12 @@ export function BringCompanionScreen({ initialTemplateId, initialPath, api, exis
           description={item.companionId === currentCompanionId ? "当前小家家机" : item.handle ? `@${item.handle}` : agentUse === "community" ? "还没有社区主页" : "绑定前会再次确认"}
           onPress={() => chooseAgentTarget(item.companionId)} />)}
       </>}
+
+      {step === "rename" && <GlassCard>
+        <BringField label="名字" value={name} onChangeText={setName} editable={!busy} maxLength={200} />
+        <Text style={s.body}>人设正文里写着的旧名字不会跟着改，要改的话在「人设与示例对话」里改。</Text>
+        <BringButton label="保存名字" disabled={busy || !name.trim() || name.trim() === currentName} onPress={rename} />
+      </GlassCard>}
 
       {step === "agent-identity" && <GlassCard>
         <BringField label="家机显示名称" placeholder="输入新家机的名称" value={agentName}
@@ -979,9 +1043,7 @@ export function BringCompanionScreen({ initialTemplateId, initialPath, api, exis
           </>}
         </> : <>
           <BringButton label="选择角色卡文件" secondary disabled={busy} onPress={pickFile} />
-          <Text style={s.body}>支持 PNG 和 JSON 角色卡，也可以粘贴 JSON。私密记忆库不会导入。请先移除密码、密钥和私人聊天记录。</Text>
-          {missingName && <BringField label="家机名字" placeholder="请补填家机名字" value={importName}
-            onChangeText={setImportName} editable={!busy} maxLength={200} />}
+          <Text style={s.body}>支持 PNG 和 JSON 角色卡，也可以粘贴 JSON。{existingCompanionId ? "单独的世界书文件也可以。" : ""}私密记忆库不会导入。请先移除密码、密钥和私人聊天记录。</Text>
           {file ? <View style={s.fileRow}>
             <View style={s.flex}>
               <Text numberOfLines={1} style={s.label}>{file.name}</Text>
@@ -996,6 +1058,8 @@ export function BringCompanionScreen({ initialTemplateId, initialPath, api, exis
           </View> : <BringField label="粘贴角色卡" placeholder="粘贴角色卡内容" value={raw}
             onChangeText={value => { setRaw(value); setMessage(""); setImportName(""); setMissingName(false); }}
             editable={!busy} multiline scrollEnabled style={s.pasteInput} autoCapitalize="none" autoCorrect={false} />}
+          <BringField label={missingName ? "家机名字" : "TA 的名字（选填，读错时再填）"} placeholder={missingName ? "请补填家机名字" : "不填就用卡里的名字"} value={importName}
+            onChangeText={setImportName} editable={!busy} maxLength={200} />
           <BringButton label="核对角色卡" disabled={busy || !(file?.text ?? raw).trim()}
             onPress={() => { Keyboard.dismiss(); void run(() => inspect(file?.text ?? raw)); }} />
         </>}
@@ -1013,10 +1077,10 @@ export function BringCompanionScreen({ initialTemplateId, initialPath, api, exis
         {cuts.length > 0 && <GlassCard>
           <Text style={s.label}>有内容没有全部带入</Text>
           {cuts.map((note, index) => <Text key={index} style={s.body}>{note}</Text>)}
-          <Text style={s.body}>最要紧的内容可以先在原处删短，或保存后到聊天设置的「人设与示例对话」里修改。</Text>
+          <Text style={s.body}>最要紧的内容可以先在原处删短，或保存后到聊天设置的「人设与示例对话」和「世界书」里补。</Text>
         </GlassCard>}
         {existingCompanionId && <Text style={s.body}>
-          名字会随本次导入更新。勾选的人设项会替换原内容，未勾选的保持不变。
+          名字会随本次导入更新。勾选的人设项会替换原来的同一项，未勾选的保持不变。原来的人设是一整段时，简介和性格会接在后面；勾选「人设」才会整段换掉。
         </Text>}
         {existingCompanionId && candidates.some(item => item.field === "worldEntry" || item.field === "memory") &&
           <Text style={s.body}>勾选的记忆和世界书会加进去，不会替换已有的。连同已有的，记忆最多 {MEMORY_LIMIT} 条，世界书最多 {WORLD_LIMIT} 条。</Text>}
@@ -1026,13 +1090,18 @@ export function BringCompanionScreen({ initialTemplateId, initialPath, api, exis
             label={`${ids.every(id => selected.includes(id)) ? "取消" : existingCompanionId ? "导入" : "保留"}全部 ${ids.length} 条${name}`} />)}
           <GlassCard>
           <Text style={s.label}>{labels[item.field] ?? "资料"}</Text>
-          <Text style={s.body}>{canKeep(item) ? formatCandidatePreview(item.field, item.value) : "该项未通过检查，无法带入。"}</Text>
+          <Text style={s.body}>{canKeep(item) ? formatCandidatePreview(item.field, item.value) : blockedReason(item, review!.findings)}</Text>
+          {item.field === "displayName" && nameIgnored && <Text style={s.body}>你填的名字这次没有用上，用的还是信里写的。</Text>}
+          {item.field === "displayName" && canFixName && <BringButton label="名字不对" secondary disabled={busy} onPress={() => {
+            setMessage(nameIgnored ? "把回信里【名字】后面改成对的，再核对一次。" : "在名字那一栏填上对的，再核对一次。");
+            setStep("details");
+          }} />}
           {canKeep(item) && item.id !== required?.id && <Check label={existingCompanionId ? "导入这项" : "保留这项"} checked={selected.includes(item.id)}
             onPress={() => setSelected(current => current.includes(item.id) ? current.filter(id => id !== item.id) : [...current, item.id])}
             disabled={busy} />}
           </GlassCard>
         </Fragment>)}
-        {review?.findings.some(item => Number.isNaN(keptOf(item))) && <Text style={s.body}>检查时还去掉了敏感内容、链接或用不上的附加资料。</Text>}
+        {review?.findings.some(item => !isCutNote(item)) && <Text style={s.body}>检查时还去掉了敏感内容、链接或用不上的附加资料。</Text>}
         {!required && <Text accessibilityRole="alert" style={s.body}>请返回修改名字，再提交核对。</Text>}
         {unticked > 0 && <Text accessibilityLiveRegion="polite" style={s.body}>有 {unticked} 条没有勾选，不会{existingCompanionId ? "写进家机" : "带过去"}。</Text>}
         <BringButton label={existingCompanionId ? "确认更新" : "下一步"} disabled={busy || !required}

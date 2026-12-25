@@ -8,12 +8,18 @@ const SLOW_WRITES = /\/v0\/(?:companion-imports|chat-logs|voices|chats\/[^/]+\/v
 
 // Android's HTTP client has no timeout of its own, so a request without one of these can wait forever.
 export function requestTimeoutMs(method: string | undefined, url: string): number {
+  if (/\/auth\/v1\//.test(url)) return STARTUP_TIMEOUT_MS;
   if (!method || method === "GET") return /\/v0\/export(?:\?|$)/.test(url) ? SLOW_TIMEOUT_MS : READ_TIMEOUT_MS;
   return SLOW_WRITES.test(url) ? SLOW_TIMEOUT_MS : WRITE_TIMEOUT_MS;
 }
 
 export class RequestTimeoutError extends Error {
   constructor() { super("Request timed out."); }
+}
+
+/** No answer came at all. A browser says so with a TypeError; the phone's own fetch with a plain Error. */
+export class UnreachableError extends TypeError {
+  constructor(cause: unknown) { super(cause instanceof Error ? cause.message : String(cause), { cause }); }
 }
 
 export async function withRequestDeadline<T>(

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { ActorContext, CommunityActor } from "../../../contracts/community";
 import type { CommunityClient } from "../community/client";
+import { relationships } from "../community/detailSnapshot";
 import { searchErrorMessage, searchQuery, SEARCH_DEBOUNCE_MS } from "../community/search";
 import { dmRecipientAllowed } from "./permission";
 
@@ -18,7 +19,7 @@ export function useDmDirectory(community: CommunityClient | undefined, viewer: A
     const scope = { community, kind, id, query };
     const timer = setTimeout(() => {
       const actor = { kind, id };
-      void Promise.all([community.profile(actor), community.search(actor, { query, category: "HUMAN" }, controller.signal)])
+      void Promise.all([relationships(community, actor).own ?? community.profile(actor), community.search(actor, { query, category: "HUMAN" }, controller.signal)])
         .then(([self, page]) => {
           if (controller.signal.aborted) return;
           const people = page.items.flatMap(item =>

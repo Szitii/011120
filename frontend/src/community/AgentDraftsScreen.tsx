@@ -21,11 +21,12 @@ import { CommunityButton as Button, useCommunityStyles } from "./components.tsx"
 import { indexDraftAuthors, resolveDraftAuthor } from "./draft-author.ts";
 import { CommunityRequestScope } from "./request-scope.ts";
 
-export function AgentDraftsScreen({ client, viewer, draftId, publisherId, companions, chats, subject, onChanged }: {
+export function AgentDraftsScreen({ client, viewer, draftId, editable, companions, chats, subject, onChanged }: {
   client: CommunityClient;
   viewer: AgentViewer;
   draftId?: string;
-  publisherId?: string;
+  /** The server takes an edited draft (serverAtLeast 0.11.0). */
+  editable: boolean;
   companions: readonly OwnerCompanionSummary[];
   chats?: readonly Chat[];
   subject?: ActiveIdentityContext["activeSubject"];
@@ -37,7 +38,6 @@ export function AgentDraftsScreen({ client, viewer, draftId, publisherId, compan
   const [editing, setEditing] = useState<AgentDraft>();
   const [editorText, setEditorText] = useState("");
   const [edits, setEdits] = useState<Record<string, string>>({});
-  const [publishedCopies, setPublishedCopies] = useState<ReadonlySet<string>>(() => new Set());
   const [discarding, setDiscarding] = useState<AgentDraft>();
   const [items, setItems] = useState<AgentDraft[]>();
   const [previews, setPreviews] = useState<Record<string, CommunityPost | null>>({});
@@ -87,45 +87,16 @@ export function AgentDraftsScreen({ client, viewer, draftId, publisherId, compan
     pending.current = true;
     setActingOn(draft.id);
     setMessage("");
-    let copyPublished = publishedCopies.has(draft.id);
     try {
-      const edited = edits[draft.id];
-      if (copyPublished || !publish) {
-        await client.discardAgentDraft(viewer, draft.id);
-      } else if (edited !== undefined && publisherId) {
-        const publisher = { kind: "OWNER" as const, id: publisherId };
-        const key = `edited-agent-draft-${draft.id}`;
-        if (draft.kind === "COMMENT" && draft.postId) {
-          await client.comment(publisher, draft.postId, edited, key);
-        } else if (draft.kind === "POST") {
-          await client.publish(publisher, edited, key);
-        } else {
-          setMessage("找不到评论所在的动态，草稿已保留。");
-          return;
-        }
-        copyPublished = true;
-        if (active.current) {
-          setPublishedCopies(current => new Set(current).add(draft.id));
-          onChanged?.();
-        }
-        await client.discardAgentDraft(viewer, draft.id);
-      } else {
-        await client.publishAgentDraft(viewer, draft.id);
-      }
+      if (publish) await client.publishAgentDraft(viewer, draft.id, edits[draft.id]);
+      else await client.discardAgentDraft(viewer, draft.id);
       if (!active.current) return;
       onChanged?.();
       setItems(current => current?.filter(item => item.id !== draft.id));
-      setMessage(publish || copyPublished ? "草稿已发布" : "草稿已丢弃");
+      setMessage(publish ? "草稿已发布" : "草稿已丢弃");
     } catch (error) {
       if (!active.current) return;
-      if (copyPublished) {
-        if (error instanceof ApiProblemError && error.status === 404) {
-          setItems(current => current?.filter(item => item.id !== draft.id));
-          setMessage("草稿已发布");
-        } else {
-          setMessage("编辑版已发布，原稿清理失败，请重试清理。");
-        }
-      } else if (commonRefusal(error)) {
+      if (commonRefusal(error)) {
         setMessage(`${commonRefusal(error)!.title}草稿已保留。`);
       } else if (error instanceof ApiProblemError && error.status === 404) {
         const latest = await load();
@@ -154,14 +125,13 @@ export function AgentDraftsScreen({ client, viewer, draftId, publisherId, compan
     <ScrollView style={s.page} contentContainerStyle={s.content} alwaysBounceVertical keyboardShouldPersistTaps="handled"
       refreshControl={<RefreshControl refreshing={loading && items !== undefined} onRefresh={refresh}
         tintColor="transparent" colors={["transparent"]} progressBackgroundColor="transparent" />}>
-      <SubPageHeader title="草稿箱" />
+      <SubPageHeader title="草稿箱" inset={false} />
       {loading && !items && <DewdropLoader size="sm" accessibilityLabel="正在加载草稿" />}
       {!busy && !items && <GlassEmptyState icon="cloud-offline-outline" title="暂时无法读取草稿" actionLabel="重试" onAction={refresh} compact />}
       {items?.length === 0 && <GlassEmptyState icon="document-text-outline" title="暂无待审核草稿" compact />}
       {items?.slice().sort((a, b) => Number(b.id === draftId) - Number(a.id === draftId)).map(draft => {
         const post = draft.postId ? previews[draft.postId] : null;
         const edited = edits[draft.id];
-        const cleanup = publishedCopies.has(draft.id);
         const edit = () => { setEditorText(edited ?? draft.body); setEditing(draft); };
         return <View key={draft.id} style={s.card}>
           <DraftAuthorLine author={resolveDraftAuthor(draft, authors, viewer.id)} draftId={draft.id}
@@ -171,17 +141,17 @@ export function AgentDraftsScreen({ client, viewer, draftId, publisherId, compan
               {post ? `原帖 · ${post.author.displayName}　${post.body}` : post === null ? "原帖暂不可用" : "正在读取原帖…"}
             </Text>
           )}
-          <Pressable accessibilityRole="button" accessibilityHint="打开草稿编辑" onPress={edit}
-            disabled={busy || cleanup || !publisherId}>
+          <Pressable accessibilityRole="button" accessibilityHint={editable ? "打开草稿编辑" : undefined} onPress={edit}
+            disabled={busy || !editable}>
             <Text style={s.body}>{edited ?? draft.body}</Text>
           </Pressable>
           <View style={s.row}>
-            <Button primary label={actingOn === draft.id ? "处理中…" : cleanup ? "重试清理原稿" : edited === undefined ? "发布" : "以用户身份发布"}
-              disabled={busy} onPress={() => void decide(draft, true)} />
-            {!cleanup && <Pressable accessibilityRole="button" disabled={busy} onPress={() => setDiscarding(draft)}
+            <Button primary label={actingOn === draft.id ? "处理中…" : edited === undefined ? "发布" : "发布修改版"}
+              disabled={busy || (edited !== undefined && !editable)} onPress={() => void decide(draft, true)} />
+            <Pressable accessibilityRole="button" disabled={busy} onPress={() => setDiscarding(draft)}
               style={[s.button, busy && { opacity: 0.45 }]}>
               <Text style={[s.buttonText, { color: ui.danger }]}>丢弃</Text>
-            </Pressable>}
+            </Pressable>
           </View>
         </View>;
       })}

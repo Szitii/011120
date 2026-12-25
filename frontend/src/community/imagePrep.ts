@@ -1,4 +1,5 @@
 import { File } from "expo-file-system";
+import type { SaveFormat } from "expo-image-manipulator";
 import type { ImagePickerAsset } from "expo-image-picker";
 import { Platform } from "react-native";
 
@@ -41,12 +42,6 @@ function resolveMimeAndExt(asset: ImagePickerAsset): { contentType: AllowedImage
   if (name.endsWith(".png")) return { contentType: "image/png", ext: "png" };
   if (name.endsWith(".webp")) return { contentType: "image/webp", ext: "webp" };
   return undefined;
-}
-
-function isHeicLike(asset: ImagePickerAsset): boolean {
-  const mime = asset.mimeType?.toLowerCase() ?? "";
-  const name = (asset.fileName ?? asset.uri).split("?")[0]?.toLowerCase() ?? "";
-  return mime.includes("heic") || mime.includes("heif") || name.endsWith(".heic") || name.endsWith(".heif");
 }
 
 async function compressWebImage(uri: string): Promise<PreparedPostImage> {
@@ -97,29 +92,25 @@ function removeTemporaryImage(file: File) {
   }
 }
 
+function fileSize(uri: string): number {
+  try {
+    const file = new File(uri);
+    return file.exists ? file.size : 0;
+  } catch {
+    return 0;
+  }
+}
+
+type Attempt = { compress: number; format: SaveFormat; contentType: AllowedImageMime; ext: AllowedImageExt };
+
+/**
+ * Always a file written here, never the one that was picked: what is uploaded is the picture and nothing else.
+ * A small PNG or WebP stays one, for what shows through it.
+ */
 async function compressNativeImage(asset: ImagePickerAsset): Promise<PreparedPostImage> {
   const format = resolveMimeAndExt(asset);
-  const hasDimensions = asset.width > 0 && asset.height > 0;
-  const isDirectFileUri = asset.uri.startsWith("file://");
-  let size = 0;
-  if (isDirectFileUri) {
-    try {
-      const file = new File(asset.uri);
-      if (file.exists) size = file.size;
-    } catch {
-      size = 0;
-    }
-  }
-  if (isDirectFileUri && format && !isHeicLike(asset) && hasDimensions
-    && Math.max(asset.width, asset.height) <= MAX_LONG_EDGE && size > 0 && size <= TARGET_MAX_BYTES) {
-    return {
-      previewUri: asset.uri,
-      contentType: format.contentType,
-      ext: format.ext,
-      width: Math.round(asset.width),
-      height: Math.round(asset.height),
-    };
-  }
+  const size = fileSize(asset.uri);
+  const small = Math.max(asset.width, asset.height) <= MAX_LONG_EDGE && size > 0 && size <= TARGET_MAX_BYTES;
 
   const { ImageManipulator, SaveFormat } = await import("expo-image-manipulator").catch(() => {
     throw new Error("当前版本无法处理这张图片，请更新应用或选择另一张图片。");
@@ -134,17 +125,19 @@ async function compressNativeImage(asset: ImagePickerAsset): Promise<PreparedPos
       image = undefined;
       image = await context.renderAsync();
     }
-    for (const [index, compress] of NATIVE_JPEG_QUALITIES.entries()) {
-      const out = await image.saveAsync({ compress, format: SaveFormat.JPEG });
+    const attempts: Attempt[] = NATIVE_JPEG_QUALITIES.map(compress => ({ compress, format: SaveFormat.JPEG, contentType: "image/jpeg", ext: "jpg" }));
+    if (small && format?.ext === "png") attempts.unshift({ ...format, compress: 1, format: SaveFormat.PNG });
+    if (small && format?.ext === "webp") attempts.unshift({ ...format, compress: 0.9, format: SaveFormat.WEBP });
+    for (const [index, { contentType, ext, ...save }] of attempts.entries()) {
+      const out = await image.saveAsync(save);
       const file = new File(out.uri);
-      const size = file.size;
-      const limit = index === NATIVE_JPEG_QUALITIES.length - 1 ? MAX_POST_IMAGE_BYTES : TARGET_MAX_BYTES;
-      if (size > 0 && size <= limit) {
+      const limit = index === attempts.length - 1 ? MAX_POST_IMAGE_BYTES : TARGET_MAX_BYTES;
+      if (file.size > 0 && file.size <= limit) {
         return {
           previewUri: out.uri,
           revokePreview: () => removeTemporaryImage(file),
-          contentType: "image/jpeg",
-          ext: "jpg",
+          contentType,
+          ext,
           width: out.width,
           height: out.height,
         };

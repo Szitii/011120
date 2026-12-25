@@ -1,16 +1,19 @@
 import { formatChineseDateTime } from "../utils/dateFormat";
 import { poll } from "../state/polling";
 import { GlassEmptyState } from "../components/GlassEmptyState";
+import { KeyboardSafeFormView } from "../components/KeyboardSafeFormView";
 import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
 import { WellTextInput } from "../components/NeumorphicWell";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type ComponentRef } from "react";
-import { FlatList, KeyboardAvoidingView, Platform, StyleSheet, Text, View } from "react-native";
+import { growingField } from "../components/web-field";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentProps } from "react";
+import { FlatList, Platform, StyleSheet, Text, View } from "react-native";
 import { DewdropLoader } from "../components/DewdropLoader";
 import type { SupportMessage } from "../../../contracts/chat";
 import { ApiProblemError, isRateLimited, safeClientMessage } from "../adapters/real-api";
 import { SUPPORT_PREFERENCE_KEY } from "../messages/chat-preference-model";
 import { clearChatUnreadReminder } from "../messages/chat-preferences";
 import { makeIdempotencyKey } from "../chat/client";
+import { chatDraftKey, type ChatDraftStore } from "../chat/draftStore";
 import { CommunityButton } from "../community/components";
 import { ScreenSkeleton } from "../theme/ScreenSkeleton";
 import { RADIUS, CHROME } from "../theme/layoutTokens";
@@ -26,9 +29,13 @@ const VIEWABILITY = { viewAreaCoveragePercentThreshold: 10 };
 type Viewable = NonNullable<ComponentProps<typeof FlatList<SupportMessage>>["onViewableItemsChanged"]>;
 const platform = Platform.OS === "ios" ? "IOS" : Platform.OS === "android" ? "ANDROID" : "WEB";
 
-export function FeedbackScreen({ client, ownerId, onRead }: {
+// The same words keep their key until they are sent, also when the page is closed and opened again meanwhile.
+const attempts = new Map<string, string>();
+
+export function FeedbackScreen({ client, ownerId, draftStore, onRead }: {
   client: SupportClient;
   ownerId?: string;
+  draftStore?: ChatDraftStore;
   /** `unread`: what the server still counts; left out when it has to be asked. */
   onRead?: (unread?: number) => void;
 }) {
@@ -40,11 +47,13 @@ export function FeedbackScreen({ client, ownerId, onRead }: {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<{ text: string; cursor?: string }>();
   const [readError, setReadError] = useState("");
-  const [draft, setDraft] = useState("");
+  const draftKey = chatDraftKey(ownerId, { support: true });
+  const [draft, showDraft] = useState(() => draftStore?.read(draftKey).text ?? "");
+  const setDraft = (text: string) => { showDraft(text); draftStore?.write(draftKey, { text, mentions: [] }); };
+  // What was still on its way when the page was closed leaves the box here too.
+  useEffect(() => draftKey && draftStore ? draftStore.subscribe?.(() => showDraft(draftStore.read(draftKey).text)) : undefined, [draftStore, draftKey]);
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState("");
-  const keyboardAvoidRef = useRef<ComponentRef<typeof View>>(null);
-  const [keyboardOffset, setKeyboardOffset] = useState(Platform.OS === "ios" ? 59 : 0);
   const live = useRef(false);
   const reading = useRef(false);
   const sendingRef = useRef(false);
@@ -55,7 +64,6 @@ export function FeedbackScreen({ client, ownerId, onRead }: {
   const headId = useRef<string | null | undefined>(undefined);
   const foreground = useRef(active);
   const cursors = useRef(new Set<string>());
-  const attempts = useRef(new Map<string, string>());
   const onReadRef = useRef(onRead);
   const list = useRef<FlatList<SupportMessage>>(null);
   useLayoutEffect(() => {
@@ -142,16 +150,19 @@ export function FeedbackScreen({ client, ownerId, onRead }: {
   const size = Array.from(body).length;
   async function send() {
     if (!size || size > MAX_BODY_CHARS || sendingRef.current) return;
-    const key = attempts.current.get(body) ?? makeIdempotencyKey("support-msg");
-    attempts.current.set(body, key);
+    const attempt = `${ownerId}|${body}`;
+    const key = attempts.get(attempt) ?? makeIdempotencyKey("support-msg");
+    attempts.set(attempt, key);
     sendingRef.current = true;
     setSending(true);
     setSendError("");
     try {
       const message = await client.sendSupport({ body, appVersion: appConfig.expo.version, platform }, key);
-      if (!live.current) return;
       if (!message?.id || message.kind !== "OWNER") throw new Error("Unconfirmed support message.");
-      attempts.current.delete(body);
+      attempts.delete(attempt);
+      // Also when the page is closed by now: sent words must not wait in the box.
+      if (draftStore?.read(draftKey).text.trim() === body) draftStore.clear(draftKey);
+      if (!live.current) return;
       setDraft("");
       setItems(current => mergeSupportMessages(current ?? [], [message]));
       list.current?.scrollToOffset({ offset: 0, animated: true });
@@ -167,22 +178,7 @@ export function FeedbackScreen({ client, ownerId, onRead }: {
   }
 
   return (
-    <View
-      ref={keyboardAvoidRef}
-      style={styles.page}
-      onLayout={() => {
-        keyboardAvoidRef.current?.measureInWindow((_x, y) => {
-          if (Platform.OS === "ios" && Number.isFinite(y) && y >= 0) {
-            setKeyboardOffset(Math.round(y));
-          }
-        });
-      }}
-    >
-      <KeyboardAvoidingView
-        style={styles.page}
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
-        keyboardVerticalOffset={Platform.OS === "ios" ? keyboardOffset : 0}
-      >
+      <KeyboardSafeFormView fixedContent>
         <Text accessibilityRole="header" style={styles.heading}>官方对话</Text>
         {readError !== "" && <View style={styles.status}>
           <Text accessibilityRole="alert" style={styles.meta}>{readError}</Text>
@@ -220,19 +216,17 @@ export function FeedbackScreen({ client, ownerId, onRead }: {
           <View style={styles.row}>
             <WellTextInput accessibilityLabel="官方对话消息" multiline editable={!sending} value={draft}
               onChangeText={value => { setDraft(value); setSendError(""); }} maxLength={MAX_BODY_CHARS * 2}
-              placeholder="写给人工客服…" placeholderTextColor={ui.placeholder} containerStyle={styles.inputWrap} style={styles.input} />
+              placeholder="写给人工客服…" placeholderTextColor={ui.placeholder} containerStyle={styles.inputWrap} style={[styles.input, growingField]} />
             <CommunityButton primary label={sending ? "发送中…" : sendError ? "重试发送" : "发送"}
               disabled={!size || size > MAX_BODY_CHARS || sending} onPress={() => void send()} />
           </View>
           {sending && <DewdropLoader size="sm" accessibilityLabel="正在发送" />}
         </View>
-      </KeyboardAvoidingView>
-    </View>
+      </KeyboardSafeFormView>
   );
 }
 
 const createStyles = (ui: UiPalette) => StyleSheet.create({
-  page: { flex: 1 },
   heading: { paddingHorizontal: CHROME.screenInset, paddingVertical: 8, color: ui.ink, fontSize: 20, fontWeight: "700" },
   timeline: { flex: 1 },
   history: { padding: CHROME.screenInset, gap: 10 },

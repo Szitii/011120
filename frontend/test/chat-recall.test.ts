@@ -26,6 +26,8 @@ test("recall eligibility covers only own sent messages in the 24-hour window", (
   const sent = Date.parse(sentAt);
   assert.equal(canRecallMessage(original, sent + 60_000), true);
   assert.equal(canRecallMessage(original, sent + 24 * 60 * 60 * 1000), false);
+  // The phone's clock is two minutes behind the server's.
+  assert.equal(canRecallMessage(original, sent - 120_000), true);
   assert.equal(canRecallMessage(response, sent + 60_000), false);
   assert.equal(canRecallMessage(tombstone, sent + 60_000), false);
   assert.equal(canRecallMessage({ ...original, sentAt: "invalid" }, sent), false);

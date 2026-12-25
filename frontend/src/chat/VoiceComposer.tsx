@@ -1,6 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { Animated, Easing, PanResponder, Platform, StyleSheet, Text, View } from "react-native";
-import { Pressable } from "../components/TouchTarget";
+import { useEffect, useRef, useState } from "react";
+import { Animated, Easing, PanResponder, Platform, StyleSheet, Text, View, type ViewProps } from "react-native";
 import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
 import { RADIUS } from "../theme/layoutTokens";
 import { useReducedMotion } from "../theme/motionTokens";
@@ -12,16 +11,16 @@ import {
 } from "expo-audio";
 import { File } from "expo-file-system";
 import { useCommunityStyles } from "../community/components";
-import { useAppIsActive } from "../state/useAppIsActive";
 import { useInterruptionHold } from "../state/useInterruption";
 import type { ChatVoiceInput } from "../../../contracts/chat";
 import { makeIdempotencyKey } from "./client";
+import { MAX_VOICE_MS } from "./mediaOutbox";
+import { holdToTalk, type HoldActions } from "./hold-to-talk";
 import { browserRecording, readBrowserRecording } from "./recording";
 
 const web = Platform.OS === "web" ? browserRecording() : undefined;
 const options = { ...RecordingPresets.HIGH_QUALITY, numberOfChannels: 1, bitRate: 32000, sampleRate: 16000,
   ...(web && { web: { mimeType: web.mimeType } }) };
-const maxDuration = 60_000;
 
 function deleteRecording(uri: string | null) {
   if (!uri) return;
@@ -32,7 +31,9 @@ function deleteRecording(uri: string | null) {
   } catch { /* The OS can reclaim its cache. */ }
 }
 
-export function VoiceComposer({ disabled, onRecord, onChange, onSend }: {
+export function VoiceComposer({ active, disabled, onRecord, onChange, onSend }: {
+  /** The app and this page are in front. */
+  active: boolean;
   disabled: boolean;
   onRecord: () => void;
   onChange: (busy: boolean) => void;
@@ -43,11 +44,9 @@ export function VoiceComposer({ disabled, onRecord, onChange, onSend }: {
   const glassTint = skin.isDark ? "dark" : "light";
   const reducedMotion = useReducedMotion();
   const recorder = useAudioRecorder(options);
-  const appActive = useAppIsActive();
   const [phase, setPhase] = useState<"idle" | "preparing" | "recording" | "sending">("idle");
   useInterruptionHold(phase !== "idle");
   const [cancelPending, setCancelPending] = useState(false);
-  const cancelRef = useRef(false);
   const waveAnim = useRef(new Animated.Value(0)).current;
   const [notice, setNotice] = useState("");
   const alive = useRef(true);
@@ -122,7 +121,7 @@ export function VoiceComposer({ disabled, onRecord, onChange, onSend }: {
         setNotice("录音文件异常或太大，请重新录制。");
         return;
       }
-      clip = { audio, mime: web?.mime ?? "audio/mp4", durationMs: Math.max(1, Math.min(maxDuration, Math.round(measured || elapsed))) };
+      clip = { audio, mime: web?.mime ?? "audio/mp4", durationMs: Math.max(1, Math.min(MAX_VOICE_MS, Math.round(measured || elapsed))) };
     } catch {
       if (alive.current && !discard) setNotice("录音未保存，请重新录制。");
     } finally {
@@ -135,14 +134,14 @@ export function VoiceComposer({ disabled, onRecord, onChange, onSend }: {
   }
 
   useEffect(() => {
-    if (!appActive) {
+    if (!active) {
       session.current++;
       void finish(true);
     }
-  }, [appActive]);
+  }, [active]);
 
   async function begin() {
-    if (!appActive || disabled || busy.current) return;
+    if (!active || disabled || busy.current) return;
     held.current = true;
     busy.current = true;
     const version = ++session.current;
@@ -154,7 +153,8 @@ export function VoiceComposer({ disabled, onRecord, onChange, onSend }: {
       if (!held.current || version !== session.current) return;
       if (!permission.granted) {
         permission = await requestRecordingPermissionsAsync();
-        if (version === session.current) setNotice(permission.granted ? "麦克风已开启，请重新按住说话。" : "请允许麦克风权限，或改用打字。");
+        // The system's question puts the app in the background for a moment, which ends the session.
+        if (alive.current) setNotice(permission.granted ? "麦克风已开启，请重新按住说话。" : "请允许麦克风权限，或改用打字。");
         return;
       }
       await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true, shouldPlayInBackground: false });
@@ -162,15 +162,16 @@ export function VoiceComposer({ disabled, onRecord, onChange, onSend }: {
       onRecord();
       await recorder.prepareToRecordAsync();
       if (!held.current || version !== session.current) {
-        const uri = recorder.uri;
+        // Let go before it was ready. In a browser stop() returns, and gives the microphone back, only for a recording that was begun.
+        if (web) recorder.record();
         await recorder.stop().catch(() => undefined);
-        deleteRecording(uri);
+        deleteRecording(recorder.uri);
         return;
       }
       recorder.record();
       started.current = Date.now();
       setPhase("recording");
-      timer.current = setTimeout(() => void finish(), maxDuration);
+      timer.current = setTimeout(() => void finish(), MAX_VOICE_MS);
     } catch {
       if (alive.current) setNotice("暂时无法录音，请稍后再试。");
     } finally {
@@ -200,34 +201,29 @@ export function VoiceComposer({ disabled, onRecord, onChange, onSend }: {
     };
   }, [phase, reducedMotion, waveAnim]);
 
-  const panResponder = useMemo(
-    () =>
-      PanResponder.create({
-        onStartShouldSetPanResponder: () => phase === "recording",
-        onMoveShouldSetPanResponder: () => phase === "recording",
-        onPanResponderMove: (_evt, gesture) => {
-          if (phase !== "recording") return;
-          const nextCancel = gesture.dy < -42;
-          if (nextCancel !== cancelRef.current) {
-            cancelRef.current = nextCancel;
-            setCancelPending(nextCancel);
-            hapticImpactLight();
-          }
-        },
-        onPanResponderRelease: () => {
-          const shouldDiscard = cancelRef.current;
-          cancelRef.current = false;
-          setCancelPending(false);
-          void finish(shouldDiscard);
-        },
-        onPanResponderTerminate: () => {
-          cancelRef.current = false;
-          setCancelPending(false);
-          void finish(true);
-        },
-      }),
-    [phase],
-  );
+  const blocked = phase === "sending" || (disabled && phase === "idle");
+  const hold = useRef<HoldActions>(undefined);
+  hold.current = {
+    blocked,
+    begin: () => void begin(),
+    finish: discard => void finish(discard),
+    cancelling: next => {
+      setCancelPending(next);
+      if (started.current !== null) hapticImpactLight();
+    },
+  };
+  const [gesture] = useState(() => PanResponder.create(holdToTalk(() => hold.current!)));
+  // A browser's keyboard holds the button with the space bar or Enter.
+  const holdKey = ({ nativeEvent: { key } }: { nativeEvent: { key: string } }) => key === " " || key === "Enter";
+  const keys: ViewProps | undefined = web && {
+    onKeyDown: event => {
+      if (!holdKey(event)) return;
+      event.preventDefault();
+      if (!blocked && !(event.nativeEvent as { repeat?: boolean }).repeat) void begin();
+    },
+    onKeyUp: event => { if (holdKey(event)) void finish(); },
+    onBlur: () => void finish(true),
+  };
 
   return <View style={{ gap: 8 }}>
     {phase === "recording" && (
@@ -252,25 +248,12 @@ export function VoiceComposer({ disabled, onRecord, onChange, onSend }: {
         </View>
       </View>
     )}
-    <View
-      {...(phase === "recording" ? panResponder.panHandlers : undefined)}
+    <View {...gesture.panHandlers} {...keys} accessible accessibilityRole="button" accessibilityLabel="按住说话，松开发送"
+      aria-disabled={blocked}
       style={{ borderRadius: RADIUS.pill, backgroundColor: "transparent", overflow: "hidden", minHeight: 44, justifyContent: "center", paddingHorizontal: 14 }}
     >
       <LiquidGlassSurface glass tint={glassTint} variant="capsule" borderRadius={RADIUS.pill} style={[StyleSheet.absoluteFill, { zIndex: 0 }]} />
-      <Pressable accessibilityRole="button" accessibilityLabel="按住说话，松开发送"
-        disabled={phase === "sending" || (disabled && phase === "idle")}
-        onPressIn={() => {
-          cancelRef.current = false;
-          setCancelPending(false);
-          void begin();
-        }}
-        onPressOut={() => {
-          const shouldDiscard = cancelRef.current;
-          cancelRef.current = false;
-          setCancelPending(false);
-          void finish(shouldDiscard);
-        }}
-        style={[s.row, { zIndex: 2, justifyContent: "center" }]}>
+      <View pointerEvents="none" style={[s.row, { zIndex: 2, justifyContent: "center" }]}>
         <Text style={[s.author, { userSelect: "none" }]}>
           {phase === "recording"
             ? (cancelPending ? "松手取消" : "录音中 · 上滑取消 / 松开发送")
@@ -280,7 +263,7 @@ export function VoiceComposer({ disabled, onRecord, onChange, onSend }: {
                 ? "正在转写并发送…"
                 : "按住说话"}
         </Text>
-      </Pressable>
+      </View>
     </View>
     {!!notice && <Text accessibilityRole="alert" style={s.meta}>{notice}</Text>}
   </View>;

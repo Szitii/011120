@@ -3,9 +3,7 @@ import test from "node:test";
 import {
   buildExportFilename,
   buildNativeShareOptions,
-  canUseWebShare,
   detectImageExtensionFromBytes,
-  formatQuoteShareText,
   getExportFeedback,
   getShareFeedback,
   isShareAbortError,
@@ -14,7 +12,6 @@ import {
   resolveImageExtension,
   saveNativeMediaToLibrary,
   shareNativeMediaFile,
-  shareTextOnWeb,
 } from "../src/album/actions.ts";
 
 test("detectImageExtensionFromBytes identifies real file signatures", () => {
@@ -114,31 +111,7 @@ test("buildNativeShareOptions sets Android MIME type and avoids duplicate iOS ex
   );
 });
 
-test("formatQuoteShareText keeps speaker, date, and quote text", () => {
-  const sentAt = "2026-11-26T12:00:00Z";
-  const expectedDate = new Date(sentAt).toLocaleDateString("zh-CN");
-  const formatted = formatQuoteShareText({
-    speaker: "小星",
-    text: "  今晚风很轻，记得早点休息。 ",
-    sentAt,
-  });
-  assert.equal(formatted, `「今晚风很轻，记得早点休息。」\n—— 小星 · ${expectedDate}`);
-});
-
-test("canUseWebShare, shareTextOnWeb, and isShareAbortError handle browser share capabilities", async () => {
-  assert.equal(canUseWebShare({}), false);
-  assert.equal(await shareTextOnWeb("hello", {}), false);
-
-  const shared: Array<{ text?: string }> = [];
-  const nav = {
-    share: async (data: { text?: string }) => {
-      shared.push(data);
-    },
-  };
-  assert.equal(canUseWebShare(nav), true);
-  assert.equal(await shareTextOnWeb("hello", nav), true);
-  assert.deepEqual(shared, [{ text: "hello" }]);
-
+test("isShareAbortError tells a closed share sheet from a failure", () => {
   assert.equal(isShareAbortError({ name: "AbortError" }), true);
   assert.equal(isShareAbortError({ code: "ERR_SHARING_CANCELED" }), true);
   assert.equal(isShareAbortError(new Error("failed")), false);

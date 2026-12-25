@@ -35,14 +35,19 @@ export function sanitizeDraftPhotos(photos: readonly DraftPhoto[]): DraftPhoto[]
   return photos.map(({ sessionUri: _sessionUri, ...rest }) => rest);
 }
 
-export function collectReferencedPhotoPaths(drafts: readonly Pick<SavedPostDraft, "photos">[]): Set<string> {
-  const paths = new Set<string>();
-  for (const draft of drafts) {
-    for (const photo of draft.photos) {
-      paths.add(typeof photo === "string" ? photo : photo.localPath);
-    }
-  }
-  return paths;
+/** The pictures of these drafts: the files on the phone, and the copies already uploaded for a post that did not go out. */
+export function collectReferencedPhotoPaths(drafts: readonly Pick<SavedPostDraft, "photos">[]): { local: Set<string>; uploaded: Set<string | undefined> } {
+  const photos = drafts.flatMap(draft => draft.photos);
+  return { local: new Set(photos.map(photo => typeof photo === "string" ? photo : photo.localPath)), uploaded: new Set(photos.map(photo => photo.storagePath)) };
+}
+
+/**
+ * The server refuses a post whose pictures belong to another one. With pictures uploaded in an earlier try that means:
+ * that try did go out, only its answer was lost. The content rules answer 400 too, with a code of their own.
+ */
+export function takenByEarlierPost(problem: unknown, before: readonly DraftPhoto[]): boolean {
+  const { status, code } = (problem ?? {}) as { status?: unknown; code?: unknown };
+  return status === 400 && code === "INVALID_REQUEST" && before.some(photo => photo.storagePath);
 }
 
 function sortDraftsDesc(drafts: readonly SavedPostDraft[]): SavedPostDraft[] {
@@ -107,7 +112,7 @@ export function mergeLegacyDraftIntoBox(
   return { rows: next, changed: true };
 }
 
-export function draftRepository(storage: Storage, owner: string, boxKey: string, legacyKey: string) {
+export function draftRepository(storage: Storage, owner: string, boxKey: string, legacyKey: string, removeUploaded?: (storagePath: string) => Promise<unknown>) {
   const run = <T>(work: () => Promise<T>) => enqueue(owner, work);
   async function read(): Promise<SavedPostDraft[]> {
     const raw = await storage.getItem(boxKey);
@@ -158,25 +163,28 @@ export function draftRepository(storage: Storage, owner: string, boxKey: string,
     ? storage.setItem(legacyKey, JSON.stringify({ ...draft, photos: sanitizeDraftPhotos(draft.photos) }))
     : storage.removeItem(legacyKey));
 
-  function saveDraftToBox(entry: SavedPostDraft, releaseActive = false) {
+  /** `publishing`: a finished post is kept here until it has gone out, also when the box is full. `remove`: for pictures this version no longer has. */
+  function saveDraftToBox(entry: SavedPostDraft, releaseActive = false, { publishing = false, remove }: { publishing?: boolean; remove?: (path: string) => Promise<void> } = {}) {
     return run(async () => {
       const rows = await read();
       const next = [{ ...entry, photos: sanitizeDraftPhotos(entry.photos), updatedAt: new Date().toISOString() },
         ...rows.filter(row => row.id !== entry.id)];
-      if (next.length > MAX_SAVED_DRAFTS && next.length > rows.length) throw new DraftCapacityError();
+      if (!publishing && next.length > MAX_SAVED_DRAFTS && next.length > rows.length) throw new DraftCapacityError();
       await write(next);
       // Never clear an editor revision created while another upload was outstanding.
       if (releaseActive && (await active())?.key === entry.key) await storage.removeItem(legacyKey);
+      if (remove) await clean(next, rows.find(row => row.id === entry.id)?.photos ?? [], remove).catch(() => undefined);
       return next;
     });
   }
 
   async function clean(rows: SavedPostDraft[], photos: readonly DraftPhoto[], remove: (path: string) => Promise<void>) {
     const live = await active();
-    const refs = collectReferencedPhotoPaths(rows);
-    for (const photo of live?.photos ?? []) refs.add(typeof photo === "string" ? photo : photo.localPath);
-    for (const photo of photos) {
-      if (photo.localPath && !refs.has(photo.localPath)) await remove(photo.localPath).catch(() => undefined);
+    const kept = collectReferencedPhotoPaths(live ? [...rows, live] : rows);
+    for (const { localPath, storagePath } of photos) {
+      if (localPath && !kept.local.has(localPath)) await remove(localPath).catch(() => undefined);
+      // Nobody waits for the network here. The server keeps a picture that is in a post.
+      if (storagePath && !kept.uploaded.has(storagePath)) void removeUploaded?.(storagePath).catch(() => undefined);
     }
   }
   const cleanup = (photos: DraftPhoto[], remove: (path: string) => Promise<void>) =>
@@ -203,7 +211,8 @@ export function draftRepository(storage: Storage, owner: string, boxKey: string,
       if (complete) {
         const next = rows.filter(row => row !== match);
         await write(next);
-        if (remove) await clean(next, entry.photos, remove);
+        // The uploaded copies are the post's pictures now.
+        if (remove) await clean(next, entry.photos.map(photo => ({ ...photo, storagePath: undefined })), remove);
       } else {
         match.photos = sanitizeDraftPhotos(entry.photos);
         await write(rows);

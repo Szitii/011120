@@ -143,17 +143,6 @@ export function clampRoomCameraOffset(offset: RoomCameraOffset): RoomCameraOffse
   };
 }
 
-export function roomCameraFrame(position: RoomCameraPosition, offset?: RoomCameraOffset) {
-  const resolved = offset ? clampRoomCameraOffset(offset) : roomCameraDefaultOffset(position);
-  return {
-    position: "absolute",
-    width: `${ROOM_ZOOM_PERCENT}%`,
-    height: `${ROOM_ZOOM_PERCENT}%`,
-    left: `${resolved.leftPct}%`,
-    top: `${resolved.topPct}%`,
-  } as const;
-}
-
 export function roomPhotoSourceSize(camera?: RoomCameraPosition) {
   if (!camera) return ROOM_PHOTO_SIZE;
   return {

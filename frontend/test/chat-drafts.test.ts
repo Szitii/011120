@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { chatDraftKey, createChatDraftStore } from "../src/chat/draftStore.ts";
+import { keysToErase } from "../src/auth/account-data.ts";
+import { chatDraftKey, createChatDraftStore, draftsStorageKey } from "../src/chat/draftStore.ts";
 
 describe("in-memory chat drafts", () => {
   it("isolates drafts by account and conversation", () => {
@@ -104,5 +105,85 @@ describe("in-memory chat drafts", () => {
     assert.equal(notifications, beforeClear + 1);
     assert.deepEqual(store.readByChatId("owner-a", "chat-42"), { text: "", mentions: [] });
     unsubscribe?.();
+  });
+});
+
+describe("drafts kept on the phone", () => {
+  const ownerId = "owner-a", stored = draftsStorageKey(ownerId);
+  const chat = (chatId: string) => chatDraftKey(ownerId, { chatId })!;
+  /** `hold`: reading waits until it is released, as on a slow phone. */
+  function phone(hold = false) {
+    const values = new Map<string, string>();
+    let release!: () => void;
+    const held = hold ? new Promise<void>(resolve => { release = resolve; }) : undefined;
+    let broken = false;
+    return { values, release: () => release(), breakReads: (now: boolean) => { broken = now; }, storage: {
+      getItem: async (key: string) => { await held; if (broken) throw Error("unreadable"); return values.get(key) ?? null; },
+      setItem: async (key: string, value: string) => { values.set(key, value); },
+      removeItem: async (key: string) => { values.delete(key); },
+      getAllKeys: async () => [...values.keys()],
+    } };
+  }
+
+  it("brings back what was typed after the app was closed, and forgets what was sent", async () => {
+    const { storage, values } = phone();
+    const before = createChatDraftStore({ ownerId, storage });
+    before.write(chat("1"), { text: "写了很久还没发出去的一大段话", mentions: ["companion-1"] });
+    before.write(chat("2"), { text: "另一句", mentions: [] });
+    before.write(chat("2"), { text: "", mentions: [] });
+    await before.saveDrafts();
+
+    const after = createChatDraftStore({ ownerId, storage });
+    await new Promise<void>(resolve => { const stop = after.subscribe!(() => { stop(); resolve(); }); });
+    assert.deepEqual(after.read(chat("1")), { text: "写了很久还没发出去的一大段话", mentions: ["companion-1"] });
+    assert.deepEqual(after.read(chat("2")), { text: "", mentions: [] });
+    after.outbox.clear("1");
+    await after.saveDrafts();
+    assert.equal(values.has(stored), false, "a deleted chat keeps no draft");
+  });
+
+  it("saves by itself a moment after the last key", async () => {
+    const { storage, values } = phone();
+    createChatDraftStore({ ownerId, storage }).write(chat("1"), { text: "没点别的", mentions: [] });
+    assert.equal(values.size, 0);
+    await new Promise(resolve => setTimeout(resolve, 600));
+    assert.match(values.get(stored)!, /没点别的/);
+  });
+
+  it("never puts an old draft over words typed before it was read", async () => {
+    const { storage, values, release } = phone(true);
+    values.set(stored, JSON.stringify([[chat("1"), { text: "旧的", mentions: [] }], [chat("2"), { text: "也是旧的", mentions: [] }],
+      [chat("3"), { text: "已经删掉的会话", mentions: [] }], ["owner-b|chat|1", { text: "别人的", mentions: [] }], [chat("4"), { text: 1 }]]));
+    const store = createChatDraftStore({ ownerId, storage });
+    store.write(chat("1"), { text: "新打的", mentions: [] });
+    store.outbox.clear("3");
+    release();
+    await store.saveDrafts();
+    assert.equal(store.read(chat("1")).text, "新打的");
+    assert.equal(store.read(chat("2")).text, "也是旧的");
+    assert.deepEqual(JSON.parse(values.get(stored)!).map(([key]: [string]) => key).sort(), [chat("1"), chat("2")]);
+  });
+
+  it("does not write over drafts it could not read, and stores nothing once the account has ended", async () => {
+    const { storage, values, breakReads } = phone();
+    const old = JSON.stringify([[chat("2"), { text: "还在", mentions: [] }]]);
+    values.set(stored, old);
+    breakReads(true);
+    const store = createChatDraftStore({ ownerId, storage });
+    store.write(chat("1"), { text: "新打的", mentions: [] });
+    await store.saveDrafts();
+    assert.equal(values.get(stored), old);
+    breakReads(false);
+    await store.saveDrafts();
+    assert.deepEqual(JSON.parse(values.get(stored)!).length, 2);
+
+    const session = new AbortController();
+    const kept = phone();
+    const leaving = createChatDraftStore({ ownerId, storage: kept.storage, signal: session.signal });
+    leaving.write(chat("1"), { text: "退出前打的", mentions: [] });
+    session.abort();
+    await leaving.saveDrafts();
+    assert.equal(kept.values.size, 0);
+    assert.deepEqual(keysToErase([stored], "keep", ownerId), [stored]);
   });
 });

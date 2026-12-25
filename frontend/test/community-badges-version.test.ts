@@ -4,7 +4,7 @@ import type { CommunityPost } from "../../contracts/community.ts";
 import { createChatClient } from "../src/chat/client.ts";
 import { createCommunityClient } from "../src/community/client.ts";
 import { buildCommunityCells, sortRecommendedPosts } from "../src/community/feed-layout.ts";
-import { needsAppUpdate } from "../src/settings/version.ts";
+import { needsAppUpdate, serverAtLeast } from "../src/settings/version.ts";
 
 test("client version compares numeric segments and tolerates missing or invalid versions", () => {
   assert.equal(needsAppUpdate("0.9.2", "0.10.0"), true);
@@ -13,6 +13,11 @@ test("client version compares numeric segments and tolerates missing or invalid 
   assert.equal(needsAppUpdate("1.2.0", undefined), false);
   assert.equal(needsAppUpdate(undefined, "1.2.0"), false);
   assert.equal(needsAppUpdate("1.2.0", "unknown"), false);
+});
+
+test("a new field is only for a server that is known to be new enough", () => {
+  assert.deepEqual(["0.11.0", "0.11", "0.11.2", "1.0.0"].map(version => serverAtLeast(version, "0.11.0")), [true, true, true, true]);
+  assert.deepEqual([undefined, "", "0.10.9", "dev"].map(version => serverAtLeast(version, "0.11.0")), [false, false, false, false]);
 });
 
 test("features keeps release metadata while defaulting absent booleans safely", async () => {

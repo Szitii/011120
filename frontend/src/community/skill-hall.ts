@@ -1,4 +1,4 @@
-import type { SharedSkill, SharedSkillMine, SharedSkillSubmission } from "../../../contracts/chat.ts";
+import type { CompanionSkills, SharedSkill, SharedSkillMine, SharedSkillSubmission } from "../../../contracts/chat.ts";
 import type { ChatClient } from "../chat/client.ts";
 
 const requiredMethods = ["listSharedSkills", "listOwnSubmissions", "submitSharedSkill",
@@ -28,6 +28,11 @@ export function skillSubmissionLimit(mine?: SharedSkillMine): string | undefined
 export const skillSubmissionLabels: Record<SharedSkillSubmission["status"], string> = {
   PENDING: "等待审核", APPROVED: "已上架", REJECTED: "被退回", REMOVED: "已下架",
 };
+
+/** Official ones, those from the shelf and the Owner's own share the same `maxEnabled` places. */
+export function enabledSkillCount(skills: CompanionSkills): number {
+  return skills.shared.length + [...skills.official, ...skills.own].filter(skill => skill.enabled).length;
+}
 
 export function mergeSharedSkills(current: SharedSkill[], incoming: SharedSkill[]): SharedSkill[] {
   return [...new Map([...current, ...incoming].map(skill => [skill.id, skill])).values()];

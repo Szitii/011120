@@ -19,7 +19,9 @@ export function ReminderQuestion({ notices, ready }: { notices: ReminderNotices 
   useEffect(() => { if (question === undefined) close(); }, [question, close]);
 
   return <GlassConfirmSheet visible={visible && question !== undefined} onShow={onShow} title="到点在手机上提醒你？"
-    message={`家机记下了提醒（${question ?? ""}）。允许通知后，App 关着也会到点响。锁屏上只写「到点提醒」，不显示内容，可以在「设置 → 家机消息提醒」里改。`}
+    message={`家机记下了提醒（${question ?? ""}）。允许通知后，App 关着也会${notices?.exact === false
+      ? "响，但可能晚一些。要准时响，再到「设置 → 家机消息提醒」里打开。锁屏上只写「到点提醒」，不显示内容。"
+      : "到点响。锁屏上只写「到点提醒」，不显示内容，可以在「设置 → 家机消息提醒」里改。"}`}
     confirmLabel="允许通知" cancelLabel="先不用"
     onConfirm={() => void notices?.allow()} onClose={() => notices?.decline()} />;
 }

@@ -1,5 +1,5 @@
 import { useCallback, useLayoutEffect, useRef, useState, type ComponentRef, type ReactNode, type RefObject } from "react";
-import { ScrollView, StyleSheet, Text, TextInput, View, type TextInputProps } from "react-native";
+import { Platform, ScrollView, StyleSheet, Text, TextInput, View, type TextInputProps } from "react-native";
 import { Pressable } from "../components/TouchTarget";
 import { BUILTIN_SKINS } from "../theme/skinTokens";
 import { RADIUS } from "../theme/layoutTokens";
@@ -54,6 +54,9 @@ export function useInlineComposer(ref: RefObject<ComponentRef<typeof TextInput> 
   return { token, selection: forced, setFocused, onSelectionChange, onChangeText, insert };
 }
 
+// A browser takes the focus off the text field when the mouse goes down, and the suggestions go with it before the click arrives.
+const KEEP_FOCUS = Platform.OS === "web" ? { onMouseDown: (event: { preventDefault(): void }) => event.preventDefault() } : undefined;
+
 export type InlineSuggestion = { key: string; label: string; onPress: () => void };
 
 export function InlineComposerSuggestions({ label, items, status }: {
@@ -62,7 +65,7 @@ export function InlineComposerSuggestions({ label, items, status }: {
   const { ui, skin } = useSkin();
   const tint = skin.isDark ? ui.accentInk : BUILTIN_SKINS.pearl.colors.accentSoftFg;
   return (
-    <View style={[styles.surface, { borderColor: ui.line }]}>
+    <View {...KEEP_FOCUS} style={[styles.surface, { borderColor: ui.line }]}>
       <ScrollView horizontal accessibilityLabel={label} keyboardShouldPersistTaps="always"
         showsHorizontalScrollIndicator={false} contentContainerStyle={styles.row}>
         {items.map(item => (

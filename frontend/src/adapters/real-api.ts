@@ -3,7 +3,7 @@ import type { AccountStanding, AiChatImportInput, Covenant, LetterImportInput } 
 import type { LegalAcceptInput, LegalStatus } from "../../../contracts/legal.ts";
 import { chatImageMime, MAX_CHAT_IMAGE_BYTES } from "../chat/chat-images.ts";
 import type { ActorContext } from "../../../contracts/community.ts";
-import { requestTimeoutMs, RequestTimeoutError, withRequestDeadline } from "../state/request-deadline.ts";
+import { requestTimeoutMs, RequestTimeoutError, UnreachableError, withRequestDeadline } from "../state/request-deadline.ts";
 import { InvalidIdentityContextError, validateIdentityContext } from "./identity-context.ts";
 import type { SessionTokenSource } from "../auth/account-session.ts";
 import type {
@@ -14,7 +14,6 @@ import type {
   CompanionProfile,
   ControlsPatch,
   ControlsResource,
-  EncounterDetail,
   IdentityKind,
   ImportReview,
   LifeContinuityCollection,
@@ -22,7 +21,6 @@ import type {
   LifeEventInboxItem,
   OwnerCompanionCollection,
   ProjectionResult,
-  ProjectionSelection,
   WorldCollection,
 } from "../contracts.ts";
 import { createCommunityClient, InvalidCommunityPayloadError, type CommunityClient } from "../community/client.ts";
@@ -100,13 +98,14 @@ export function createCommandKey(prefix: string): string {
 
 export class RealApiAdapter implements ClientApi {
   private readonly config: RealApiConfig;
-  private ageRestriction?: (error: ApiProblemError, gate: AgeGate) => void;
+  private accountRefusal?: AccountRefusalListener;
+  private readonly ownProfiles = new Map<string, Promise<unknown>>();
 
-  // Only an established identity should escalate a denial beyond the current request.
-  watchAgeRestriction(listener: (error: ApiProblemError, gate: AgeGate) => void) {
-    this.ageRestriction = listener;
+  /** Told once when a request is refused because of the account itself. Only an established identity should escalate that beyond the request. */
+  watchAccountRefusal(listener: AccountRefusalListener) {
+    this.accountRefusal = listener;
     return () => {
-      if (this.ageRestriction === listener) this.ageRestriction = undefined;
+      if (this.accountRefusal === listener) this.accountRefusal = undefined;
     };
   }
 
@@ -129,7 +128,7 @@ export class RealApiAdapter implements ClientApi {
       readAvatar: (path: string, signal: AbortSignal) => this.readAvatar(path, signal),
     } : undefined;
     this.community = createCommunityClient((method, path, body, key, signal) => method === "GET"
-      ? this.get(path, !signal, signal)
+      ? path.startsWith("/v0/community/profile?") ? this.ownProfile(path) : this.get(path, !signal, signal)
       : this.send(method, path, body, key ? { "Idempotency-Key": key } : {}), media);
     this.chat = createChatClient((method, path, body, key) => method === "GET"
       ? this.get(path)
@@ -151,12 +150,13 @@ export class RealApiAdapter implements ClientApi {
         read: async (path, signal) => {
           const mime = chatImageMime(path);
           if (!mime) throw new Error("Invalid chat image path.");
-          const response = await this.storageRequest("GET", path, { signal });
-          if (response.headers.get("content-type")?.split(";")[0]?.trim() !== mime
-              || Number(response.headers.get("content-length")) > MAX_CHAT_IMAGE_BYTES) {
-            throw new Error("Invalid chat image.");
-          }
-          const blob = await response.blob();
+          const blob = await this.storageRequest("GET", path, { signal }, response => {
+            if (response.headers.get("content-type")?.split(";")[0]?.trim() !== mime
+                || Number(response.headers.get("content-length")) > MAX_CHAT_IMAGE_BYTES) {
+              throw new Error("Invalid chat image.");
+            }
+            return response.blob();
+          });
           if (signal.aborted || ("session" in config && config.session.signal.aborted)
               || !blob.size || blob.size > MAX_CHAT_IMAGE_BYTES) throw new Error("Chat image unavailable.");
           return blob;
@@ -194,7 +194,6 @@ export class RealApiAdapter implements ClientApi {
       : "&activeSubjectKind=OWNER";
     return this.get(`/v0/life-continuity?limit=30${subject}`);
   }
-  encounterDetail(id: string): Promise<EncounterDetail> { return this.get(`/v0/encounters/${encodeURIComponent(id)}`); }
   companionProfile(id: string, viewer?: { kind: IdentityKind; id: string }): Promise<CompanionProfile> {
     const query = viewer
       ? `?activeSubjectKind=${encodeURIComponent(viewer.kind)}&activeSubjectId=${encodeURIComponent(viewer.id)}`
@@ -211,6 +210,9 @@ export class RealApiAdapter implements ClientApi {
   }
   acknowledgeLifeEvent(itemId: string): Promise<LifeEventInboxItem> {
     return this.send("PUT", `/v0/life-event-inbox/${encodeURIComponent(itemId)}/read`);
+  }
+  readLifeEventInbox(before: string): Promise<{ read: number }> {
+    return this.send("PUT", "/v0/life-event-inbox/read", { before });
   }
   listPersonaTemplates() { return this.get<import("../../../contracts/chat.ts").PersonaTemplateList>("/v0/persona-templates"); }
 
@@ -253,13 +255,7 @@ export class RealApiAdapter implements ClientApi {
   }
   projectSocialPersona(
     companionId: string,
-    input: {
-      sourceIdentityVersionId: string;
-      handle: string;
-      profileVisibility: "PRIVATE" | "FRIENDS" | "PUBLIC";
-      autonomyMode: "QUIET" | "NORMAL" | "ACTIVE" | "CUSTOM";
-      selections: ProjectionSelection[];
-    },
+    input: Parameters<ClientApi["projectSocialPersona"]>[1],
     idempotencyKey?: string,
   ): Promise<ProjectionResult> {
     return this.send(
@@ -294,7 +290,19 @@ export class RealApiAdapter implements ClientApi {
     body?: unknown,
     extraHeaders: Record<string, string> = {},
   ): Promise<T> {
-    return this.request(method, path, body, extraHeaders);
+    this.ownProfiles.clear();
+    return this.request<T>(method, path, body, extraHeaders).finally(() => this.ownProfiles.clear());
+  }
+
+  /** Several pages ask for the viewer's own profile at the same moment. One answer serves them, unless something was changed since it was asked for. */
+  private ownProfile<T>(path: string): Promise<T> {
+    const asked = this.ownProfiles.get(path) as Promise<T> | undefined;
+    if (asked) return asked;
+    const answer: Promise<T> = this.get<T>(path, true).finally(() => {
+      if (this.ownProfiles.get(path) === answer) this.ownProfiles.delete(path);
+    });
+    this.ownProfiles.set(path, answer);
+    return answer;
   }
 
   private getAudio(path: string): Promise<AudioClip> {
@@ -374,12 +382,13 @@ export class RealApiAdapter implements ClientApi {
 
   private async readAvatar(path: string, signal: AbortSignal): Promise<Blob> {
     if (avatarObjectPath(`upload:${path.slice("avatar/".length)}`) !== path) throw new Error("Invalid avatar path.");
-    const response = await this.storageRequest("GET", path, { signal });
-    if (!avatarImageType(response.headers.get("content-type"))
-        || Number(response.headers.get("content-length")) > MAX_AVATAR_BYTES) {
-      throw new Error("Invalid avatar image.");
-    }
-    const image = await response.blob();
+    const image = await this.storageRequest("GET", path, { signal }, response => {
+      if (!avatarImageType(response.headers.get("content-type"))
+          || Number(response.headers.get("content-length")) > MAX_AVATAR_BYTES) {
+        throw new Error("Invalid avatar image.");
+      }
+      return response.blob();
+    });
     const session = "session" in this.config ? this.config.session : undefined;
     if (signal.aborted || session?.signal.aborted || !image.size || image.size > MAX_AVATAR_BYTES) {
       throw new Error("Avatar image unavailable.");
@@ -387,11 +396,13 @@ export class RealApiAdapter implements ClientApi {
     return image;
   }
 
-  private async storageRequest(
+  /** `read` takes the body inside the deadline: on a phone nothing else ends a download that stops halfway. */
+  private async storageRequest<T = void>(
     method: "GET" | "POST" | "DELETE",
     path: string,
     init: { headers?: Record<string, string>; body?: ArrayBuffer | FormData | string; signal?: AbortSignal } = {},
-  ): Promise<Response> {
+    read?: (response: Response) => Promise<T>,
+  ): Promise<T> {
     const { supabaseUrl, publishableKey } = this.config;
     if (!supabaseUrl || !publishableKey) throw new Error("Storage configuration unavailable.");
     const session = "session" in this.config ? this.config.session : undefined;
@@ -414,10 +425,11 @@ export class RealApiAdapter implements ClientApi {
           ...init.headers,
         },
         ...(init.body === undefined ? {} : { body: init.body }),
-      });
+      }).catch(error => { throw new UnreachableError(error); });
+      const data = response.ok ? await read?.(response) : undefined;
       const payload = response.ok ? undefined : await response.json().catch(() => undefined) as Record<string, unknown> | undefined;
       ensureCurrent();
-      return { response, payload };
+      return { response, data, payload };
     }, method === "DELETE" ? requestTimeoutMs(method, url) : FILE_TIMEOUT_MS, session?.signal, init.signal);
     let token = await this.getAccessToken();
     let result = await send(token);
@@ -430,7 +442,7 @@ export class RealApiAdapter implements ClientApi {
       const code = String(result.payload?.error ?? result.payload?.code ?? "STORAGE_ERROR");
       throw new ApiProblemError(result.response.status, code, "INTERNAL", "DO_NOT_RETRY", "storage");
     }
-    return result.response;
+    return result.data as T;
   }
 
   private getAccessToken(): Promise<string> {
@@ -442,7 +454,7 @@ export class RealApiAdapter implements ClientApi {
     requestSignal?: AbortSignal, timeoutSignal?: AbortSignal,
   ): Promise<T> {
     const session = "session" in this.config ? this.config.session : undefined;
-    const restriction = this.ageRestriction;
+    const refusal = this.accountRefusal;
     const signal = timeoutSignal ?? session?.signal;
     const ensureCurrent = () => {
       if (session?.signal.aborted) throw new Error("Account session changed.");
@@ -495,7 +507,8 @@ export class RealApiAdapter implements ClientApi {
         result.response.status,
         String(result.payload?.code ?? "HTTP_ERROR"),
         String(result.payload?.messageClass ?? "INTERNAL"),
-        String(result.payload?.retryHint ?? "DO_NOT_RETRY"),
+        // Without a word from our own server it was the gateway in front of it: the request may work in a moment.
+        String(result.payload?.retryHint ?? (result.response.status >= 500 ? "RETRY_SAME_REQUEST" : "DO_NOT_RETRY")),
         String(result.payload?.traceId ?? "unknown"),
         typeof result.payload?.field === "string" ? result.payload.field : undefined,
         typeof result.payload?.reason === "string" ? result.payload.reason : undefined,
@@ -504,9 +517,9 @@ export class RealApiAdapter implements ClientApi {
       // A write can have a limit of its own (imports: minutes). That must not keep replies from appearing.
       if (method === "GET" && isRateLimited(problem)) holdPolling(Math.min(problem.retryAfterMs ?? 30_000, MAX_POLL_HOLD_MS));
       const gate = ageGateFor(problem);
-      if (gate && restriction && restriction === this.ageRestriction) {
-        this.ageRestriction = undefined;
-        restriction(problem, gate);
+      if ((gate || isSuspended(problem)) && refusal && refusal === this.accountRefusal) {
+        this.accountRefusal = undefined;
+        refusal(problem, gate);
       }
       throw problem;
     }
@@ -519,6 +532,11 @@ function isCovenantRequired(error: unknown): boolean {
 }
 
 export type AgeGate = "BIRTH_DATE_REQUIRED" | "UNDERAGE";
+type AccountRefusalListener = (error: ApiProblemError, ageGate?: AgeGate) => void;
+
+export function isSuspended(error: unknown): boolean {
+  return error instanceof ApiProblemError && error.status === 403 && error.code === "ACCOUNT_SUSPENDED";
+}
 
 export function ageGateFor(error: unknown): AgeGate | undefined {
   if (!(error instanceof ApiProblemError) || error.status !== 403) return;
@@ -540,6 +558,7 @@ export function commonRefusal(error: unknown): { title: string; retry: boolean }
       title: "这段内容违反内容规则（例如涉及未成年人的性内容、违法内容），没有提交。请修改后再试。", retry: false };
     case "FEATURE_OFF": return { title: "这项功能暂未开放。", retry: false };
     case "TWIN_PRIVATE": return { title: "照着真人做的分身只能和你私聊，不能有社区主页。", retry: false };
+    case "MEMORY_REFUSED": return { title: "这段话里好像有密码或密钥，去掉后再保存。", retry: false };
   }
 }
 
@@ -553,11 +572,13 @@ export function safeClientMessage(error: unknown): { title: string; retry: boole
   const gate = ageGateFor(error);
   if (gate === "BIRTH_DATE_REQUIRED") return { title: "请先填写生日。", retry: false };
   if (gate === "UNDERAGE") return { title: "此服务仅向年满 18 周岁的用户开放。", retry: false };
+  if (isSuspended(error)) return { title: "账号已被暂停使用，可在官方对话里查看原因。", retry: false };
   if (isCovenantRequired(error)) return { title: "请阅读社区约定后，再确认提交。", retry: false };
   if (error instanceof ApiProblemError && error.code === "LEGAL_CONSENT_REQUIRED") return { title: "请先阅读并同意最新的协议。", retry: false };
   if (error instanceof RequestTimeoutError) return { title: "请求超时，请重试。", retry: true };
   if (error instanceof InvalidCommunityPayloadError) return { title: "社区内容没加载完整，请重试。", retry: true };
   if (error instanceof InvalidIdentityContextError) return { title: "身份资料不完整，暂时无法进入社区。", retry: true };
+  if (error instanceof UnreachableError) return { title: "现在连不上服务器，请检查网络后再试。", retry: true };
   if (!(error instanceof ApiProblemError)) return { title: "操作未完成，请稍后再试。", retry: true };
   switch (error.status) {
     case 401: return { title: "登录已过期，请重新登录。", retry: false };
@@ -570,8 +591,8 @@ export function safeClientMessage(error: unknown): { title: string; retry: boole
       return { title: "操作太频繁或次数已用完，请稍后再试。", retry: false };
     }
     case 501: return { title: "这项功能暂未开放。", retry: false };
-    case 503: return { title: "服务暂时不可用，请稍后再试。", retry: true };
-    default: return { title: "操作未完成，请稍后再试。", retry: error.retryHint !== "DO_NOT_RETRY" };
+    default: return error.status >= 500 ? { title: "服务暂时不可用，请稍后再试。", retry: true }
+      : { title: "操作未完成，请稍后再试。", retry: error.retryHint !== "DO_NOT_RETRY" };
   }
 }
 
@@ -597,6 +618,9 @@ export function reactionErrorMessage(error: unknown, actorKind: ActorContext["ki
 export function communityWriteMessage(error: unknown, actorKind: ActorContext["kind"], action?: CommunityWriteAction): string {
   const refusal = commonRefusal(error);
   if (refusal) return refusal.title;
+  if (error instanceof ApiProblemError && error.traceId === "storage" && (error.status === 400 || error.status === 403)) {
+    return "图片没能上传，可能是最近传得太多。请过一阵再试，或先去掉图片只发文字。";
+  }
   if (action && actorKind !== "OWNER" && error instanceof ApiProblemError) {
     if (error.status === 403 && error.code === "FORBIDDEN") {
       return `当前家机暂不能${action}。请在「${activityPath}」打开家机活动设置，检查权限、暂停状态和活动时间。${action === "发帖" || action === "评论" ? "直接发布还需选择「直接发布」。" : ""}`;

@@ -6,6 +6,7 @@ import type { CommunityComment, CommunityPage } from "../../../contracts/communi
 import { safeClientMessage, ApiProblemError } from "../adapters/real-api";
 import { useSkin } from "../theme/SkinProvider";
 import { CommunityButton, useCommunityStyles } from "./components";
+import { mergeRows, readPages } from "./read-pages";
 import { CommunityRequestScope } from "./request-scope";
 
 const MAX_AUTO_PAGES = 10;
@@ -30,25 +31,26 @@ export function CommentThread({ root, targetId, notificationTargetId, highlighte
   const scope = useRef(new CommunityRequestScope());
   const pending = useRef(false);
   const cursors = useRef(new Set<string>());
+  const pagesRead = useRef(1);
   const rootY = useRef<number | undefined>(undefined);
   const replyY = useRef<number | undefined>(undefined);
 
-  const load = useCallback(async (cursor?: string) => {
+  const load = useCallback(async (cursor?: string, depth = 1) => {
     if (!read || pending.current) return;
     pending.current = true;
     const current = scope.current.begin();
     setLoading(true);
     setFailure(undefined);
+    if (!cursor) cursors.current.clear();
     try {
-      const result = await read(root.id, cursor);
+      const { items, nextCursor, pages } = await readPages(next => {
+        if (next) cursors.current.add(next);
+        return read(root.id, next);
+      }, { cursor, depth, current });
       if (!current()) return;
-      if (cursor) cursors.current.add(cursor);
-      else cursors.current.clear();
-      const nextCursor = result.nextCursor && !cursors.current.has(result.nextCursor) ? result.nextCursor : null;
-      setPage(previous => {
-        const items = [...(cursor ? previous?.items ?? [] : []), ...result.items];
-        return { items: [...new Map(items.map(item => [item.id, item])).values()], nextCursor };
-      });
+      pagesRead.current = cursor ? pagesRead.current + 1 : pages;
+      setPage(previous => ({ items: cursor && previous ? mergeRows(previous.items, items) : items,
+        nextCursor: nextCursor && !cursors.current.has(nextCursor) ? nextCursor : null }));
     } catch (error) {
       if (!current()) return;
       const inaccessible = error instanceof ApiProblemError && [401, 403, 404].includes(error.status);
@@ -71,8 +73,8 @@ export function CommentThread({ root, targetId, notificationTargetId, highlighte
 
   useEffect(() => {
     if (!expanded || !read) return;
-    setPage(undefined);
-    void load();
+    // Read again as far as it was read, with the replies left in their place until then.
+    void load(undefined, pagesRead.current);
     return () => {
       scope.current.invalidate();
       pending.current = false;
@@ -134,7 +136,7 @@ export function CommentThread({ root, targetId, notificationTargetId, highlighte
       {expanded && loading && <Text style={styles.meta} accessibilityLiveRegion="polite">正在加载回复…</Text>}
       {expanded && failure && <>
         <Text style={styles.error} accessibilityRole="alert">{failure.message}</Text>
-        <CommunityButton label="重试加载回复" onPress={() => void load(failure.cursor)} />
+        <CommunityButton label="重试加载回复" onPress={() => void load(failure.cursor, failure.cursor ? 1 : pagesRead.current)} />
       </>}
       {expanded && !loading && !failure && next && <CommunityButton label="加载更多回复" onPress={() => void load(next)} />}
       {expanded && !loading && !failure && page && !found && locating && targetId && (!next || capped) && (

@@ -2,12 +2,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
 import {
-  connectionConsent, connectionMessage, extendedImportAvailability, validateExternal, validateApiKey,
+  connectionConsent, connectionMessage, extendedImportAvailability, isModelRefused, providerPresets, validateExternal, validateApiKey,
   type ApiKeySetup, type ExternalSetup,
 } from "../src/onboarding/connection-client.ts";
 
 test("provider connection distinguishes invalid configuration from a valid backend payload", () => {
-  const form: ApiKeySetup = { provider: "deepseek", baseUrl: "", apiKey: "test-key", model: "deepseek-chat", consent: true };
+  const form: ApiKeySetup = { provider: "deepseek", baseUrl: "", apiKey: "test-key", model: "deepseek-flash", consent: true };
   assert.equal(validateApiKey({ ...form, apiKey: "bad key" }).status, "INVALID");
   assert.equal(validateApiKey({ ...form, consent: false }).status, "INVALID");
   assert.equal(validateApiKey({ ...form, provider: "custom", baseUrl: "http://example.com/v1" }).status, "INVALID");
@@ -21,6 +21,27 @@ test("connection feedback uses only a valid upstream HTTP status and explains co
   assert.doesNotMatch(connectionMessage({ result: "UNREACHABLE" }, "external"), /HTTP/);
   assert.doesNotMatch(connectionMessage({ result: "ERROR", httpStatus: 999 }, "key"), /HTTP/);
   assert.equal(connectionMessage({ result: "CONNECTED" }, "key"), "已连接并保存。");
+});
+
+test("no company is offered with a model it has ended", () => {
+  const ended = ["deepseek-chat", "deepseek-reasoner", "moonshot-v1-8k", "kimi-k2.6", "doubao-seed-1-6-250615", "MiniMax-M2.5", "qwen-plus"];
+  for (const [provider, { model, baseUrl }] of Object.entries(providerPresets)) {
+    assert.ok(!ended.includes(model), `${provider}: ${model}`);
+    // What checkConnection of the server takes (backend/src/connections/model.ts).
+    assert.match(model, /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,119}$/);
+    assert.match(baseUrl, /^https:/);
+  }
+});
+
+test("a refused model name and an empty account are told apart from a wrong key", () => {
+  assert.match(connectionMessage({ result: "ERROR", httpStatus: 402 }, "key"), /密钥没问题.*余额不足/);
+  assert.match(connectionMessage({ result: "ERROR", httpStatus: 400 }, "key"), /HTTP 400.*换一个模型名/);
+  assert.match(connectionMessage({ result: "NOT_FOUND", httpStatus: 404 }, "key"), /HTTP 404.*换一个模型名/);
+  assert.match(connectionMessage({ result: "ERROR", httpStatus: 500 }, "key"), /检查配置/);
+  // The user's own service has no model name and no balance here.
+  for (const httpStatus of [400, 402]) assert.match(connectionMessage({ result: "ERROR", httpStatus }, "external"), /完整的 HTTPS 接口地址/);
+  assert.deepEqual([{ result: "NOT_FOUND", httpStatus: 404 }, { result: "ERROR", httpStatus: 400 }, { result: "ERROR", httpStatus: 402 },
+    { result: "AUTH_FAILED", httpStatus: 401 }, { result: "CONNECTED", httpStatus: 200 }].map(answer => isModelRefused(answer as never)), [true, true, false, false, false]);
 });
 
 test("external connection accepts an optional token and rejects embedded credentials", () => {

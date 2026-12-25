@@ -51,6 +51,18 @@ test("网页版构建只核对地址，不要求商店标识", () => {
     EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "" })) assert.match(check({ [key]: value }).stderr, new RegExp(key));
 });
 
+test("网页版放到 iPhone 桌面时，建议的名字是写好的：%WEB_TITLE% 只有第一处会被换掉", () => {
+  const page = readFileSync(new URL("../public/index.html", import.meta.url), "utf8");
+  assert.equal(page.split("%WEB_TITLE%").length, 2);
+  assert.match(page, /<title>%WEB_TITLE%<\/title>/);
+  assert.match(page, /name="apple-mobile-web-app-title" content="家机社区"/);
+});
+
+test("安卓要了准时响铃的权限；另一种只给闹钟类 App 的不要", () => {
+  const { expo } = JSON.parse(readFileSync(new URL("../app.json", import.meta.url), "utf8"));
+  assert.deepEqual(expo.android.permissions, ["android.permission.SCHEDULE_EXACT_ALARM"]);
+});
+
 test("版本号只写在 app.json，名字和权限说明不混用别的叫法", () => {
   const { expo } = JSON.parse(readFileSync(new URL("../app.json", import.meta.url), "utf8"));
   assert.match(expo.version, /^\d+\.\d+\.\d+$/);

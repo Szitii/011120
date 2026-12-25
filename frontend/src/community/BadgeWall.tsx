@@ -188,7 +188,7 @@ export function PublicBadgeWall({ client, viewer, id }: { client: CommunityClien
   </LiquidGlassSurface> : null;
 }
 
-export function BadgeWallSettings({ client, id }: { client: ChatClient; id: string }) {
+export function BadgeWallSettings({ client, id, compact }: { client: ChatClient; id: string; compact?: boolean }) {
   const styles = useCommunityStyles();
   const [wall, setWall] = useState<BadgeWall>();
   const [error, setError] = useState("");
@@ -231,7 +231,7 @@ export function BadgeWallSettings({ client, id }: { client: ChatClient; id: stri
         <ElasticSwitch accessibilityLabel="在主页上展示徽章" value={wall.public} disabled={saving || !client.showCompanionBadges}
           onValueChange={value => void save(value)} />
       </View>
-      {wall.items.length > 0 && <BadgeItems items={wall.items} embedded />}
+      {wall.items.length > 0 && <BadgeItems items={wall.items} embedded compact={compact} />}
     </> : error ? <CommunityButton label="重试" onPress={() => { setError(""); retry(value => value + 1); }} />
       : <Text style={styles.meta}>正在读取徽章…</Text>}
     {!!error && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}

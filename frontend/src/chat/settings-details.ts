@@ -26,9 +26,17 @@ export function personaSummary(persona?: Partial<CompanionPersona>): string | un
 
 export function skillSummary(skills?: CompanionSkills) {
   if (!skills) return undefined;
-  const shared = skills.shared?.length ?? 0;
-  const enabled = [...skills.official, ...skills.own].filter(skill => skill.enabled).length + shared;
-  return { enabled, total: skills.official.length + skills.own.length + shared };
+  const enabled = [...skills.official, ...skills.own].filter(skill => skill.enabled).length + (skills.shared?.length ?? 0);
+  return { enabled, max: skills.maxEnabled };
+}
+
+export const OWN_SKILL_LIMIT = 10;
+
+/** Why the server did not take a skill (409 INVALID_STATE): one more switched on, or one more of the user's own. `adding`: a new one of their own. */
+export function skillLimitMessage(skills: CompanionSkills | undefined, adding = false): string {
+  if (adding && skills && skills.own.length >= OWN_SKILL_LIMIT) return `自己写的技能最多 ${OWN_SKILL_LIMIT} 个，先删掉一个。`;
+  const max = skills?.maxEnabled;
+  return `${max ? `最多同时打开 ${max} 个技能` : "同时打开的技能已达上限"}，先关掉一个${adding ? "，或者先不启用，存好再说" : ""}。`;
 }
 
 export function groupVoices(voices: readonly VoiceInfo[]) {
@@ -44,9 +52,10 @@ export const WORLD_LIMIT = 100;
 export const WORLD_TEXT_LIMIT = 1000;
 const unicodeLength = (text: string) => Array.from(text).length;
 
-export function memoryInput(text: string, count: number): string | undefined {
+/** `was`: the words of the one that is changed; a new one needs a free place among the `count` there are. */
+export function memoryInput(text: string, count: number, was?: string): string | undefined {
   const body = text.trim();
-  if (count < MEMORY_LIMIT && body && unicodeLength(body) <= MEMORY_TEXT_LIMIT) return body;
+  if ((was === undefined ? count < MEMORY_LIMIT : body !== was) && body && unicodeLength(body) <= MEMORY_TEXT_LIMIT) return body;
 }
 
 /** One word a line, or several with a comma between them. A line that is one of the entry's words already (`kept`) stays whole: an imported word may hold a comma. */

@@ -1,12 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { readFileSync, readdirSync } from "node:fs";
+import { readdirSync } from "node:fs";
 import ts from "typescript";
 import { aiIdentity, aiVoiceLabel } from "../src/chat/ai-identity.ts";
 import { ROOT_TABS } from "../src/state/navigation.ts";
+import { screen as read } from "./screen-source.ts";
 
-const read = (file: string) => readFileSync(new URL("../" + file, import.meta.url), "utf8");
 const frozen = {
   "src/components/PearlInteractiveRoom.tsx": "49e2a7902104b3dd1d71a0f3e3ca8bc01223cc0feab132016a0d989920f695e5",
   "src/room/geometry.ts": "95785131a2901245a3b68148d2b7be1f4089ebc967904593e9b77fc92b5cef3d",
@@ -77,7 +77,7 @@ test("业务 UI 不使用系统弹窗、加载圈、旧头像或旧称谓", () =
       }
       if (ts.isStringLiteralLike(node) || ts.isJsxText(node) || ts.isTemplateLiteralToken(node)) {
         // Only historical action keys may contain the legacy role, and the sentence that says who it is.
-        if (node.text !== "这里的「主人」指的是你，这是写给 TA 看的说法。" && !(file.endsWith("/chat/ChatScreen.tsx") && ts.isPropertyAssignment(node.parent)
+        if (node.text !== "这里的「主人」指的是你，这是写给 TA 看的说法。" && !(/\/chat\/(ChatScreen\.tsx$|screen\/)/.test(file) && ts.isPropertyAssignment(node.parent)
           && node.parent.name === node && /^(向主人挥了挥手|摸了摸主人的头|抱了抱主人|和主人抱了抱|和主人贴了贴|贴了贴主人)$/.test(node.text))) {
           assert.doesNotMatch(node.text, /主人/, file);
         }
