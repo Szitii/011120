@@ -90,13 +90,15 @@ export function mergeChatMessages(
   return result;
 }
 
-// Compare only changed row references after recall and privacy projection.
-// Older pages normally share references, even with thousands of loaded rows.
+// A row that still says the same stays the same object, after recall and privacy projection, so that an answer of the
+// server draws only the rows it changed. Older pages share references anyway: thousands of loaded rows compare quickly.
 export function retainUnchangedTimeline(previous: ChatMessage[], next: ChatMessage[]): ChatMessage[] {
-  return previous.length === next.length && next.every((row, index) => {
-    const prior = previous[index];
-    return prior === row || (prior.id === row.id && JSON.stringify(prior) === JSON.stringify(row));
-  }) ? previous : next;
+  const known = new Map(previous.map(row => [row.id, row]));
+  const rows = next.map(row => {
+    const prior = known.get(row.id);
+    return prior && (prior === row || JSON.stringify(prior) === JSON.stringify(row)) ? prior : row;
+  });
+  return rows.length === previous.length && rows.every((row, index) => row === previous[index]) ? previous : rows;
 }
 
 export function projectChatHead(chat: Chat, isRecalled: IsRecalled): Chat {

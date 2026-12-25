@@ -2,9 +2,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Platform } from "react-native";
 import { setAudioModeAsync, useAudioPlayer } from "expo-audio";
 import { File, Paths } from "expo-file-system";
-import { ApiProblemError } from "../adapters/real-api";
+import { ApiProblemError } from "../api/errors";
 import { useAppIsActive } from "../state/useAppIsActive";
-import { makeIdempotencyKey, type AudioClip } from "./client";
+import { makeIdempotencyKey } from "../utils/keys";
+import type { AudioClip } from "./client";
 import { retainPlaybackCacheFile } from "./playback-cache";
 
 type Source = { uri: string; dispose: () => void };

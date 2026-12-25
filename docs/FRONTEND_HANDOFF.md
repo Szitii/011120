@@ -133,7 +133,7 @@
 | 公开的名字不能像官方、不能看不见；图片一共能传多少；语音跟着每天的额度走；热门话题按人数排（迁移 0170） | 是 | 不用改；`NAME_NOT_ALLOWED` 有了自己的一句 | 第 1、12、58 节 |
 | 一个账号同时在路上的请求内容最多 32 份；聊天记录一次整理一份；自己的 Agent 一次最多回 24,000 字 | 是 | 不用改 | 第 1、67.4 节 |
 
-**新的请求只发给认得它的服务器**：先看 `GET /v0/features` 的 `version` 是不是 0.11.0 或更高（App 用 `settings/version.ts` 的 `serverAtLeast`，读不到版本按旧服务器算）。要这样判断的有：`PATCH …/memories/{id}`、`PUT /v0/owner/time-zone`、`social-persona` 的 `bio` 和 `remove`、草稿发布的 `text`、推送登记的 `mutedChats`。旧服务器遇到不认识的字段回 400；草稿发布的 `text` 例外，**它会忽略，把没改过的原稿发出去**。
+**新的请求只发给认得它的服务器**：先看 `GET /v0/features` 的 `version` 是不是 0.11.0 或更高（App 用 `state/version.ts` 的 `serverAtLeast`，读不到版本按旧服务器算）。要这样判断的有：`PATCH …/memories/{id}`、`PUT /v0/owner/time-zone`、`social-persona` 的 `bio` 和 `remove`、草稿发布的 `text`、推送登记的 `mutedChats`。旧服务器遇到不认识的字段回 400；草稿发布的 `text` 例外，**它会忽略，把没改过的原稿发出去**。
 
 **没有试过的**：没有在真的 iPhone、安卓手机上跑过；没有调用过真的模型、语音和推送服务，也没有用真的 Key 连过第三方。跑过的是单元测试、数据库测试和电脑 Chrome 里的 167 条界面流程（对着扮演的接口）。
 

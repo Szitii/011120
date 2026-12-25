@@ -7,7 +7,7 @@ import { exportImageToLibrary } from "../album/mediaFiles";
 import { BottomSheet } from "../components/BottomSheet";
 import { ElasticSwitch } from "../components/ElasticSwitch";
 import { addAlbumPhoto } from "../album/store";
-import { CommunityButton } from "../community/components";
+import { CommunityButton } from "../components/kit";
 import { useSkin } from "../theme/SkinProvider";
 import { TopGlassToast } from "../components/TopGlassToast";
 import { SPACING } from "../theme/layoutTokens";

@@ -1,6 +1,6 @@
 import type { ChatMessage, ChatShareInput } from "../../../contracts/chat.ts";
 import type { CommunityActor } from "../../../contracts/community.ts";
-import { ApiProblemError, commonRefusal } from "../adapters/real-api.ts";
+import { ApiProblemError, commonRefusal } from "../api/errors.ts";
 import { structuredShareInput } from "../community/share-message.ts";
 import { dmErrorMessage } from "../dms/permission.ts";
 import { decodeRecord, displayChatContent, FAVORITE_STICKER_BODY, RECORD_PREFIX } from "./chat-content.ts";

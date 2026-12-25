@@ -1,4 +1,4 @@
-import { serverAtLeast } from "../settings/version.ts";
+import { serverAtLeast } from "../state/version.ts";
 
 export interface ChatLocalPreference {
   pinned?: boolean;

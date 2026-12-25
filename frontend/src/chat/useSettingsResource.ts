@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { safeClientMessage } from "../adapters/real-api";
+import { safeClientMessage } from "../api/errors";
 
 export function useSettingsResource<T>(id: string | undefined, read: ((id: string) => Promise<T>) | undefined) {
   const [data, setData] = useState<T>();

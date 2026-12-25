@@ -4,7 +4,7 @@ import { Modal } from "../components/AppModal";
 import { Image } from "expo-image";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import type { ChatMessage } from "../../../contracts/chat";
-import { safeClientMessage } from "../adapters/real-api";
+import { safeClientMessage } from "../api/errors";
 import type { ChatClient } from "../chat/client";
 import { aiIdentity } from "../chat/ai-identity";
 import { DewdropLoader } from "../components/DewdropLoader";

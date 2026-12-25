@@ -19,3 +19,16 @@ export function floatingDateDuringScroll(previous: number, offset: number, sentA
     expiresAt: now + DATE_LINGER_MS,
   };
 }
+
+/** The message the list is on its way to, for as long as it takes to get there. */
+export type Jump = { id: string; attempts: number; stuck: number; measured: number; kind: "search" | "unread" };
+export const jumpTo = (id: string, kind: Jump["kind"]): Jump => ({ id, attempts: 0, stuck: 0, measured: -1, kind });
+
+/** The list could not get there. Rows are measured only as it reaches them: another try, as long as it gets further. */
+export function tryJumpAgain(jump: Jump, highestMeasured: number): boolean {
+  jump.stuck = highestMeasured > jump.measured ? 0 : jump.stuck + 1;
+  jump.measured = Math.max(jump.measured, highestMeasured);
+  if (jump.stuck >= 5) return false;
+  jump.attempts++;
+  return true;
+}

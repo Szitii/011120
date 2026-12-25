@@ -9,12 +9,12 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type Compone
 import { FlatList, Platform, StyleSheet, Text, View } from "react-native";
 import { DewdropLoader } from "../components/DewdropLoader";
 import type { SupportMessage } from "../../../contracts/chat";
-import { ApiProblemError, isRateLimited, safeClientMessage } from "../adapters/real-api";
+import { ApiProblemError, isRateLimited, safeClientMessage } from "../api/errors";
 import { SUPPORT_PREFERENCE_KEY } from "../messages/chat-preference-model";
 import { clearChatUnreadReminder } from "../messages/chat-preferences";
-import { makeIdempotencyKey } from "../chat/client";
+import { makeIdempotencyKey } from "../utils/keys";
 import { chatDraftKey, type ChatDraftStore } from "../chat/draftStore";
-import { CommunityButton } from "../community/components";
+import { CommunityButton } from "../components/kit";
 import { ScreenSkeleton } from "../theme/ScreenSkeleton";
 import { RADIUS, CHROME } from "../theme/layoutTokens";
 import { useSkin, useThemedStyles } from "../theme/SkinProvider";

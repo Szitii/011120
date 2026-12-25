@@ -23,9 +23,10 @@ import { StableAvatar } from "../components/StableAvatar";
 import { useSkin } from "../theme/SkinProvider";
 import { useReducedMotion } from "../theme/motionTokens";
 import { RADIUS, SPACING } from "../theme/layoutTokens";
-import { communityRequestKey, type CommunityClient } from "./client";
-import { CommunityButton } from "./components";
-import { ApiProblemError, commonRefusal } from "../adapters/real-api";
+import { communityRequestKey } from "../utils/keys";
+import type { CommunityClient } from "./client";
+import { CommunityButton } from "../components/kit";
+import { ApiProblemError, commonRefusal } from "../api/errors";
 import { structuredShareInput, formatCommunityShare, SHARE_NOTE_LIMIT, type CommunityShare } from "./share-message";
 
 export type Recipient = { dmId?: string; personId?: string; key: string; name: string; avatar?: string | null; chatId?: string; companionId?: string };

@@ -4,7 +4,7 @@ import { StyleSheet, Text, View } from "react-native";
 import { Pressable } from "../components/TouchTarget";
 import type { ActorContext } from "../../../contracts/community";
 import { BottomSheet } from "../components/BottomSheet";
-import { CommunityButton } from "../community/components";
+import { CommunityButton } from "../components/kit";
 import type { CommunityClient } from "../community/client";
 import { dmRecipients, filterRecipients, recipients, RecipientSearch, RecipientStrip, type Recipient } from "../community/CommunityShareSheet";
 import type { OwnerCompanionSummary } from "../contracts";
@@ -15,7 +15,8 @@ import { useAppIsActive } from "../state/useAppIsActive";
 import { useDmPages } from "../messages/useDmPages";
 import { useSkin } from "../theme/SkinProvider";
 import { SPACING } from "../theme/layoutTokens";
-import { makeIdempotencyKey, type ChatClient } from "./client";
+import { makeIdempotencyKey } from "../utils/keys";
+import type { ChatClient } from "./client";
 import { decodeRecord, MAX_CHAT_BODY } from "./chat-content";
 import { excludeLoadedDirectoryPeople, forwardFailure, forwardPayloads, resolveForwardTarget, sendInOrder, type ForwardMode, type ForwardSource } from "./forwarding";
 

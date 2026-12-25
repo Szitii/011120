@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { View } from "react-native";
 import type { ActorContext, CommunityActor } from "../../../contracts/community";
-import { communityWriteMessage, safeClientMessage } from "../adapters/real-api";
+import { communityWriteMessage, safeClientMessage } from "../api/errors";
 import { GlassConfirmSheet } from "../components/GlassConfirmSheet";
-import { communityRequestKey, type CommunityClient } from "./client";
+import { communityRequestKey } from "../utils/keys";
+import type { CommunityClient } from "./client";
 import { FollowCapsule } from "./FollowCapsule";
 import { relationships } from "./detailSnapshot";
-import { ActorLine, useCommunityStyles } from "./components";
+import { ActorLine } from "./ActorLine";
+import { useCommunityStyles } from "../components/kit";
 
 export function useFollowers(client: CommunityClient | undefined, viewer: ActorContext, ids: string[], revision = 0) {
   const { kind, id } = viewer;

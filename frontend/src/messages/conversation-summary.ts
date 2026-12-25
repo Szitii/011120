@@ -36,6 +36,10 @@ export function dmConversationSummary(message: DmMessage | null | undefined): st
   return "轻点开始聊聊";
 }
 
+export function unreadLabel(label: string, count: number) {
+  return count > 0 ? `${label}，${count} 条未读` : label;
+}
+
 /** A muted chat asks for nothing: only its own row says that something is unread. */
 export function chatUnreadTotal(chats: readonly Chat[], isMuted: (id: string) => boolean = () => false): number | undefined {
   if (chats.some(chat => chat.unreadCount === undefined)) return undefined;

@@ -4,6 +4,7 @@ Expo / React Native 客户端。四个主入口是「社区」「小家」「消
 
 - [后端接口与测试环境](../docs/FRONTEND_HANDOFF.md)
 - [前后端待办与联调清单](../docs/FRONTEND_BACKEND_HANDOFF.md)
+- 代码放在哪：[App 怎么分层、每一页从哪个文件读起](../docs/design/ARCHITECTURE.md#app)；某个功能在哪几个文件，查[功能地图](../docs/FEATURE_MAP.md)
 
 ## 连接测试环境
 
@@ -32,7 +33,7 @@ npm run export:web:ci
 npm run e2e
 ```
 
-`npm run e2e` 导出网页版，在本机的 Chrome 里真的点一遍：登录、四个 Tab、聊天、发动态、添加家机、设置与协议、页面出错。接口由 `e2e/fake-api.ts` 扮演，按契约类型回答，不需要后端和数据库，全程一分钟以内。控制台里的报错、没接住的异常和被内容策略拦下的请求都算失败。失败时截图和录像在 `test-results/`，用 `npx playwright show-trace <trace.zip>` 看。
+`npm run e2e` 导出网页版，在本机的 Chrome 里真的点一遍：登录、四个 Tab、聊天、发动态、添加家机、设置与协议、页面出错。接口由 `e2e/fake-api.ts` 扮演，按契约类型回答，不需要后端和数据库，全程几分钟；只跑一份写 `npm run e2e -- chat`。控制台里的报错、没接住的异常和被内容策略拦下的请求都算失败。失败时截图和录像在 `test-results/`，用 `npx playwright show-trace <trace.zip>` 看。
 
 同一套流程也能对着真的后端跑。准备一个空的 PostgreSQL 数据库，在仓库根目录启动开发接口，再从 `frontend/` 运行：
 

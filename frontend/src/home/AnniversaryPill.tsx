@@ -4,7 +4,7 @@ import { Animated, Platform, ScrollView, StyleSheet, Text, View, type NativeScro
 import { Pressable } from "../components/TouchTarget";
 import { LinearGradient } from "expo-linear-gradient";
 import Ionicons from "@expo/vector-icons/Ionicons";
-import { CommunityButton } from "../community/components";
+import { CommunityButton } from "../components/kit";
 import { BottomSheet } from "../components/BottomSheet";
 import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
 import { useSkin, useThemedStyles } from "../theme/SkinProvider";
@@ -12,7 +12,7 @@ import type { UiPalette } from "../theme/skinTokens";
 import { RADIUS } from "../theme/layoutTokens";
 import { useReducedMotion } from "../theme/motionTokens";
 import { hapticSelection } from "../utils/haptics";
-import { ApiProblemError } from "../adapters/real-api";
+import { ApiProblemError } from "../api/errors";
 import type { ChatClient } from "../chat/client";
 import type { Anniversary as RemoteAnniversary } from "../../../contracts/chat";
 import { daysTogether, type Anniversary } from "./anniversary";

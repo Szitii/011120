@@ -5,7 +5,7 @@ import * as ImagePicker from "expo-image-picker";
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { ScrollView, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { Pressable } from "../components/TouchTarget";
-import { CommunityButton } from "../community/components";
+import { CommunityButton } from "../components/kit";
 import { preparePostImage, type PreparedPostImage } from "../community/imagePrep";
 import { DewdropLoader } from "../components/DewdropLoader";
 import { GlassConfirmSheet } from "../components/GlassConfirmSheet";

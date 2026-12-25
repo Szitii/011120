@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import type { CompanionDays } from "../../contracts/chat.ts";
 import { countdown, localCountdown, upcomingDays } from "../src/home/home-countdown.ts";
+import { screen } from "./screen-source.ts";
 
 const dates: CompanionDays = {
   today: "2026-12-31", together: "2024-01-01", firsts: [],
@@ -63,7 +64,7 @@ test("小家画布与像素精灵保留静态容器、零过渡和双角色渲�
 test("小家入口保持纪念日、日记、相册顺序，日记写入只显示一个加载态", () => {
   const cards = readFileSync(new URL("../src/home/HomeRecordCards.tsx", import.meta.url), "utf8");
   assert.match(cards, /label="纪念日"[\s\S]*label="日记"[\s\S]*label="相册"/);
-  const diary = readFileSync(new URL("../src/diary/DiaryScreen.tsx", import.meta.url), "utf8");
+  const diary = screen("src/diary/DiaryScreen.tsx");
   assert.match(diary, /writing && <View[^>]*>\s*<DewdropLoader[^>]*\/>\s*<Text[^>]*>TA 正在写日记/);
   assert.match(diary, /loading && !writing && items.length === 0/);
 });

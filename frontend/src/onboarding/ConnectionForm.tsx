@@ -6,7 +6,7 @@ import { useSkin, useThemedStyles } from "../theme/SkinProvider";
 import type { UiPalette } from "../theme/skinTokens";
 import { BringButton, BringField, Check, GlassCard } from "./BringControls";
 import type { ConnectionInput } from "../../../contracts/chat";
-import { ApiProblemError, safeClientMessage } from "../adapters/real-api";
+import { ApiProblemError, safeClientMessage } from "../api/errors";
 import { connectionConsent, connectionMessage, isModelRefused, providerPresets, validateExternal, validateApiKey, type ConnectionFeedback, type ProviderId } from "./connection-client";
 
 import { GlassConfirmSheet } from "../components/GlassConfirmSheet";

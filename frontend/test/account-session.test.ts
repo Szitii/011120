@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createClientBootstrap } from "../src/adapters/index.ts";
-import { RealApiAdapter, ApiProblemError } from "../src/adapters/real-api.ts";
+import { RealApiAdapter } from "../src/adapters/real-api.ts";
+import { ApiProblemError } from "../src/api/errors.ts";
 import { STARTUP_TIMEOUT_MS, UnreachableError } from "../src/state/request-deadline.ts";
 import { AccountSession, type AuthDriver } from "../src/auth/account-session.ts";
 import { ACCOUNT_CLOSED, requestAccountDeletion, type AccountDeletion } from "../src/auth/account-deletion.ts";

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { reconcileBirthDate, resumeRegistration } from "../src/auth/birth-date.ts";
-import { deferPushNavigation } from "../src/push/destination.ts";
+import { deferPushNavigation, pushStep } from "../src/push/destination.ts";
 
 test("registration resumes only with a valid date scoped to a current session", async () => {
   const writes: string[] = [];
@@ -47,4 +47,22 @@ test("an old empty read cannot undo a confirmed date, server corrections still a
   assert.equal(reconcileBirthDate(undefined, empty), empty);
   assert.equal(reconcileBirthDate(saved, empty), saved);
   assert.equal(reconcileBirthDate(saved, correction), correction);
+});
+
+test("点了通知：开关读到了才决定，盖着抽屉时等着，看着家机视角时先切回用户，只切一次", () => {
+  const id = "00000000-0000-4000-8000-000000000001";
+  const at = { features: { push: true, userDms: true }, ownerId: "me", viewerKind: "OWNER", covered: false, askedForOwner: false,
+    stack: [{ type: "root", tab: "world" }] } satisfies Parameters<typeof pushStep>[1];
+  const dm = { kind: "DM", conversationId: id, messageId: id };
+  assert.deepEqual(pushStep(dm, at), { tab: "messages", route: { type: "dm-thread", conversationId: id, messageId: id } });
+  assert.equal(pushStep(dm, { ...at, features: undefined }), "wait");
+  assert.equal(pushStep(dm, { ...at, features: { push: true, userDms: false } }), "drop");
+  assert.equal(pushStep(dm, { ...at, covered: true }), "wait");
+  assert.equal(pushStep(dm, { ...at, stack: [{ type: "compose-post" }] }), "wait");
+  assert.equal(pushStep(dm, { ...at, viewerKind: "COMPANION" }), "switch");
+  assert.equal(pushStep(dm, { ...at, viewerKind: "COMPANION", askedForOwner: true }), "drop");
+  assert.equal(typeof pushStep({ kind: "LIKE", postId: id }, { ...at, viewerKind: "COMPANION" }), "object", "the community is open to a companion too");
+  assert.equal(pushStep({ kind: "SUPPORT" }, { ...at, stack: [{ type: "root", tab: "messages" }, { type: "feedback" }] }), "drop", "it is open already");
+  assert.equal(typeof pushStep({ kind: "LOCAL_REMINDER", ownerId: "me", companionId: id }, { ...at, features: undefined }), "object",
+    "the phone's own reminder does not depend on a switch");
 });

@@ -4,7 +4,8 @@ import { chatImageMime, MAX_CHAT_IMAGE_BYTES, type ChatImageStorage } from "./ch
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Platform } from "react-native";
 import { findMedia, keepMedia, removeMedia } from "../album/mediaFiles";
-import { randomUuidLower, readMediaBytes, type PreparedPostImage } from "../community/imagePrep";
+import { randomUuidLower } from "../utils/keys";
+import { readMediaBytes, type PreparedPostImage } from "../community/imagePrep";
 import {
   decodeFavoriteEmoji, encodeFavoriteEmoji, favoriteEmojiFingerprint, favoriteEmojiPath, favoriteEmojiStorageKey,
   hasFavoriteFingerprint, moveFavoritesToFront, removeFavoriteEmojiFromIndex,

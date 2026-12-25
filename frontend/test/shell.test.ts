@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { shellHeader } from "../src/state/navigation.ts";
 import { poll } from "../src/state/polling.ts";
+import { withToast } from "../src/shell/useToasts.ts";
 
 test("页面标题和全局标题互斥", () => {
   assert.equal(shellHeader({ type: "chat" }, false), false);
@@ -47,4 +48,13 @@ test("a control's state reaches a web page as attributes, a pressed button and a
 test("a notice stays as long as it takes to read", () => {
   assert.equal(noticeTime("已保存"), 1800);
   assert.ok(noticeTime("这段内容违反内容规则（例如涉及未成年人的性内容、违法内容），没有提交。请修改后再试。") > 4_000);
+});
+
+test("提示条：排着队的同一句不说两遍，换了身份，留给上一个的不再说", () => {
+  const first = { scope: "OWNER:1", message: "草稿已保存", id: 1 };
+  const queue = withToast([], first);
+  assert.equal(withToast(queue, { ...first, id: 2 }), queue);
+  const two = withToast(queue, { ...first, message: "已保存连接", id: 3 });
+  assert.deepEqual(two.map(toast => toast.id), [1, 3]);
+  assert.deepEqual(withToast(two, { ...first, scope: "COMPANION:2", id: 4 }).map(toast => toast.id), [4]);
 });

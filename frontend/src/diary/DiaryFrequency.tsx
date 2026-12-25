@@ -2,8 +2,8 @@ import { ElasticSwitch } from "../components/ElasticSwitch";
 import { useEffect, useRef, useState } from "react";
 import { Text, View } from "react-native";
 import { DewdropLoader } from "../components/DewdropLoader";
-import { ApiProblemError, safeClientMessage } from "../adapters/real-api";
-import { CommunityButton, useCommunityStyles } from "../community/components";
+import { ApiProblemError, safeClientMessage } from "../api/errors";
+import { CommunityButton, useCommunityStyles } from "../components/kit";
 import type { DiarySettings } from "../../../contracts/chat";
 import type { DiaryClient } from "./client";
 

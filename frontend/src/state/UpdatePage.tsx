@@ -3,7 +3,7 @@ import { BackHandler, Platform, StyleSheet, View } from "react-native";
 import { APP_VERSION } from "../app-version";
 import { AmbientBackdrop } from "../components/AmbientBackdrop";
 import { GlassEmptyState } from "../components/GlassEmptyState";
-import { needsAppUpdate } from "../settings/version";
+import { needsAppUpdate } from "./version";
 
 /**
  * The operators can name the oldest version that still works as it should (MIN_APP_VERSION on the server).

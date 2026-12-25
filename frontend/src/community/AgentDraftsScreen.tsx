@@ -4,7 +4,7 @@ import { Pressable } from "../components/TouchTarget";
 import { DewdropLoader } from "../components/DewdropLoader";
 import type { Chat } from "../../../contracts/chat.ts";
 import type { AgentDraft, CommunityPost } from "../../../contracts/community.ts";
-import { ApiProblemError, commonRefusal, safeClientMessage } from "../adapters/real-api.ts";
+import { ApiProblemError, commonRefusal, safeClientMessage } from "../api/errors.ts";
 import type { AgentViewer, CommunityClient } from "./client.ts";
 import { BottomSheet } from "../components/BottomSheet";
 import { GlassConfirmSheet } from "../components/GlassConfirmSheet";
@@ -17,7 +17,7 @@ import type { ActiveIdentityContext, OwnerCompanionSummary } from "../contracts.
 import { RADIUS, SPACING } from "../theme/layoutTokens";
 import { useSkin } from "../theme/SkinProvider";
 import { SubPageHeader } from "../components/SubPageHeader";
-import { CommunityButton as Button, useCommunityStyles } from "./components.tsx";
+import { CommunityButton as Button, useCommunityStyles } from "../components/kit.tsx";
 import { indexDraftAuthors, resolveDraftAuthor } from "./draft-author.ts";
 import { CommunityRequestScope } from "./request-scope.ts";
 

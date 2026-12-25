@@ -20,6 +20,7 @@ import { useSkin, useThemedStyles } from "../theme/SkinProvider";
 import type { SkinTheme, UiPalette } from "../theme/skinTokens";
 import { EDITORIAL_TYPOGRAPHY } from "../theme/typographyTokens";
 import { hapticImpactLight } from "../utils/haptics";
+import type { ShelfMeta } from "./diary-status";
 
 const ITEM_STEP = 160;
 const STAGE_HEIGHT = 356;
@@ -28,14 +29,6 @@ const COVER_RADIUS = 14;
 const EDGE_WIDTH = 7;
 const BOOK_BODY_W = BOOK_SHELL_W - EDGE_WIDTH;
 const OPEN_DURATION_MS = 720;
-
-export type ShelfMeta = {
-  count: number;
-  hasMore: boolean;
-  latestAt?: string;
-  loading?: boolean;
-  failed?: boolean;
-};
 
 type ShelfCompanionItem = {
   companionId: string;
