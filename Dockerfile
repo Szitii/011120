@@ -1,5 +1,5 @@
 # The API server for Fly.io (see docs/manual/DEPLOY.md). Runs the TypeScript sources directly.
-# One exact version, so that two deploys of one commit are the same: raise it here and in Dockerfile.admin.
+# One exact version, so that two deploys of one commit are the same: raise it here, in Dockerfile.admin and in Dockerfile.web.
 FROM node:24.24.0-slim
 WORKDIR /app
 ENV NODE_ENV=production

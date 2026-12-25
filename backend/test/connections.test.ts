@@ -7,6 +7,7 @@ import { ChatReplies, ConnectionFailed, devChatModel } from "../src/chat/replies
 import { BlockedAddressError, checkUrl, createPostJson, isPublicAddress, publicLookup, type PostJson } from "../src/connections/guard.ts";
 import { checkConnection, ConnectedChatModel, Connections, testConnection, type Connection, type ConnectionCheck } from "../src/connections/model.ts";
 import { SecretBox } from "../src/connections/secret-box.ts";
+import { wayOut } from "../src/content/guard.ts";
 import { chatFromEnvironment } from "../src/chat/setup.ts";
 import type { AuthenticatedOwnerSession, MvpHttpRequest, OwnerApiPort } from "../src/http/types.ts";
 import type { PostgresPersistenceError } from "../src/persistence/postgres/types.ts";
@@ -148,9 +149,10 @@ it("answers through the Owner's key or agent, and through the platform without a
   const byok: Connection = { kind: "BYOK", provider: "deepseek", baseUrl: "https://api.deepseek.com/v1", model: "deepseek-chat",
     name: null, secret: box.seal("sk-ds-1234", companion) };
   const model = new ConnectedChatModel(devChatModel, box, post("好呀\n走吧"));
-  const via: string[] = [];
+  const via: string[] = [], billed: number[] = [];
   const byokActivities: unknown[] = [];
-  assert.deepEqual(await model.reply(turn(), { port: storePort(byok), signal, via: channel => via.push(channel), activity: item => byokActivities.push(item) }), { messages: ["好呀", "走吧"] });
+  assert.deepEqual(await model.reply(turn(), { port: storePort(byok), signal, via: channel => via.push(channel), activity: item => byokActivities.push(item), billed: usage => { billed.push(usage.inputTokens); } }), { messages: ["好呀", "走吧"] });
+  assert.equal(billed.length, 1, "what their own model counted goes into the reply's line too");
   assert.equal(byokActivities.length, 1, "BYOK reports verified memory recall activity");
   assert.equal(sent[0]!.url, "https://api.deepseek.com/v1/chat/completions");
   assert.deepEqual(sent[0]!.headers, { authorization: "Bearer sk-ds-1234" });
@@ -203,10 +205,11 @@ it("answers through the Owner's key or agent, and through the platform without a
   };
   sent.length = 0;
   assert.deepEqual(await new ConnectedChatModel(undefined, box, small(4_000)).reply(long, { port: storePort(byok), signal }), { messages: ["好呀"] });
-  assert.deepEqual(sent.map(call => [call.body.messages[1]!.content.includes("】第 0 句"), call.body.messages[1]!.content.includes("】第 270 句")]), [[true, true], [false, true]]);
+  assert.deepEqual(sent.map(call => [call.body.messages[1]!.content.includes("】第 0 句"), call.body.messages[1]!.content.includes("】第 270 句"), "thinking" in call.body]),
+    [[true, true, true], [true, true, false], [false, true, true]], "the whole of it once more without the words about thinking, which could have been what was wrong");
   sent.length = 0;
   await assert.rejects(new ConnectedChatModel(undefined, box, small(10)).reply(long, { port: storePort(byok), signal }), ConnectionFailed);
-  assert.equal(sent.length, 2);
+  assert.equal(sent.length, 4);
 
   // The operators' kill switch stops Owners' keys and agents too.
   sent.length = 0;
@@ -221,6 +224,11 @@ it("answers through the Owner's key or agent, and through the platform without a
   sent.length = 0;
   await new ConnectedChatModel(undefined, box, post("今天很好")).diary(job, { port: storePort(external), signal });
   assert.doesNotMatch(sent[0]!.body.messages[0]!.content, /主人怕黑/);
+  // The last entry goes to neither, and the days they keep not to an agent: the privacy policy does not list them there.
+  sent.length = 0;
+  const rich = { ...job, lastEntry: "昨天去看了海", days: { today: "2026-12-25", own: [{ date: "2026-12-25", title: "搬家" }] } };
+  for (const stored of [byok, external]) await new ConnectedChatModel(undefined, box, post("今天很好")).diary(rich, { port: storePort(stored), signal });
+  assert.deepEqual(sent.map(call => JSON.stringify(call.body.messages)).map(text => [text.includes("昨天去看了海"), text.includes("搬家")]), [[false, true], [false, false]]);
   assert.deepEqual(await new ConnectedChatModel(undefined, box, post("x")).diary(job, { port: storePort(null), signal }), { failed: "UNAVAILABLE" });
   assert.match((await new ConnectedChatModel(devChatModel, box, post("x")).diary(job, { port: storePort(null), signal }) as { text: string }).text, /开发环境/);
   assert.deepEqual(await new ConnectedChatModel(undefined, box, async () => ({ status: 200, body: { choices: [{ message: { content: "" },
@@ -256,6 +264,68 @@ it("answers through the Owner's key or agent, and through the platform without a
   assert.deepEqual(await new ConnectedChatModel(undefined, box, post("x")).memory(notes, { port: storePort(byok, false), signal }), { failed: "DISABLED" });
   assert.deepEqual(await new ConnectedChatModel(undefined, box, async () => ({ status: 200, body: { choices: [{ message: { content: "" },
     finish_reason: "content_filter" }] } })).memory(notes, { port: storePort(byok), signal }), { refused: true });
+});
+
+it("asks an Owner's model not to think, gives one that does the room for it, and never takes the thinking for the answer", async () => {
+  const signal = new AbortController().signal;
+  type Sent = { max_tokens?: number; max_completion_tokens?: number; messages: { content: string }[] } & Record<string, unknown>;
+  const at = (provider: string): Connection => ({ kind: "BYOK", provider, baseUrl: "https://llm.example/v1", model: "m", name: null, secret: box.seal("sk-1234567", companion) });
+  const run = async (provider: string, answer: (body: Sent) => { status: number; body: unknown }, ask = (model: ConnectedChatModel): Promise<unknown> => model.reply(turn(), { port: storePort(at(provider)), signal })) => {
+    const sent: Sent[] = [];
+    const model = new ConnectedChatModel(undefined, box, async (_url, _headers, body) => { sent.push(body as Sent); return answer(body as Sent); });
+    const result = await ask(model).catch((error: unknown) => error instanceof ConnectionFailed ? error.reason : String(error));
+    return { result, sent: sent.map(({ messages: _messages, model: _model, stream: _stream, ...rest }) => rest), bodies: sent };
+  };
+  const fine = () => ({ status: 200, body: completion("好呀") });
+  const off = { thinking: { type: "disabled" } };
+  for (const [provider, told] of [["deepseek", off], ["doubao", off], ["glm", off], ["minimax", off], ["qwen", { enable_thinking: false }], ["custom", {}]] as const) {
+    assert.deepEqual((await run(provider, fine)).sent, [{ max_tokens: 2_000, ...told }], provider);
+  }
+  assert.deepEqual((await run("kimi", fine)).sent, [{ max_tokens: 8_000, reasoning_effort: "low" }], "its models cannot stop thinking: room for it from the start");
+  // An older model that does not know the words: once more without them.
+  const old = await run("glm", body => "thinking" in body ? { status: 400, body: { error: "unknown field thinking" } } : fine());
+  assert.deepEqual([old.result, old.sent], [{ messages: ["好呀"] }, [{ max_tokens: 2_000, ...off }, { max_tokens: 2_000 }]]);
+  // OpenAI's own models take the limit under another name only.
+  const openai = await run("custom", body => body.max_tokens === undefined ? fine() : { status: 400, body: { error: { message: "Unsupported parameter: 'max_tokens'" } } });
+  assert.deepEqual([openai.result, openai.sent], [{ messages: ["好呀"] }, [{ max_tokens: 2_000 }, { max_completion_tokens: 8_000 }]]);
+  const tested = checkConnection({ kind: "BYOK", provider: "custom", baseUrl: "https://api.openai.com/v1", model: "gpt-5", apiKey: "sk-12345678", consent: true }) as Connection;
+  assert.deepEqual(await testConnection(tested, async (_url, _headers, body) => "max_tokens" in (body as object) ? { status: 400, body: {} } : { status: 200, body: completion("你好") }),
+    { result: "CONNECTED", httpStatus: 200 }, "and the test before it is saved finds out the same way");
+  // Nothing but thinking until the limit: once more with room for both. A half answer in words is not asked for again.
+  const thinker = await run("custom", body => ({ status: 200, body: completion(body.max_tokens! > 2_000 ? "<think>他累了</think>抱抱" : "<think>他说他累了，我该", body.max_tokens! > 2_000 ? "stop" : "length") }));
+  assert.deepEqual([thinker.result, thinker.sent.map(body => body.max_tokens)], [{ messages: ["抱抱"] }, [2_000, 8_000]]);
+  const endless = await run("deepseek", () => ({ status: 200, body: completion("", "length") }));
+  assert.deepEqual([endless.result, endless.sent.length], ["BAD_ANSWER", 2], "the Owner is told that nothing usable came");
+  assert.deepEqual(await run("deepseek", () => ({ status: 200, body: completion("说到一半", "length") })).then(r => [r.result, r.sent.length]), ["CutOffError: the text was cut off", 1]);
+
+  // Its guesses about the Owner are not memories, and a diary or a post is what stands after them.
+  const thinking = "<think>主人说自己可能病了，也许是开玩笑，先不要记。\n主人是不是在撒谎？</think>\n主人怕黑";
+  const told = (body: unknown) => () => ({ status: 200, body });
+  const ask = { port: storePort(at("custom")), signal };
+  const notes: MemoryJob = { status: "WRITE", claimId: "c", companion: job.companion, known: [], messages: [{ companionId: null, body: "我怕黑", action: null, sentAt: "2026-11-25T02:00:00Z" }] };
+  assert.deepEqual((await run("custom", told(completion(thinking)), model => model.memory(notes, ask))).result, { memories: [{ body: "主人怕黑", replaces: null }], followUps: [], summary: null });
+  assert.deepEqual((await run("custom", told(completion("<think>写什么好</think>\n今天很好")), model => model.diary(job, ask))).result, { text: "今天很好" });
+  assert.deepEqual((await run("custom", told(completion("<think>写什么好</think>\n下雨了")), model => model.post({ companion: job.companion, localTime: "12/24 10:00", own: [], others: [] } as never, ask))).result, { text: "下雨了" });
+});
+
+it("answers through the Owner's key after a sentence their provider will not read", async () => {
+  const signal = new AbortController().signal;
+  const byok: Connection = { kind: "BYOK", provider: "deepseek", baseUrl: "https://api.deepseek.com/v1", model: "m", name: null, secret: box.seal("sk-1234567", companion) };
+  const sent: string[] = [], faults: string[] = [];
+  const model = new ConnectedChatModel(undefined, box, async (_url, _headers, body) => {
+    const words = JSON.stringify(body);
+    sent.push(words);
+    return words.includes("敏感词甲") ? { status: 400, body: { error: { message: "Content Exists Risk" } } } : { status: 200, body: completion("好呀") };
+  });
+  const said = (body: string, companionId: string | null = null) => ({ companionId, body, action: null, mentions: [], sentAt: "2026-12-10T10:00:00Z" });
+  const reply = (history: ChatClaim["history"]) => { sent.length = 0; return model.reply(turn({ history }), { port: storePort(byok), signal, fault: word => faults.push(word) }); };
+  assert.deepEqual([await reply([said("敏感词甲"), said("唔", companion), said("中午吃什么")]), sent.length], [{ messages: ["好呀"] }, 2], "what was said since it last spoke");
+  assert.deepEqual([await reply([said("敏感词甲"), said("中午吃什么")]), sent.length], [{ messages: ["好呀"] }, 3], "then the last message alone");
+  assert.deepEqual([await reply([said("敏感词甲")]), faults], [{ refused: true }, ["REFUSED", "REFUSED", "REFUSED"]]);
+  // The same words, passed over with a line of the server's own: they are left out from then on.
+  assert.deepEqual([await reply([said("敏感词甲"), said(wayOut("r"), companion), said("中午吃什么")]), sent.length, sent[0]!.includes("（这句没有处理）")], [{ messages: ["好呀"] }, 1, true]);
+  const notes: MemoryJob = { status: "WRITE", claimId: "c", companion: job.companion, known: [], messages: [{ companionId: null, body: "敏感词甲", action: null, sentAt: "2026-11-25T02:00:00Z" }] };
+  assert.deepEqual(await model.memory(notes, { port: storePort(byok), signal }), { refused: true });
 });
 
 it("sends an address the Owner entered no more than they agreed to: no city, no posts of theirs, and of others' only public ones", async () => {

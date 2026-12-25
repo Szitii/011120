@@ -68,7 +68,8 @@ if (typeof voice === "string") {
   if (recording === undefined || type === undefined) throw new Error(usage);
   const sample = readFileSync(resolve(recording));
   console.log(`cloning ${recording} (${Math.round(sample.length / 1024)} KB) with ${catalog.provider.model} ...`);
-  voice = await cloner.clone(sample, type, soon());
+  voice = cloner.newId();
+  await cloner.clone(sample, type, voice, soon());
   console.log(`cloned: ${voice}`);
   folder = `${resolve(recording)}.clone`;
 }
@@ -87,7 +88,12 @@ try {
   if (flag("--keep") === true || flag("--voice") !== undefined) {
     console.log(`the voice stays at the provider: ${voice}\n  say more in it:  npm run voice:try -- --voice ${voice} <folder>\n  delete it:       npm run voice:try -- --forget ${voice}`);
   } else {
-    await cloner.forget(voice, soon()).then(() => console.log("the cloned voice was deleted at the provider"),
-      (error: unknown) => console.log(`the cloned voice could NOT be deleted (${String(error)}): npm run voice:try -- --forget ${voice}`));
+    const id = voice;
+    await cloner.forget(id, soon()).then(async () => {
+      console.log("the cloned voice was deleted at the provider");
+      // The server deletes again what it is not sure of, and must recognise the answer "there is no such voice" (NO_SUCH_VOICE in voices.ts).
+      await cloner.forget(id, soon()).then(() => console.log("deleting it a second time is taken as done, as it should be"),
+        (error: unknown) => console.log(`deleting it a second time answers ${String(error)}: put that code into NO_SUCH_VOICE in backend/src/chat/voices.ts`));
+    }, (error: unknown) => console.log(`the cloned voice could NOT be deleted (${String(error)}): npm run voice:try -- --forget ${id}`));
   }
 }

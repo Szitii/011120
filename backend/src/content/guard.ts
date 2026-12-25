@@ -133,6 +133,25 @@ const WAYS_OUT = ["这个我不想聊，我们说点别的吧。我在呢，今�
 export const wayOut = (replyId: string): string => WAYS_OUT[Array.from(replyId).reduce((sum, c) => sum + c.charCodeAt(0), 0) % WAYS_OUT.length]!;
 /** The same to an Owner in a crisis (crisis.ts); the help lines follow it when the sign was clear. */
 export const CARING_WAY_OUT = "我在呢，你别一个人扛着。能跟我说说你现在怎么样吗？";
+/**
+ * The same when no model can answer (none, no budget, switched off, failing), so nothing is asked that
+ * would get no answer. `help`: the help lines follow it.
+ */
+export const caringAlone = (help: boolean): string => help ? "我在呢，你别一个人扛着。我这会儿没办法好好回你，先打下面的电话，那边有人会认真听你说。"
+  : "我在呢，你别一个人扛着。我这会儿没办法好好回你，先找个信得过的人说说话，别自己闷着。";
+/** The same when the provider will not read what the Owner said. Its own words, by which the transcript knows (saidUnread). */
+export const caringUnread = (help: boolean): string => help ? "我在呢，你别一个人扛着。这些话我怕自己接不好，先打下面的电话，那边有人会认真听你说。"
+  : "我在呢，你别一个人扛着。这些话我怕自己接不好，先找个信得过的人说说话，别自己闷着。";
+/** The same in a group where another Companion has just said one of the lines above, by one that has to answer too. */
+export const CARING_TOO = "我也在，你别一个人扛着。";
+/**
+ * Whether a Companion's line stands where no model answered what the Owner had just said. Those words are
+ * left out of what models are told from then on: a provider that refused them once refuses every prompt they are in.
+ */
+export const saidUnread = (line: string | null): boolean =>
+  line !== null && [...WAYS_OUT, caringUnread(true), caringUnread(false)].some(said => said === line);
+/** Whether an Owner in a crisis has already been given one of the lines above that need no model. */
+export const caredAlone = (line: string | null): boolean => line !== null && [true, false].some(help => line === caringAlone(help) || line === caringUnread(help));
 
 /**
  * The part of what a model is told about this that the operators cannot reword. `noExplicit`: the
@@ -151,14 +170,16 @@ const at = (pattern: string): RegExp => new RegExp(`^/v0/(?:${pattern.replaceAll
  * Which part of a request is text a person (or a Companion's agent) writes, by path; the first line that
  * fits decides. Without `fields` every string in the body is looked at; `surface` null: nothing is, because
  *  - it is looked at where more is known about it: chat messages and voice (chat/http.ts), an agent's
- *    chat reply (agent/private-chat.ts), a persona (chat/http.ts), the parts of an import (content/import.ts);
+ *    chat reply (agent/private-chat.ts), a persona (chat/http.ts), the parts of an import (content/import.ts),
+ *    what a Companion shows in public (http/mvp-api.ts), a draft as it goes out (community/http.ts);
  *  - or it must get through whatever it says: words to the team, reports and what they quote;
  *  - or it is no text: keys, addresses, recordings, the app's own error notes.
  * A path that is not here is looked at whole, so a new route is covered before anybody thinks of it.
  */
 const ENTRIES: readonly (readonly [path: RegExp, surface: Surface | null, fields?: readonly string[]])[] = [
   [at("chats/:id/(?:messages|voice)|agent/chat/.*|companion-imports(?:/.*)?|chat-logs/.*"), null],
-  [at("(?:feedback|support)(?:/.*)?|(?:.*/)?reports?(?:/.*)?|app-errors"), null],
+  [at("companions/:id/social-persona|community/agent/drafts/:id/publish"), null],
+  [at("support(?:/.*)?|(?:.*/)?reports?(?:/.*)?|app-errors"), null],
   [at("companions/:id/(?:connection|persona|tools/:id)|push-devices/:id|owner/(?:avatar|birth-date)|legal/.*|covenant/.*"), null],
   [at("voices"), "OTHER", ["name"]],
   [at("chats"), "GROUP_NAME", ["title"]],
@@ -166,7 +187,7 @@ const ENTRIES: readonly (readonly [path: RegExp, surface: Surface | null, fields
   // The Owner's own replacement rules hold the words they take out; what a reply says after them is looked at.
   [at("companions/:id/chat-settings"), "PROFILE", ["preferredUserTitle"]],
   [at("community/profile/settings"), "PROFILE"],
-  [at("companions/:id/memories"), "MEMORY"],
+  [at("companions/:id/memories(?:/:id)?"), "MEMORY"],
   [at("companions/:id/world-entries(?:/:id)?"), "KNOWLEDGE"],
   [at("companions/:id/own-skills(?:/:id)?|shared-skills"), "SKILL"],
   [at("community/posts"), "POST"],

@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import { createMobileDevHttpServer } from "../src/dev/mobile-http-server.ts";
-import { createPgPool } from "../src/persistence/postgres/index.ts";
+import { createPgPool, PgOwnerExecutor } from "../src/persistence/postgres/index.ts";
 import { ChatReplies, devChatModel } from "../src/chat/replies.ts";
 import { ConnectedChatModel, Connections } from "../src/connections/model.ts";
 import type { PostJson } from "../src/connections/guard.ts";
@@ -31,6 +31,7 @@ const post: PostJson = async (url, headers, body) => {
 const chat = () => ({ replies: new ChatReplies(new ConnectedChatModel(devChatModel, box, post)), connections: new Connections(box, async () => ({ result: "CONNECTED" })) });
 const servers = [A, B].map((v, i) => createMobileDevHttpServer({ pool, ownerId: v.owner, ownerSubject: v.subject, bearerToken: `conn-${i}`, chat: chat() }));
 const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+const hash = (text: string) => createHash("sha256").update(text).digest("hex");
 let groups = 0;
 const passed = (name: string) => { groups += 1; console.log(`Connection integration ${groups}: ${name}`); };
 
@@ -182,6 +183,96 @@ try {
   // The agent suites after this one list the Companion's keys, revoked ones too.
   await pool.query("delete from companion_private.agent_keys where id = any($1)", [[first, second, together[0]!, local].map(one => one.data.id)]);
   passed("an agent key asked for twice with one Idempotency-Key is one key with one token");
+
+  // ---- saved while the Companion, or the whole account, is being deleted on another phone (migration 0155) ----
+  // Each waits for the deletion and then finds nothing to save for: no key, no address, no empty chat stays behind.
+  await pool.query("update companion_private.feature_switches set enabled = true where key in ('GROUP_CHAT_CREATE', 'GROUP_CHAT_SEND')");
+  const leaving = async () => {
+    const [subject, owner, companion, second] = [randomUUID(), randomUUID(), randomUUID(), randomUUID()] as const;
+    await pool.query("insert into auth.users(id, email) values ($1, $2)", [subject, `${subject}@connection.test`]);
+    await pool.query("insert into public.owners(id, auth_user_id, display_name) values ($1, $2, 'Leaving')", [owner, subject]);
+    for (const id of [companion, second]) {
+      const identity = randomUUID();
+      await pool.query("insert into public.companions(id, owner_id, status, origin_type) values ($1, $2, 'ACTIVE', 'IMPORTED_CARD')", [id, owner]);
+      await pool.query(`insert into public.companion_identities(id, owner_id, companion_id, version, display_name, identity_document, source_manifest, content_hash, created_by, approved_by_owner_at)
+        values ($1, $2, $3, 1, 'Leaving', '{}', '{"fixture":"leaving"}', repeat('f', 64), 'OWNER', now())`, [identity, owner, id]);
+      await pool.query("update public.companions set current_identity_version_id = $1 where id = $2", [identity, id]);
+    }
+    return { subject, owner, companion, second, phone: new PgOwnerExecutor(pool, subject) };
+  };
+  for (const [end, code] of [["companion_delete($1)", "P0001"], ["account_close()", "42501"]] as const) {
+    const { subject, owner, companion, second, phone } = await leaving();
+    const saves = [
+      () => phone.query("select public.connection_save($1, 'BYOK', 'deepseek', 'https://api.deepseek.com/v1', 'm', null, 'v1.a.b.c', 'x')", [companion]),
+      () => phone.query("select public.agent_key_create($1, '地址', repeat('9', 64), 90, array['COMMUNITY_READ'])", [companion]),
+      () => phone.query("select public.chat_open(array[$1]::uuid[], null, repeat('8', 64))", [companion]),
+      () => phone.query("select public.chat_open(array[$1, $2]::uuid[], '群聊', repeat('7', 64))", [companion, second]),
+    ];
+    const other = await pool.connect();
+    try {
+      await other.query(`begin; set local role companion_api; select set_config('request.jwt.claim.sub', '${subject}', true)`);
+      await other.query(`select public.${end}`, end.includes("$1") ? [companion] : []); // not committed yet: it holds the rows
+      const saving = saves.map(save => save().then(() => "saved", (error: { code?: string }) => error.code));
+      assert.equal(await Promise.race([...saving, pause(300).then(() => "waiting")]), "waiting", `they wait for ${end}`);
+      await other.query("commit");
+      assert.deepEqual(await Promise.all(saving), saves.map(() => code), end);
+    } finally {
+      await other.query("rollback").catch(() => undefined);
+      other.release();
+    }
+    assert.deepEqual((await pool.query(`select (select count(*)::int from companion_private.companion_connections where companion_id = $1) as connections,
+      (select count(*)::int from companion_private.agent_keys where companion_id = $1) as keys, (select count(*)::int from companion_private.chats where owner_id = $2) as chats`, [companion, owner])).rows[0],
+      { connections: 0, keys: 0, chats: 0 });
+  }
+  passed("a key, an agent's address or a chat asked for while the Companion or the account is being deleted leaves nothing behind");
+
+  // The other way round: a message is being stored, or the agent is asking for one, while its key is made, renewed or the
+  // Companion deleted. One waits for the other, never each for the other (PostgreSQL would end one of them, a 503).
+  const chatRow = "select 1 from companion_private.chats where direct_companion_id = $1 for update"; // chat_for
+  const companionRow = "select 1 from public.companions where id = $1 for key share"; // a stored message's foreign key
+  const keyRow = "select 1 from companion_private.agent_keys where companion_id = $1 for update"; // local_agent_key
+  for (const [does, had, then] of [["create", chatRow, companionRow], ["rotate", chatRow, companionRow], ["delete", keyRow, chatRow]] as const) {
+    const { companion, phone } = await leaving();
+    await phone.query("select public.chat_open(array[$1]::uuid[], null, repeat('8', 64))", [companion]);
+    const make = async (mark: string) => (await phone.query<{ key: { id: string } }>(
+      "select public.agent_key_create($1, '本地', $2, 30, array['LOCAL_BINDING', 'CHAT_RECEIVE', 'CHAT_REPLY']) as key", [companion, hash(companion + mark)])).rows[0]!.key.id;
+    const key = does === "create" ? null : await make("before");
+    const storing = await pool.connect();
+    try {
+      await storing.query("begin; set local lock_timeout = '5s'");
+      await storing.query(had, [companion]);
+      const doing = (does === "create" ? make("now") : does === "rotate" ? phone.query("select public.agent_key_rotate($1, $2, $3)", [companion, key, hash(companion)])
+        : phone.query("select public.companion_delete($1)", [companion])).then(() => "done", (error: { code?: string }) => error.code);
+      assert.equal(await Promise.race([doing, pause(300).then(() => "waiting")]), "waiting", `${does} waits for the message`);
+      await storing.query(then, [companion]);
+      await storing.query("commit");
+      assert.equal(await doing, "done", does);
+    } finally {
+      await storing.query("rollback").catch(() => undefined);
+      storing.release();
+    }
+  }
+  // What changes neither the chat nor who they are does not even wait: its settings, its public profile, an operator's decision.
+  {
+    const { owner, companion, phone } = await leaving();
+    const identity = (await pool.query("select current_identity_version_id as id from public.companions where id = $1", [companion])).rows[0]!.id as string;
+    const storing = await pool.connect();
+    try {
+      await storing.query("begin");
+      await storing.query(companionRow, [companion]);
+      await storing.query("select 1 from public.owners where id = $1 for key share", [owner]);
+      const changes = (async () => {
+        const revision = (await phone.query<{ payload: { revision: number } }>("select * from public.get_companion_controls($1)", [companion])).rows[0]!.payload.revision;
+        await phone.query("select * from public.update_companion_controls($1, $2, '{\"socialAutonomyMode\":\"QUIET\"}', $3, $4)", [companion, revision, hash(companion), hash("controls")]);
+        await phone.query(`select * from public.project_and_activate_social_twin($1, $2, $3, 'PRIVATE', 'QUIET', '[{"sourceField":"displayName","targetField":"displayName"}]', $4, $5)`,
+          [companion, identity, `busy_${hash(companion).slice(0, 12)}`, hash(`${companion}p`), hash("persona")]);
+        await pool.query("select companion_admin.owner_suspend($1, true, '测试')", [owner]);
+        return "done";
+      })();
+      assert.equal(await Promise.race([changes, pause(5_000).then(() => "waiting")]), "done");
+    } finally { await storing.query("rollback"); storing.release(); }
+  }
+  passed("a key made or renewed, or a Companion deleted, while a message is being stored: one waits for the other, neither fails");
 
   assert.equal((await call<CompanionConnection>(0, path, "DELETE")).data.kind, "PLATFORM");
   assert.equal((await pool.query("select count(*)::int n from companion_private.companion_connections where companion_id = $1", [A.companion])).rows[0]!.n, 0);

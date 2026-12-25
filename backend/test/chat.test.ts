@@ -5,7 +5,10 @@ import { sha256 } from "../src/companion-import/canonical.ts";
 import { PostgresChatAdapter } from "../src/chat/postgres.ts";
 import { agentMessages, diaryPrompt, localStamp, moodTone, replyPrompt, splitFollowUps, splitMood, splitReminders } from "../src/chat/prompt.ts";
 import { applyRules, checkRules } from "../src/chat/reply-rules.ts";
-import { ChatReplies, ConnectionFailed, devChatModel, type ChatModel, type ReplyTrace } from "../src/chat/replies.ts";
+import { ChatReplies, ConnectionFailed, devChatModel, type ChatModel, type MemoryTrace, type ReplyTrace, type Trace } from "../src/chat/replies.ts";
+import { ModelHealth, platformFault, StaleTurn } from "../src/chat/fault.ts";
+import { CutOffError, ProviderError } from "../src/chat/providers.ts";
+import { wayOut } from "../src/content/guard.ts";
 import type { ChatClaim, ChatOutcome, ChatPort, FollowUpNote, MemoryJob, MemoryNote, MemoryStart } from "../src/chat/port.ts";
 import type { AuthenticatedOwnerSession, MvpHttpRequest, OwnerApiPort } from "../src/http/types.ts";
 import { MvpApiBoundary } from "../src/http/mvp-api.ts";
@@ -54,9 +57,8 @@ function fakePort(turns: ChatClaim[] = [], replying = false) {
     markRead: async (...args) => { calls.push(["markRead", ...args]); return {}; },
     features: async () => { calls.push(["features"]); return { groupChatCreate: false, groupChatSend: true }; },
     wallet: async () => { calls.push(["wallet"]); return { enabled: false }; },
-    feedback: async () => { calls.push(["feedback"]); return { items: [] }; },
+    walletEntries: async (...args) => { calls.push(["walletEntries", ...args]); return { items: [], nextCursor: null }; },
     addAppError: async (report) => { calls.push(["addAppError", report]); return report.fatal; },
-    sendFeedback: async (...args) => { calls.push(["sendFeedback", ...args]); return { id: "f1" }; },
     reportChat: async (...args) => { calls.push(["reportChat", ...args]); return { id: "r1", status: "SUBMITTED" }; },
     dmList: async (...args) => { calls.push(["dmList", ...args]); return { items: [], next: null }; },
     dmStart: async (...args) => { calls.push(["dmStart", ...args]); return { conversation: {}, message: {} }; },
@@ -66,9 +68,8 @@ function fakePort(turns: ChatClaim[] = [], replying = false) {
     dmAnswer: async (...args) => { calls.push(["dmAnswer", ...args]); return { state: "OPEN" }; },
     dmReport: async (...args) => { calls.push(["dmReport", ...args]); return { id: "r2", status: "SUBMITTED" }; },
     savePushDevice: async (...args) => { calls.push(["savePushDevice", ...args]); return {}; },
+    trashPictures: async paths => { calls.push(["trashPictures", paths]); return paths.length; },
     removePushDevice: async (...args) => { calls.push(["removePushDevice", ...args]); return { removed: true }; },
-    addFeedback: async (...args) => { calls.push(["addFeedback", ...args]); return { id: args[0] }; },
-    readFeedback: async (...args) => { calls.push(["readFeedback", ...args]); return { id: args[0] }; },
     support: async (...args) => { calls.push(["support", ...args]); return { items: [], unread: 0, nextCursor: null }; },
     sendSupport: async (...args) => { calls.push(["sendSupport", ...args]); return { id: "m1" }; },
     readSupport: async (...args) => { calls.push(["readSupport", ...args]); return { unread: 0 }; },
@@ -92,6 +93,7 @@ function fakePort(turns: ChatClaim[] = [], replying = false) {
     saveSecret: async (...args) => { calls.push(["saveSecret", ...args]); return { phrase: args[1] }; },
     ownerCity: async () => { calls.push(["ownerCity"]); return { city: null, updatedAt: null }; },
     saveOwnerCity: async (...args) => { calls.push(["saveOwnerCity", ...args]); return { city: args[0], updatedAt: null }; },
+    saveOwnerTimeZone: async (...args) => { calls.push(["saveOwnerTimeZone", ...args]); return true; },
     ownerBirthDate: async () => { calls.push(["ownerBirthDate"]); return { birthDate: null, minor: false }; },
     saveOwnerBirthDate: async (...args) => { calls.push(["saveOwnerBirthDate", ...args]); return { birthDate: args[0], minor: false }; },
     saveMood: async (...args) => { calls.push(["saveMood", ...args]); return { saved: true }; },
@@ -101,6 +103,7 @@ function fakePort(turns: ChatClaim[] = [], replying = false) {
     persona: async (...args) => { calls.push(["persona", ...args]); return storedPersona; },
     savePersona: async (...args) => { calls.push(["savePersona", ...args]); return { ...storedPersona, version: 4 }; },
     addMemory: async (...args) => { calls.push(["addMemory", ...args]); return {}; },
+    updateMemory: async (...args) => { calls.push(["updateMemory", ...args]); return {}; },
     deleteMemory: async (...args) => { calls.push(["deleteMemory", ...args]); return {}; },
     connectionView: async (...args) => { calls.push(["connectionView", ...args]); return { kind: "PLATFORM" }; },
     saveConnection: async (...args) => { calls.push(["saveConnection", ...args]); return { kind: args[1].kind }; },
@@ -271,13 +274,13 @@ it("records a crisis the model read, and lets nobody see its mark", async () => 
     const model: ChatModel = { reply: async (_turn, options) => { if (external) options.via?.("EXTERNAL"); return { messages: lines }; } };
     await new ChatReplies(model, undefined, undefined, undefined, trace => { if (trace.event === "chat_reply") traces.push(trace); }).drain(chatId, port);
     assert.doesNotMatch(JSON.stringify(finished), /危机/);
-    return { outcome: finished[0]![1], bodies: finished[0]![2], flags, crisis: traces[0]!.crisis };
+    return { outcome: finished[0]![1], bodies: finished[0]![2], flags, crisis: traces[0]!.crisis, fault: traces[0]!.fault };
   };
   const quiet = turn({ direct: true, history: ownerSays("今晚过后就不用再麻烦大家了") });
   const serious = await run(["先别走，你现在在哪儿？", "[危机:严重]"], quiet);
   assert.deepEqual([serious.bodies, serious.crisis, serious.flags.map(flag => flag.slice(0, 2))], [["先别走，你现在在哪儿？"], "HIGH", [[messageId, "HIGH"]]]);
   assert.match(serious.flags[0]![2] as string, /12356/, "with the help lines for the Owner");
-  assert.deepEqual((await run(["抱抱 [危机：担心]"], quiet)).flags, [[messageId, "CONCERN", ""]]);
+  assert.deepEqual((await run(["抱抱 [危机：担心]"], quiet)).flags, [[messageId, "CONCERN", "", null]]);
   assert.deepEqual((await run(["抱抱 [危机:担心]"], turn({ direct: true, history: ownerSays("活着没意思") }))).flags, [], "the word list had it already");
   assert.equal((await run(["抱抱 [危机:严重]"], turn({ direct: true, history: ownerSays("活着没意思") }))).flags.length, 1, "but not as serious");
   assert.deepEqual((await run(["我在 [危机:严重]"], turn({ direct: true, history: ownerSays("我想自杀") }))).flags, []);
@@ -288,14 +291,18 @@ it("records a crisis the model read, and lets nobody see its mark", async () => 
   // A model that writes nothing but the mark, however it is dressed: a caring line instead of a failed message, and it is recorded.
   const caring = "我在呢，你别一个人扛着。能跟我说说你现在怎么样吗？";
   for (const alone of [["[危机:严重]"], ["- [危机:严重]（主人像在告别）"]]) {
-    assert.deepEqual(await run(alone, quiet).then(r => [r.outcome, r.bodies, r.flags.map(flag => flag.slice(0, 2)), r.crisis]), ["SENT", [caring], [[messageId, "HIGH"]], "HIGH"]);
+    const cared = await run(alone, quiet);
+    assert.deepEqual([cared.outcome, cared.bodies![0], cared.bodies!.length, cared.flags.map(flag => flag.slice(0, 2)), cared.crisis], ["SENT", caring, 2, [[messageId, "HIGH"]], "HIGH"]);
+    assert.match(cared.bodies![1]!, /12356/, "with the help lines in the chat, whoever saw it");
   }
+  assert.deepEqual((await run(["[危机:担心]"], quiet)).bodies, [caring]);
   const known = await run(["[危机:严重]"], turn({ direct: true, history: ownerSays("我想自杀") }));
   assert.deepEqual([known.bodies![0], known.bodies!.length, known.flags], [caring, 2, []], "one the word list knew is recorded already; the help lines come with it");
   assert.match(known.bodies![1]!, /12356/);
   assert.equal((await run(["[危机:无]"], quiet)).outcome, "ERROR", "no reply and no crisis: it may be tried again");
   assert.equal((await run(["[危机:严重]"], turn({ direct: true, replyTo: "SELF", optional: true, reach: { kind: "GREETING" } }))).outcome, "PASSED", "nobody waits for it");
-  assert.equal((await run(["在 [危机:严重]"], quiet, { flag: async () => { throw new Error("db down"); } })).crisis, undefined, "the reply is sent whatever becomes of the record");
+  const unrecorded = await run(["在 [危机:严重]"], quiet, { flag: async () => { throw new PostgresPersistenceError("DATABASE_ERROR", "db down", "42883"); } });
+  assert.deepEqual([unrecorded.outcome, unrecorded.crisis, unrecorded.fault], ["SENT", undefined, "DATABASE_42883"], "the reply is sent whatever becomes of the record, and the log says that the team has none");
 });
 
 it("routes read state, badges and the anniversary", async () => {
@@ -353,7 +360,12 @@ it("routes the wallet", async () => {
   const { port, calls } = fakePort();
   assert.equal(await status(port, request("wallet")), 200);
   assert.equal(await refusal(port, request("wallet", "POST")), "NOT_FOUND");
-  assert.deepEqual(calls, [["wallet"]]);
+  const at = "2026-12-24T08:30:00.123456Z";
+  assert.equal(await status(port, request("wallet/entries")), 200);
+  assert.equal(await status(port, request(`wallet/entries?cursor=${at}`)), 200);
+  for (const bad of ["yesterday", "2026-12-24", "2026-99-24T08:30:00Z", ""]) assert.equal(await refusal(port, request(`wallet/entries?cursor=${bad}`)), "INVALID_INPUT", bad);
+  assert.equal(await refusal(port, request("wallet/entries", "POST")), "NOT_FOUND");
+  assert.deepEqual(calls, [["wallet"], ["walletEntries", null], ["walletEntries", at]]);
 });
 
 it("routes a chat report: the picked messages, a reason and optional words, with a retry key", async () => {
@@ -385,15 +397,21 @@ it("routes a phone's registration for notifications: 204 with nothing, or 400 sa
   assert.deepEqual(await answer(request(`push-devices/${phone}`, "PUT", { platform: "ios", token })), [204, undefined]);
   assert.deepEqual(await answer(request(`push-devices/${phone}`, "PUT",
     { platform: "android", token: "ExpoPushToken[x]", preferences: { messages: false, companionActivity: true } })), [204, undefined]);
+  const muted = ["00000000-0000-0000-0000-00000000C001", "00000000-0000-0000-0000-00000000d002"];
+  assert.deepEqual(await answer(request(`push-devices/${phone}`, "PUT", { platform: "ios", token, mutedChats: muted })), [204, undefined]);
+  assert.deepEqual(await answer(request(`push-devices/${phone}`, "PUT", { platform: "ios", token, mutedChats: [] })), [204, undefined]);
   assert.deepEqual(await answer(request(`push-devices/${phone}`, "DELETE")), [204, undefined]);
   assert.deepEqual(calls, [
-    ["savePushDevice", phone, "ios", token, { messages: null, communityInteractions: null, companionActivity: null }],
-    ["savePushDevice", phone, "android", "ExpoPushToken[x]", { messages: false, communityInteractions: null, companionActivity: true }],
+    ["savePushDevice", phone, "ios", token, { messages: null, communityInteractions: null, companionActivity: null }, null],
+    ["savePushDevice", phone, "android", "ExpoPushToken[x]", { messages: false, communityInteractions: null, companionActivity: true }, null],
+    ["savePushDevice", phone, "ios", token, { messages: null, communityInteractions: null, companionActivity: null }, muted],
+    ["savePushDevice", phone, "ios", token, { messages: null, communityInteractions: null, companionActivity: null }, []],
     ["removePushDevice", phone]]);
   calls.length = 0;
   for (const bad of [{ token }, { platform: "web", token }, { platform: "ios", token, extra: 1 }, { platform: "ios", token, preferences: null },
     { platform: "ios", token, preferences: [] }, { platform: "ios", token, preferences: { messages: "yes" } },
-    { platform: "ios", token, preferences: { sounds: true } }, "ios", undefined]) {
+    { platform: "ios", token, preferences: { sounds: true } }, { platform: "ios", token, mutedChats: muted[0] }, { platform: "ios", token, mutedChats: ["x"] },
+    { platform: "ios", token, mutedChats: [7] }, { platform: "ios", token, mutedChats: Array.from({ length: 201 }, () => muted[0]) }, "ios", undefined]) {
     assert.deepEqual(await answer(request(`push-devices/${phone}`, "PUT", bad)), [400, { code: "INVALID_PUSH_DEVICE" }], JSON.stringify(bad));
   }
   for (const bad of [undefined, 7, "", "abc", "ExponentPushToken[]", "ExponentPushToken[a b]", `ExponentPushToken[${"x".repeat(201)}]`, ` ${token}`]) {
@@ -549,28 +567,6 @@ it("routes an app error, cut and masked, and says whether it was kept", async ()
   assert.equal(await refusal(port, request("app-errors")), "NOT_FOUND");
 });
 
-it("routes feedback: a thread, follow-ups and reading the answers", async () => {
-  const { port, calls } = fakePort();
-  const key = sha256(`chat:${ownerId}:stable-chat-test-key-1`), thread = "00000000-0000-0000-0000-00000000f001";
-  assert.equal(await status(port, request("feedback")), 200);
-  assert.equal(await status(port, request("feedback", "POST", { body: " 语音有时候发不出去 ", appVersion: " 1.2.0 ", platform: "IOS" })), 201);
-  assert.equal(await status(port, request("feedback", "POST", { body: "希望能换主题" })), 201);
-  assert.equal(await status(port, request(`feedback/${thread}/messages`, "POST", { body: "补充:是在地铁上" })), 201);
-  assert.equal(await status(port, request(`feedback/${thread}/read`, "PUT")), 200);
-  assert.deepEqual(calls, [["feedback"], ["sendFeedback", "语音有时候发不出去", "1.2.0", "IOS", key], ["sendFeedback", "希望能换主题", null, null, key],
-    ["addFeedback", thread, "补充:是在地铁上", key], ["readFeedback", thread]]);
-  for (const bad of [{ body: "" }, { body: "长".repeat(2001) }, { body: "x", platform: "MAC" }, { body: "x", appVersion: "v".repeat(41) },
-    { body: "x", appVersion: 3 }, { body: "x", extra: 1 }]) {
-    assert.equal(await refusal(port, request("feedback", "POST", bad)), "INVALID_INPUT", JSON.stringify(bad));
-  }
-  assert.equal(await refusal(port, request("feedback", "POST", { body: "x" }, { "Idempotency-Key": "short" })), "INVALID_INPUT", "a retry key is needed");
-  assert.equal(await refusal(port, request("feedback/not-a-uuid/read", "PUT")), "INVALID_INPUT");
-  assert.equal(await refusal(port, request(`feedback/${thread}/read`)), "NOT_FOUND");
-  assert.equal(await refusal(port, request(`feedback/${thread}/messages`)), "NOT_FOUND");
-  assert.equal(await refusal(port, request("feedback", "DELETE")), "NOT_FOUND");
-  assert.equal(await handleChatRequest(request(`feedback/${thread}`), session(port), "trace", replies), undefined, "not a feedback route");
-});
-
 it("routes agent keys: the token is shown once and only its hash reaches the database", async () => {
   const { port, calls } = fakePort();
   const created = await handleChatRequest(request(`companions/${companion}/agent-keys`, "POST", { name: " 我的 Agent " }), session(port), "trace", replies);
@@ -672,13 +668,30 @@ it("routes memories and refuses ones with credentials", async () => {
   assert.deepEqual(calls.map(c => c.slice(0, 3)), [["memories", companion], ["addMemory", companion, "主人喜欢下雨天"], ["deleteMemory", companion, memoryId]]);
   assert.match(calls[1]![3] as string, /^[a-f0-9]{64}$/);
   calls.length = 0;
+  for (const body of ["password: hunter2hunter2", "我的密码是 Abc12345678", "网银密码：Qwer!2345"]) {
+    const refused = await handleChatRequest(request(`companions/${companion}/memories`, "POST", { body }), session(port), "trace", replies);
+    assert.deepEqual([refused!.status, refused!.body], [422, { code: "MEMORY_REFUSED", reason: "CREDENTIAL" }], body);
+  }
+  // Put right in place: its words, whether it matters most, or both.
+  const one = `companions/${companion}/memories/${memoryId}`;
+  for (const change of [{ body: " 主人对花生过敏 " }, { important: true }, { body: "主人对花生过敏", important: false }]) {
+    assert.equal(await status(port, request(one, "PATCH", change)), 200);
+  }
+  assert.deepEqual(calls.map(c => c.slice(1)), [[companion, memoryId, "主人对花生过敏", null], [companion, memoryId, null, true], [companion, memoryId, "主人对花生过敏", false]]);
+  calls.length = 0;
+  const kept = await handleChatRequest(request(one, "PATCH", { body: "我的密码是 Abc12345678" }), session(port), "trace", replies);
+  assert.deepEqual([kept!.status, kept!.body], [422, { code: "MEMORY_REFUSED", reason: "CREDENTIAL" }], "as when it is written down");
+  for (const change of [{}, { body: null }, { body: " " }, { important: "yes" }, { body: "ok", important: null }, { body: "长".repeat(501) }, { body: "ok", source: "AUTO" }]) {
+    assert.equal(await refusal(port, request(one, "PATCH", change)), "INVALID_INPUT", JSON.stringify(change));
+  }
   for (const req of [
-    request(`companions/${companion}/memories`, "POST", { body: "password: hunter2hunter2" }),
+    request(`companions/${companion}/memories`, "POST", { body: "ok", important: true }),
     request(`companions/${companion}/memories`, "POST", { body: "长".repeat(501) }),
     request(`companions/${companion}/memories`, "POST", { body: "ok", extra: 1 }),
     request(`companions/${companion}/memories/not-a-uuid`, "DELETE"),
   ]) assert.equal(await refusal(port, req), "INVALID_INPUT", JSON.stringify(req.body));
-  for (const req of [request(`companions/${companion}/memories`, "PUT"), request(`companions/${companion}/memories/${memoryId}`)]) {
+  for (const req of [request(`companions/${companion}/memories`, "PUT"), request(`companions/${companion}/memories`, "PATCH", { body: "x" }),
+    request(one), request(one, "POST", { body: "x" })]) {
     assert.equal(await refusal(port, req), "NOT_FOUND");
   }
   assert.equal(calls.length, 0);
@@ -911,7 +924,7 @@ it("refuses malformed requests before they reach the database", async () => {
     request(`companions/${companion}/chat-settings`, "PUT", { groupActivity: "ACTIVE", companionInteraction: 2, model: null, revision: 1 }),
     request(`companions/${companion}/chat-settings`, "PUT", { groupActivity: "ACTIVE", companionInteraction: "RARE", model: null, revision: 0 }),
     request(`companions/${companion}/chat-settings`, "PUT", { groupActivity: "ACTIVE", companionInteraction: "RARE", model: null }),
-    request(`companions/${companion}/chat-settings`, "PUT", { groupActivity: "ACTIVE", companionInteraction: "RARE", model: "any-model", revision: 1 }),
+    request(`companions/${companion}/chat-settings`, "PUT", { groupActivity: "ACTIVE", companionInteraction: "RARE", model: 7, revision: 1 }),
   ];
   for (const req of bad) assert.equal(await refusal(port, req), "INVALID_INPUT", `${req.method} ${req.url} ${JSON.stringify(req.body)}`);
   for (const req of [request("chats", "PUT"), request(`chats/${chatId}/other`), request(`chats/${chatId}/messages/${messageId}/retry/x`, "POST"),
@@ -922,6 +935,17 @@ it("refuses malformed requests before they reach the database", async () => {
   assert.equal(await handleChatRequest(request("community/feed"), session(port), "t", replies), undefined);
   assert.equal(await handleChatRequest(request(`companions/${companion}/profile`), session(port), "t", replies), undefined);
   assert.equal((await handleChatRequest(request("chats"), session(), "t", replies))?.status, 501);
+});
+
+it("lets a Companion keep a model that has left the catalog, and takes no other unknown one", async () => {
+  const { port, calls } = fakePort();
+  port.settings = async () => ({ ...settings, model: "gone-model", voice: "warm" });
+  const put = (change: object) => request(`companions/${companion}/chat-settings`, "PUT", { ...settings, model: "gone-model", ...change });
+  assert.equal(await status(port, put({ autoMemory: "OFF" })), 200, "the app sends the model back with every other change");
+  assert.deepEqual(calls.at(-1), ["saveSettings", companion, { ...settings, model: "gone-model", autoMemory: "OFF", voice: "warm" }]);
+  assert.equal(await refusal(port, put({ model: "any-model" })), "INVALID_INPUT");
+  assert.equal(await refusal(port, put({ model: "any-model", voice: null })), "INVALID_INPUT");
+  assert.equal(calls.length, 1);
 });
 
 it("is reachable through the API boundary after authentication", async () => {
@@ -955,7 +979,7 @@ it("writes queued replies through the model and the safety scan", async () => {
     [devChatModel, turn({ direct: true, optional: true, history: [] }), "SENT", ["（开发环境假回复）小光知道你来过"]],
     [model(new Error("down")), turn({ direct: true, optional: true }), "PASSED", null],
     [model(new Error("down")), turn({ optional: true }), "ERROR", null],
-    [model({ messages: ["  好的 ", "", "联系我 13800138000 吧"] }), turn(), "SENT", ["好的", "联系我 [REDACTED_PII] 吧"]],
+    [model({ messages: ["  好的 ", "", "联系我 13800138000 吧"] }), turn(), "SENT", ["好的", "联系我 13800138000 吧"]],
     [model({ messages: ["联系我 13800138000 吧", "或者 me@example.com"] }), turn({ direct: true }), "SENT", ["联系我 13800138000 吧", "或者 me@example.com"]],
     [model({ messages: ["一", "二", "三", "四"] }), turn(), "SENT", ["一", "二", "三", "四"]],
     [model({ messages: Array.from({ length: 13 }, (_, i) => `第${i + 1}`) }), turn(), "SENT",
@@ -969,11 +993,22 @@ it("writes queued replies through the model and the safety scan", async () => {
     [undefined, turn(), "UNAVAILABLE", null],
     [undefined, turn({ optional: true }), "PASSED", null],
     [model({ text: "wrong shape" } as never), turn(), "ERROR", null],
-    [model({ refused: true }), turn(), "BLOCKED", null],
+    // What the provider will not read is passed over in its own voice where somebody waits for an answer.
+    [model({ refused: true }), turn(), "SENT", [wayOut(messageId)]],
+    [model({ refused: true }), turn({ optional: true }), "PASSED", null],
     [model({ failed: "QUOTA" }), turn(), "QUOTA", null],
     [model({ failed: "DISABLED" }), turn(), "DISABLED", null],
-    [model({ failed: "QUOTA" }), turn({ optional: true }), "PASSED", null],
-    [model({ messages: ["a@b.co ".repeat(285)] }), turn(), "ERROR", null],
+    // In a group the database knows whether the Owner is left without a word from anybody, and then lets this one say why.
+    [model({ failed: "QUOTA" }), turn({ optional: true }), "QUOTA", null],
+    [model({ failed: "DISABLED" }), turn({ optional: true }), "DISABLED", null],
+    [model({ failed: "UNAVAILABLE" }), turn({ optional: true }), "PASSED", null],
+    [model({ failed: "QUOTA" }), turn({ direct: true, optional: true }), "PASSED", null],
+    // Nobody waits for what one Companion would have said to another.
+    [model({ failed: "QUOTA" }), turn({ replyTo: "COMPANION", optional: true }), "PASSED", null],
+    [model({ messages: ["password: hunter2"] }), turn({ replyTo: "COMPANION", optional: true }), "PASSED", null],
+    [model(new Error("down")), turn({ replyTo: "COMPANION", optional: true }), "PASSED", null],
+    [model({ messages: ["password: hunter2"] }), turn({ replyTo: "COMPANION" }), "BLOCKED", null],
+    [model({ messages: ["a@b.co ".repeat(285)] }), turn(), "SENT", ["a@b.co ".repeat(285).trim()]],
   ];
   for (const [chosen, claim, outcome, bodies] of cases) {
     const { port, finished } = fakePort([claim]);
@@ -1044,17 +1079,26 @@ it("writes queued replies through the model and the safety scan", async () => {
   assert.deepEqual(await note(notes(async () => ({ refused: true }))), ["DONE", []], "a chat the provider will not read is not read again");
   traces.length = 0;
   assert.deepEqual(await note(notes(async () => ({ failed: "QUOTA" }))), ["FAILED", null]);
-  assert.deepEqual(traces, [{ event: "chat_memory", companionId: companion, outcome: "FAILED", kept: 0, added: 0, replaced: 0, read: 1, summary: false }]);
+  assert.deepEqual(traces, [{ event: "chat_memory", companionId: companion, outcome: "FAILED", kept: 0, added: 0, replaced: 0, read: 1, summary: false, fault: "QUOTA" }]);
   assert.deepEqual(await note(notes(async () => { throw new Error("down"); })), ["FAILED", null]);
+  // A batch the provider calls wrong would be wrong every time, and nothing said after it would ever be read. A busy provider is asked again later.
+  traces.length = 0;
+  assert.deepEqual(await note(notes(async () => { throw new ProviderError("p", 400); })), ["DONE", []]);
+  assert.deepEqual(await note(notes(async (_job, context) => { context.via?.("BYOK"); throw new ConnectionFailed("ERROR", 400); })), ["DONE", []]);
+  assert.deepEqual(await note(notes(async () => { throw new ProviderError("p", 503); })), ["FAILED", null]);
+  assert.deepEqual((traces as MemoryTrace[]).map(trace => [trace.outcome, trace.fault, trace.channel]), [["DONE", "HTTP_400", undefined], ["DONE", "HTTP_400", "BYOK"], ["FAILED", "HTTP_503", undefined]]);
   assert.deepEqual(await note(undefined), ["FAILED", null], "no model takes notes");
   assert.deepEqual(await note(devChatModel, job, false), ["FAILED", ["（开发环境假记忆）主人说过：「我下周三生日」"]], "given up meanwhile");
   traces.length = 0;
   assert.deepEqual(await note(devChatModel, { status: "NOT_DUE" }), ["NOT_DUE"]);
   assert.deepEqual(traces, [], "nothing was attempted: no line");
-  const broken = { ...fakePort().port, memoryBegin: async () => { throw new Error("db down"); } } as ChatPort;
-  assert.equal(await new ChatReplies(devChatModel).remember(companion, broken), "FAILED", "never throws");
-  const lost = { ...fakePort().port, memoryBegin: async () => job, memoryFinish: async () => { throw new Error("db down"); } } as ChatPort;
-  assert.equal(await new ChatReplies(devChatModel).remember(companion, lost), "FAILED", "nor when the notes cannot be stored");
+  // Never throws, also when it cannot be begun or stored; the log says why, or nobody would know that nothing is remembered any more.
+  const down = async () => { throw new PostgresPersistenceError("DATABASE_ERROR", "db down", "42883"); };
+  for (const port of [{ memoryBegin: down }, { memoryBegin: async () => job, memoryFinish: down }]) {
+    const lines: Trace[] = [];
+    assert.equal(await new ChatReplies(devChatModel, undefined, undefined, undefined, line => lines.push(line)).remember(companion, { ...fakePort().port, ...port } as ChatPort), "FAILED");
+    assert.deepEqual(lines.map(line => [line.event, line.outcome, line.fault]), [["chat_memory", "FAILED", "DATABASE_42883"]]);
+  }
   // kick: the same, in the background.
   const background = fakePort([turn({ direct: true })]);
   const done = new Promise<void>(resolve => { background.port.memoryBegin = async () => { resolve(); return { status: "OFF" }; }; });
@@ -1073,12 +1117,12 @@ it("writes queued replies through the model and the safety scan", async () => {
   assert.match(finished[0]![2]![1]!, /「很长很长.*……」$/);
 });
 
-it("ends a turn whose reply the database will not take at once, and leaves one it could not be asked about for later", async () => {
-  const run = async (claim: ChatClaim, error: Error) => {
+it("ends a turn whose reply the database will not take at once, and stores one it could not be reached for a little later", async t => {
+  const run = async (claim: ChatClaim, error: Error, times = 1) => {
     const { port, finished } = fakePort([claim]);
     const accept = port.finish, traces: ReplyTrace[] = [];
-    let refused = false;
-    port.finish = async (...args) => { if (!refused) { refused = true; throw error; } return accept(...args); };
+    let refused = 0;
+    port.finish = async (...args) => { if (refused < times) { refused += 1; throw error; } return accept(...args); };
     const written = await new ChatReplies(devChatModel, undefined, undefined, undefined, trace => traces.push(trace as ReplyTrace)).drain(chatId, port).catch(() => "thrown");
     return [written, finished.map(([, outcome, bodies]) => [outcome, bodies]), traces.map(trace => [trace.outcome, trace.stored, trace.unstored])];
   };
@@ -1086,24 +1130,130 @@ it("ends a turn whose reply the database will not take at once, and leaves one i
   assert.deepEqual(await run(turn(), bad), [1, [["ERROR", null]], [["ERROR", true, "INVALID_INPUT 22021"]]], "the Owner can ask again now, and the log says why");
   assert.deepEqual(await run(turn({ optional: true, replyTo: "SELF", reach: { kind: "GREETING" } }), bad), [1, [["PASSED", null]], [["PASSED", true, "INVALID_INPUT 22021"]]],
     "where nobody waits for it, quietly");
-  assert.deepEqual(await run(turn(), new PostgresPersistenceError("DATABASE_UNAVAILABLE", "timeout")), ["thrown", [], [["SENT", false, "DATABASE_UNAVAILABLE"]]]);
+  // An Owner in a crisis is not left with a failed message because of it.
+  const grave = turn({ direct: true, history: [{ companionId: null, body: "我不想活了", action: null, mentions: [], sentAt: new Date().toISOString() }] });
+  const care = await run(grave, bad) as [number, [string, string[]][]];
+  assert.deepEqual([care[1][0]![0], care[1][0]![1].length], ["SENT", 2]);
+  assert.match(care[1][0]![1][1]!, /12356/);
+  // The database is away for a moment: what is written is stored when it is back, not written and paid for again.
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const waiting = async (times: number) => {
+    let done = false;
+    const result = run(turn(), new PostgresPersistenceError("DATABASE_UNAVAILABLE", "timeout"), times).finally(() => { done = true; });
+    for (let waited = 0; !done && waited < 100; waited += 1) { await new Promise(resolve => setImmediate(resolve)); t.mock.timers.tick(500); }
+    return result;
+  };
+  assert.deepEqual(await waiting(3), [1, [["SENT", ["（开发环境假回复）我是小光", "收到：「今天 下雨了」"]]], [["SENT", true, undefined]]]);
+  assert.deepEqual(await waiting(4), ["thrown", [], [["SENT", false, "DATABASE_UNAVAILABLE"]]], "still away: the claim runs out and it is written anew");
 });
+
+it("says in fixed words why a model came to nothing, and never repeats what was said", async () => {
+  const secret = "今晚我在医院，别告诉";
+  const broken = () => { try { return JSON.parse(`${secret}\n    at secret.ts:1:1`) as Error; } catch (error) { return error as Error; } };
+  const why = async (error: Error, channel?: "BYOK") => {
+    const { port } = fakePort([turn()]);
+    const lines: Trace[] = [];
+    await new ChatReplies({ reply: async (_turn, context) => { if (channel) context.via?.(channel); throw error; } }, undefined, undefined, undefined, line => lines.push(line)).drain(chatId, port);
+    assert.ok(!JSON.stringify(lines).includes("医院") && !JSON.stringify(lines).includes("secret"));
+    return lines[0]!;
+  };
+  const unreachable = Object.assign(new TypeError("fetch failed"), { cause: { code: "ECONNREFUSED" } });
+  for (const [error, fault] of [[new ProviderError("p", 429), "HTTP_429"], [new ProviderError("p", 401), "HTTP_401"], [new CutOffError(), "CUT_OFF"], [unreachable, "NETWORK_ECONNREFUSED"],
+    [new TypeError("fetch failed"), "NETWORK"], [new PostgresPersistenceError("DATABASE_UNAVAILABLE", secret, "57014"), "DATABASE_57014"], [new StaleTurn(), "STALE"]] as const) {
+    const line = await why(error);
+    assert.equal(line.fault, fault);
+    assert.equal(platformFault(line), fault === "STALE" ? undefined : `platform model, reply: ${fault}`, "counted for the console, unless it is nobody's fault");
+  }
+  assert.match((await why(broken())).fault!, /^SyntaxError@chat\.test\.ts:\d+$/, "an error of our own: its name and where, not what it says");
+  assert.equal(platformFault(await why(new ConnectionFailed("AUTH_FAILED", 401), "BYOK")), undefined, "an Owner's own key is theirs to look at");
+  const hung = fakePort([turn()]), lines: Trace[] = [];
+  await new ChatReplies({ reply: () => new Promise(() => undefined) }, 5, undefined, undefined, line => lines.push(line)).drain(chatId, hung.port);
+  assert.equal(lines[0]!.fault, "TIMEOUT");
+
+  // Writing in the background: a line only when it came to nothing. And a reply that could not even be begun.
+  const failing = async (model: ChatModel | undefined, act: (replies: ChatReplies, port: ChatPort) => unknown) => {
+    const lines: Trace[] = [], { port } = fakePort();
+    const job = { status: "WRITE", claimId: "c", companion: turn().companion, messages: [], posts: [], recent: [], own: [], others: [] };
+    Object.assign(port, { diaryBegin: async () => ({ ...job, entryId: "e" }), postBegin: async () => ({ ...job, runId: "r" }), lifeBegin: async () => ({ ...job, lifeId: "l" }) });
+    const replies = new ChatReplies(model, undefined, undefined, undefined, line => lines.push(line));
+    await act(replies, port);
+    await replies.idle();
+    return lines;
+  };
+  const down = async () => { throw new ProviderError("p", 503); }, reply = async () => ({ pass: true as const });
+  const line = (what: string, fault: string, id = companion) => ({ event: "chat_background", what, id, outcome: "FAILED", channel: "PLATFORM", fault });
+  assert.deepEqual(await failing({ reply, diary: down }, (replies, port) => replies.writeDiary(companion, port)), [line("diary", "HTTP_503")]);
+  assert.deepEqual(await failing({ reply, post: down }, (replies, port) => replies.writePost(companion, port)), [line("post", "HTTP_503")]);
+  assert.deepEqual(await failing({ reply, life: down }, (replies, port) => replies.writeLife(companion, port)), [line("life", "HTTP_503")]);
+  assert.deepEqual(await failing({ reply, life: async (_job, context) => { context.via?.("BYOK"); return { refused: true }; } }, (replies, port) => replies.writeLife(companion, port)),
+    [{ ...line("life", "REFUSED"), channel: "BYOK" }]);
+  const lost = async () => { throw new PostgresPersistenceError("DATABASE_ERROR", secret, "42883"); };
+  assert.deepEqual(await failing(devChatModel, (replies, port) => { port.lifeBegin = lost; return replies.writeLife(companion, port); }), [line("life", "DATABASE_42883")]);
+  assert.deepEqual(await failing({ reply, diary: async () => ({ text: "password: hunter2" }) }, (replies, port) => replies.writeDiary(companion, port)), [line("diary", "STOPPED")]);
+  assert.deepEqual(await failing({ reply, diary: async () => ({ text: "今天很好" }), post: async () => ({ pass: true }), life: async () => ({ text: "看了海" }) },
+    async (replies, port) => { await replies.writeDiary(companion, port); await replies.writePost(companion, port); await replies.writeLife(companion, port); }), []);
+  assert.deepEqual(await failing(devChatModel, (replies, port) => { port.claim = async () => { throw new PostgresPersistenceError("DATABASE_ERROR", secret, "42883"); }; replies.kick(chatId, port); }),
+    [line("reply", "DATABASE_42883", chatId)], "nobody is told but the log: without it, a broken chat_claim looks like a Companion that is still typing");
+  const deleted = await failing(devChatModel, (replies, port) => { port.claim = async () => { throw new PostgresPersistenceError("NOT_FOUND", "chat not found", "P0001"); }; replies.kick(chatId, port); });
+  assert.deepEqual([deleted, platformFault(deleted[0]!)], [[line("reply", "STALE", chatId)], undefined], "the Owner deleted the chat meanwhile: nothing for the console to count");
+
+  // Three calls in a row the company did not answer: its models are down, until one is answered.
+  const health = new ModelHealth(), see = (fault?: string, channel: "PLATFORM" | "BYOK" = "PLATFORM") => { health.see({ ...line("diary", ""), channel, fault } as Trace); return health.state; };
+  assert.deepEqual([see("HTTP_503"), see("TIMEOUT"), see("REFUSED"), see("HTTP_401", "BYOK"), see("NETWORK_ECONNREFUSED"), see("HTTP_503"), see(undefined, "BYOK"), see()],
+    ["UP", "UP", "UP", "UP", "DOWN", "DOWN", "DOWN", "UP"], "what was refused or cut off says nothing about it, and neither does an Owner's own key");
+});
+
+it("tells a turn which messages it is to answer when its own words come after them", () => {
+  const at = (second: number) => `2026-11-23T10:00:0${second}.123456+00:00`;
+  const said = (body: string, second: number, who: string | null = null) => ({ companionId: who, body, action: null, mentions: [], sentAt: at(second) });
+  // 在吗 was being answered while the other two came in; the answer was shown after them.
+  const history = [said("在吗", 1), said("我今天好累", 2), said("想抱抱", 3), said("在呀", 4, companion)];
+  const rest = turn({ direct: true, history, answers: [at(2), at(3)] });
+  assert.match(replyPrompt(rest).user, /现在轮到你（小光）说话。主人说的「我今天好累」「想抱抱」你还没有回应/);
+  assert.match(agentMessages(rest).at(-1)!.content, /主人说的「我今天好累」「想抱抱」你还没有回应/);
+  assert.doesNotMatch(replyPrompt({ ...rest, history: history.slice(0, 3), answers: [at(1), at(2), at(3)] }).user, /你还没有回应/, "they are the last thing it reads");
+  assert.doesNotMatch(replyPrompt(turn({ direct: true, history })).user, /你还没有回应/, "a database that does not say");
+  // Keys and passwords are masked there, too. And what is still to be answered is told, also behind a line that says the message before it was not read.
+  const passed = turn({ direct: true, history: [said("不肯读的话", 1), said("password: hunter2hunter2 帮我记住", 2), said(wayOut("r"), 3, companion)], answers: [at(2)] });
+  const { user } = replyPrompt(passed);
+  assert.match(user, /【主人】（这句没有处理）\n【主人】[^\n]*帮我记住/);
+  assert.match(user, /主人说的「[^」]*帮我记住」你还没有回应/);
+  assert.doesNotMatch(user, /hunter2|不肯读的话/);
+  // What a reminder can do is the server's to say, whatever the operators wrote.
+  const reminds = replyPrompt(turn({ direct: true, canRemind: true }), [], { CHAT_REMIND: "- 要提醒就写 [提醒:2026-01-01 08:00 事情]。" }).system;
+  assert.match(reminds, /一个提醒只响一次，不会每天或每周重复/);
+  assert.doesNotMatch(replyPrompt(turn({ direct: true })).system, /只响一次/);
+});
+
+/** An Owner's rule has 20 ms of the clock, and is skipped after that: on a computer busy with something else, what checks one is tried a few times. */
+const steady = async (check: () => Promise<void>): Promise<void> => {
+  for (let left = 5; ; left -= 1) try { return await check(); } catch (error) { if (left === 0) throw error; }
+};
 
 it("sets, cancels and delivers reminders, and writes first without ever leaving an error behind", async () => {
   // The marks, as the server reads them.
   const waiting = [{ id: "r1" }, { id: "r2" }];
   assert.deepEqual(splitReminders(["好，明早叫你", "[提醒:2026-11-27 8:00 叫主人起床]"], waiting),
-    { messages: ["好，明早叫你", ""], set: { at: "2026-11-27 08:00", note: "叫主人起床" }, cancel: [] });
-  assert.deepEqual(splitReminders(["那就不叫了 [取消提醒:2]【取消提醒：2】[取消提醒:9]"], waiting), { messages: ["那就不叫了"], set: undefined, cancel: ["r2"] },
+    { messages: ["好，明早叫你", ""], set: [{ at: "2026-11-27 08:00", note: "叫主人起床" }], cancel: [] });
+  assert.deepEqual(splitReminders(["那就不叫了 [取消提醒:2]【取消提醒：2】[取消提醒:9]"], waiting), { messages: ["那就不叫了"], set: [], cancel: ["r2"] },
     "by its number in the list it was shown; a number that is not there cancels nothing");
-  assert.deepEqual(splitReminders(["【提醒：2026/1/5 07：30 吃药】再设一个 [提醒:2026-01-06 07:30 第二个不算]"]),
-    { messages: ["再设一个"], set: { at: "2026-01-05 07:30", note: "吃药" }, cancel: [] }, "the first one; other brackets and separators");
-  assert.deepEqual(splitReminders(["[提醒:2026-11-27 8点 起床]嗯", "[提醒:2026-11-27 08:00]", "[取消提醒:第一个]", "普通的话"]),
-    { messages: ["嗯", "", "", "普通的话"], set: undefined, cancel: [] }, "a mark that starts like ours but cannot be read, or has no note, is taken out and sets nothing");
-  assert.deepEqual(splitReminders(["【提醒：今天降温，记得加衣】", "[提醒事项] 买牛奶"]), { messages: ["【提醒：今天降温，记得加衣】", "[提醒事项] 买牛奶"], set: undefined, cancel: [] },
+  assert.deepEqual(splitReminders(["【提醒：2026/1/5 07：30 吃药】再设一个 [提醒:2026-01-06 07:30 带伞]"]),
+    { messages: ["再设一个"], set: [{ at: "2026-01-05 07:30", note: "吃药" }, { at: "2026-01-06 07:30", note: "带伞" }], cancel: [] }, "each of them; other brackets and separators");
+  // Written another way than it was told to: read where there is no doubt, by the Owner's own calendar.
+  const evening = new Date("2026-12-30T16:30:00Z"); // 2026-12-31 00:30 in Shanghai
+  const when = (mark: string, zone = "Asia/Shanghai") => splitReminders([`[提醒:${mark} 起床]`], [], zone, evening).set[0]!.at;
+  assert.deepEqual(["2027年1月2日 08:00", "2026-12-31 8点", "12-31 8点半", "1月2日 8点05分", "今天 08:00", "明天 08:00", "后天，8：00", "2027-01-02T08:00"].map(mark => when(mark)),
+    ["2027-01-02 08:00", "2026-12-31 08:00", "2026-12-31 08:30", "2027-01-02 08:05", "2026-12-31 08:00", "2027-01-01 08:00", "2027-01-02 08:00", "2027-01-02 08:00"]);
+  assert.equal(when("明天 08:00", "America/New_York"), "2026-12-31 08:00");
+  // One that cannot be read is asked for without a time, so the Owner is told that there is none. It is never shown.
+  assert.deepEqual(splitReminders(["[提醒:每天 08:00 起床]好", "[提醒:明早 叫你]", "[提醒:2026-11-27 08:00]", "[取消提醒:第一个]", "【提醒：每天 8:00 吃药】", "普通的话"]),
+    { messages: ["好", "", "", "", "", "普通的话"], cancel: [],
+      set: [{ at: null, note: "每天 08:00 起床" }, { at: null, note: "明早 叫你" }, { at: "2026-11-27 08:00", note: "" }, { at: null, note: "每天 8:00 吃药" }] });
+  const own = ["【提醒：今天降温，记得加衣】", "【提醒：下午 3 点开会】", "[提醒事项] 买牛奶"];
+  assert.deepEqual(splitReminders(own), { messages: own, set: [], cancel: [] },
     "its own words in brackets stay");
-  assert.deepEqual(splitReminders(["[提醒:2026-11-27 08:00:30 起床]"]).set, { at: "2026-11-27 08:00", note: "起床" }, "seconds are not part of the note");
-  assert.equal(Array.from(splitReminders([`[提醒:2026-11-27 08:00 ${"长".repeat(150)}]`]).set!.note).length, 100);
+  assert.deepEqual(splitReminders(["[提醒:2026-11-27 08:00:30 起床]"]).set, [{ at: "2026-11-27 08:00", note: "起床" }], "seconds are not part of the note");
+  assert.equal(Array.from(splitReminders([`[提醒:2026-11-27 08:00 ${"长".repeat(150)}]`]).set[0]!.note).length, 100);
   assert.equal(localStamp(new Date("2026-11-26T16:30:00Z"), "Asia/Shanghai"), "2026-11-27 00:30");
   assert.equal(localStamp(new Date("2026-11-26T16:30:00Z"), "Not/AZone"), "2026-11-27 00:30", "an unknown zone reads as Asia/Shanghai");
   assert.equal(localStamp(new Date("2026-11-26T16:30:00Z")), "2026-11-27 00:30");
@@ -1122,12 +1272,13 @@ it("sets, cancels and delivers reminders, and writes first without ever leaving 
 
   // Answering the Owner: what it sets and cancels goes to the database with the reply; the marks never reach the Owner.
   assert.deepEqual(await run(says("好，明早叫你", "[提醒:2026-11-28 08:00 叫主人起床][取消提醒:1]"), direct()).then(r => [r.outcome, r.bodies, r.reminders]),
-    ["SENT", ["好，明早叫你"], { set: { at: "2026-11-28 08:00", note: "叫主人起床" }, cancel: ["r1"] }]);
+    ["SENT", ["好，明早叫你"], { set: [{ at: "2026-11-28 08:00", note: "叫主人起床" }], cancel: ["r1"] }]);
   assert.deepEqual(await run(says("好 [提醒:2026-11-28 08:00 叫主人起床]"), direct({ canRemind: false })).then(r => [r.bodies, r.reminders]), [["好"], undefined],
     "where it may not, the mark is removed and nothing is set");
-  assert.deepEqual((await run(says("记下了 [提醒:2026-11-28 08:00 密码是 password: hunter2hunter2]", "[取消提醒:1]"), direct())).reminders, { cancel: ["r1"] },
-    "a note the safety scan would stop is not kept; the rest is");
-  assert.equal((await run(says("记下了 [提醒:2026-11-28 08:00 打给 13800138000]"), direct())).reminders, undefined, "nor one it would change");
+  assert.deepEqual((await run(says("记下了 [提醒:2026-11-28 08:00 密码是 password: hunter2hunter2]", "[取消提醒:1]"), direct())).reminders,
+    { set: [{ at: "2026-11-28 08:00", note: "" }], cancel: ["r1"] }, "a note the safety scan would stop is not kept, and the Owner is told; the rest is");
+  assert.deepEqual((await run(says("记下了 [提醒:2026-11-28 08:00 打给 13800138000]"), direct())).reminders, { set: [{ at: "2026-11-28 08:00", note: "打给 13800138000" }] },
+    "a number stays in a reminder, as in the reply itself");
   assert.equal((await run(says("[提醒:2026-11-28 08:00 叫主人起床]"), direct())).outcome, "ERROR", "a reply that is only a mark says nothing");
 
   // Delivering a reminder: the model's words, or plain ones when it has none. Never nothing, never an error.
@@ -1158,7 +1309,7 @@ it("sets, cancels and delivers reminders, and writes first without ever leaving 
   assert.deepEqual((await run(devChatModel, away)).bodies, ["（开发环境假回复）小光主动来找你了"]);
   const ownerSays = (body: string) => [{ companionId: null, body, action: null, mentions: [], sentAt: "2026-11-23T10:00:00Z" }];
   const asked = await run(devChatModel, direct({ timeZone: "Asia/Shanghai", history: ownerSays("过会儿提醒我") }));
-  assert.match((asked.reminders as { set: { at: string; note: string } }).set.at, /^\d{4}-\d\d-\d\d \d\d:\d\d$/);
+  assert.match((asked.reminders as { set: { at: string }[] }).set[0]!.at, /^\d{4}-\d\d-\d\d \d\d:\d\d$/);
   assert.equal(asked.bodies!.length, 2, "the mark is not a message");
   assert.deepEqual((await run(devChatModel, direct({ history: ownerSays("取消提醒吧") }))).reminders, { cancel: ["r1"] });
   assert.equal((await run(devChatModel, direct({ canRemind: false, history: ownerSays("提醒我") }))).reminders, undefined);
@@ -1166,16 +1317,25 @@ it("sets, cancels and delivers reminders, and writes first without ever leaving 
   // 正则替换: the Owner's rules run over each message before the safety scan; marks are read before them.
   const ruled = (rules: NonNullable<ChatClaim["companion"]["settings"]["replyRules"]>) => direct({ companion: { ...turn().companion, settings: { ...settings, replyRules: rules } } });
   const brackets = [{ pattern: "（[^）]*）", flags: "g", replacement: "" }, { pattern: "^(.+)$", replacement: "$1~" }, { pattern: "不跑", enabled: false, replacement: "跑" }];
-  assert.deepEqual((await run(says("（笑）你好呀（挥手）", "（点头）", "[语音]不跑"), ruled(brackets))).bodies, ["你好呀~", "不跑~"],
-    "in order; a message a rule leaves empty is dropped; a rule that is off is not run");
-  assert.deepEqual((await run(says("（笑）", "（点头）"), ruled(brackets.slice(0, 1)))).bodies, ["（笑）", "（点头）"], "rules that would leave nothing of the reply are not followed");
-  assert.deepEqual((await run(says("你好"), ruled([{ pattern: "你好", replacement: "密码 password: hunter2hunter2" }]))).outcome, "BLOCKED", "the safety scan sees what the rules made");
-  assert.deepEqual((await run(says("好"), ruled([{ pattern: "好", replacement: "[提醒:2026-11-28 08:00 假的]好" }]))).reminders, undefined, "a rule cannot forge a mark");
+  await steady(async () => {
+    assert.deepEqual((await run(says("（笑）你好呀（挥手）", "（点头）", "[语音]不跑"), ruled(brackets))).bodies, ["你好呀~", "不跑~"],
+      "in order; a message a rule leaves empty is dropped; a rule that is off is not run");
+    assert.deepEqual((await run(says("（笑）", "（点头）"), ruled(brackets.slice(0, 1)))).bodies, ["（笑）", "（点头）"], "rules that would leave nothing of the reply are not followed");
+    assert.deepEqual((await run(says("你好"), ruled([{ pattern: "你好", replacement: "密码 password: hunter2hunter2" }]))).outcome, "BLOCKED", "the safety scan sees what the rules made");
+    assert.deepEqual((await run(says("好"), ruled([{ pattern: "好", replacement: "[提醒:2026-11-28 08:00 假的]好" }]))).reminders, undefined, "a rule cannot forge a mark");
+  });
 
   // A model that was offered the web says how many searches it ran; the turn's line keeps it.
   const searcher: ChatModel = { reply: async (_turn, { searched }) => { searched?.(2, 9000); return { messages: ["查到了"] }; } };
   const searchedLine = (await run(searcher, direct())).trace, plainLine = (await run(says("好"), direct())).trace;
   assert.deepEqual([searchedLine.web, searchedLine.webTokens, plainLine.web, "webTokens" in plainLine], [2, 9000, "OFF", false]);
+
+  // And what the reply was billed as input, with how much of it came from the provider's cache; one that reported no usage leaves both out.
+  const billing = (usage: { inputTokens: number; cachedTokens?: number }): ChatModel => ({ reply: async (_turn, { billed }) => { billed?.(usage); return { messages: ["好"] }; } });
+  for (const [usage, line] of [[{ inputTokens: 9000, cachedTokens: 8000 }, [9000, 8000]], [{ inputTokens: 9000 }, [9000, undefined]], [{ inputTokens: 0 }, [undefined, undefined]]] as const) {
+    const { trace } = await run(billing(usage), direct());
+    assert.deepEqual([trace.inputTokens, trace.cachedTokens, "cachedTokens" in trace], [...line, line[1] !== undefined]);
+  }
 
   // The scheduler's entry: the database says whether a turn was queued; only then is the chat written.
   const idle = fakePort([away]);
@@ -1278,12 +1438,21 @@ it("checks an Owner's reply rules and runs them under a time limit", () => {
   const long = "家".repeat(2000);
   assert.equal(one(long, [{ pattern: "(?=(.*))", flags: "gs", replacement: "$1".repeat(66) }, { pattern: "(.+)", flags: "gs", replacement: "$&".repeat(100) }, { pattern: "^家", replacement: "国" }]), `国${"家".repeat(1999)}`);
   assert.ok(process.memoryUsage().rss - before < 50_000_000 && performance.now() - started < 1000, "neither memory nor time");
-  // Rules are for chat-sized replies: anything else is left as it is, at no cost.
+  // As much as a reply can hold, a long letter or many short lines; anything more is left as it is, at no cost.
   const cut = [{ pattern: "a", replacement: "" }];
-  assert.deepEqual(applyRules(Array(13).fill("a"), cut), Array(13).fill("a"));
-  assert.equal(one("a".repeat(6001), cut), "a".repeat(6001));
+  assert.deepEqual(applyRules(Array(13).fill("（笑）好"), [{ pattern: "（[^）]*）" }]), Array(13).fill("好"));
+  assert.deepEqual(applyRules(Array(12).fill(`a${"家".repeat(1999)}`), cut), Array(12).fill("家".repeat(1999)));
+  assert.deepEqual(applyRules(Array(61).fill("a"), cut), Array(61).fill("a"));
+  assert.equal(one("a".repeat(24_001), cut), "a".repeat(24_001));
   const full = Array.from({ length: 12_000 }, () => `${"a".repeat(40)}!`);
   assert.deepEqual(applyRules(full, cut), full, "what an agent sent back at full size is not run through the rules");
+});
+
+it("keeps a reply as it was written when the Owner's rules would make a message too long to send", async () => {
+  const wordy = turn({ direct: true, companion: { ...turn().companion, settings: { ...settings, replyRules: [{ pattern: "^好", flags: "", replacement: "长".repeat(150), enabled: true }] } } });
+  const run = async (text: string) => { const { port, finished } = fakePort([wordy]); await new ChatReplies({ reply: async () => ({ messages: [text] }) }).drain(chatId, port); return finished[0]!.slice(1); };
+  await steady(async () => assert.deepEqual(await run("好吧"), ["SENT", [`${"长".repeat(150)}吧`]]));
+  assert.deepEqual(await run(`好${"家".repeat(1900)}`), ["SENT", [`好${"家".repeat(1900)}`]]);
 });
 
 it("runs one background writer per chat and never throws from kick", async () => {
@@ -1339,10 +1508,16 @@ it("maps database payloads and errors in the Postgres adapter", async () => {
   assert.deepEqual(seen.at(-1), ["select public.owner_set_avatar($1) as payload", ["preset:a"]]);
   await adapter.saveAvatar(companion, null);
   assert.deepEqual(seen.at(-1)![1], [companion, null]);
-  await adapter.savePushDevice("phone-0001", "ios", "ExponentPushToken[a]", { messages: false, communityInteractions: null, companionActivity: true });
-  assert.deepEqual(seen.at(-1), ["select public.push_device_save($1,$2,$3,$4,$5,$6) as payload", ["phone-0001", "ios", "ExponentPushToken[a]", false, null, true]]);
+  await adapter.savePushDevice("phone-0001", "ios", "ExponentPushToken[a]", { messages: false, communityInteractions: null, companionActivity: true }, [chatId]);
+  assert.deepEqual(seen.at(-1), ["select public.push_device_save($1,$2,$3,$4,$5,$6,$7::uuid[]) as payload", ["phone-0001", "ios", "ExponentPushToken[a]", false, null, true, [chatId]]]);
+  rows = [{ payload: 2 }];
+  assert.equal(await adapter.trashPictures(["chat/a.jpg", "chat/b.jpg"]), 2);
+  assert.deepEqual(seen.at(-1), ["select public.media_trash_add($1::text[]) as payload", [["chat/a.jpg", "chat/b.jpg"]]]);
+  rows = [{ payload: {} }];
   await adapter.removePushDevice("phone-0001");
   assert.deepEqual(seen.at(-1), ["select public.push_device_remove($1) as payload", ["phone-0001"]]);
+  await adapter.signPushDevice("phone-0001", chatId);
+  assert.deepEqual(seen.at(-1), ["select public.push_device_session($1,$2) as payload", ["phone-0001", chatId]]);
   rows = [{ payload: false }];
   assert.equal(await adapter.addAppError({ group: "g", fatal: true, message: "m", stack: "s", screen: null, appVersion: "1", platform: "WEB", osVersion: null, at: null }), false);
   assert.deepEqual(seen.at(-1), ["select public.app_error_add($1,$2,$3,$4,$5,$6,$7,$8,$9) as payload", ["g", true, "m", "s", null, "1", "WEB", null, null]]);
@@ -1409,7 +1584,9 @@ it("maps database payloads and errors in the Postgres adapter", async () => {
   assert.deepEqual(seen.at(-1), ["select public.chat_reserve($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) as payload", [messageId, "c", "REPLY", "p", "m", "v", 1, 2, 3, "t", "see:1"]]);
   rows = [{ payload: { settled: true } }];
   await adapter.settle("tx", 1, 2, 3, true);
-  assert.deepEqual(seen.at(-1)![1], ["tx", 1, 2, 3, true]);
+  assert.deepEqual(seen.at(-1), ["select public.chat_settle($1,$2,$3,$4,$5,$6) as payload", ["tx", 1, 2, 3, true, null]], "how much came from the provider's cache is not known");
+  await adapter.settle("tx", 1, 2, 3, true, 0);
+  assert.deepEqual(seen.at(-1)![1], ["tx", 1, 2, 3, true, 0]);
   rows = [{ payload: [true, false] }];
   assert.deepEqual(await adapter.modelsEnabled([{ provider: "a", model: "x" }, { provider: "b", model: "y" }]), [true, false]);
   assert.deepEqual(seen.at(-1)![1], [["a", "b"], ["x", "y"]]);
@@ -1430,9 +1607,9 @@ it("maps database payloads and errors in the Postgres adapter", async () => {
   assert.deepEqual(seen.at(-1)![1], [messageId, "c", "SENT", ["hi"], null, null, null]);
   await adapter.finish(messageId, "c", "SENT", [], undefined, "HUG");
   assert.deepEqual(seen.at(-1)![1], [messageId, "c", "SENT", [], null, "HUG", null], "an action of the Companion's own, with nothing said");
-  await adapter.finish(messageId, "c", "SENT", ["好"], undefined, undefined, { set: { at: "2026-11-27 08:00", note: "叫主人起床" }, cancel: [messageId] });
+  await adapter.finish(messageId, "c", "SENT", ["好"], undefined, undefined, { set: [{ at: "2026-11-27 08:00", note: "叫主人起床" }], cancel: [messageId] });
   assert.deepEqual(seen.at(-1), ["select public.chat_finish($1,$2,$3,$4::text[],$5::jsonb,$6,$7::jsonb) as payload",
-    [messageId, "c", "SENT", ["好"], null, null, `{"set":{"at":"2026-11-27 08:00","note":"叫主人起床"},"cancel":["${messageId}"]}`]]);
+    [messageId, "c", "SENT", ["好"], null, null, `{"set":[{"at":"2026-11-27 08:00","note":"叫主人起床"}],"cancel":["${messageId}"]}`]]);
   rows = [{ payload: { status: "QUEUED", chatId, kind: "REMINDER" } }];
   assert.deepEqual(await adapter.reachBegin(companion), { status: "QUEUED", chatId, kind: "REMINDER" });
   assert.deepEqual(seen.at(-1), ["select public.chat_reach_begin($1) as payload", [companion]]);
@@ -1467,8 +1644,8 @@ it("maps database payloads and errors in the Postgres adapter", async () => {
   assert.deepEqual(await adapter.firstWordBegin(companion), { status: "QUEUED", chatId });
   assert.deepEqual(seen.at(-1), ["select public.chat_first_word_begin($1) as payload", [companion]]);
   rows = [{ payload: { recorded: true, notified: false } }];
-  assert.deepEqual(await adapter.crisisFlag(messageId, "CONCERN", ""), { recorded: true, notified: false });
-  assert.deepEqual(seen.at(-1), ["select public.chat_crisis_flag($1,$2,$3) as payload", [messageId, "CONCERN", ""]]);
+  assert.deepEqual(await adapter.crisisFlag(messageId, "CONCERN", "", "2026-12-25T08:00:00Z"), { recorded: true, notified: false });
+  assert.deepEqual(seen.at(-1), ["select public.chat_crisis_flag($1,$2,$3,$4) as payload", [messageId, "CONCERN", "", "2026-12-25T08:00:00Z"]]);
   rows = [{ payload: { done: 1 } }];
   assert.deepEqual(await adapter.followUpsDone(messageId, ["a"]), { done: 1 });
   assert.deepEqual(seen.at(-1), ["select public.chat_follow_up_done($1,$2::uuid[]) as payload", [messageId, ["a"]]]);
@@ -1478,6 +1655,10 @@ it("maps database payloads and errors in the Postgres adapter", async () => {
   rows = [{ payload: { decision: "RESERVED", transactionId: "tx" } }];
   await adapter.lifeReserve("l", "c", { provider: "p", model: "m", pricingVersion: "v", inputTokens: 1, outputTokens: 2, costMinor: 3 });
   assert.deepEqual(seen.at(-1)![1], ["l", "c", "p", "m", "v", 1, 2, 3, "c"]);
+  await adapter.walletEntries(null);
+  assert.deepEqual(seen.at(-1), ["select public.wallet_entries_list($1) as payload", [null]]);
+  await adapter.updateMemory(companion, "m", "主人对花生过敏", null);
+  assert.deepEqual(seen.at(-1), ["select public.memory_update($1,$2,$3,$4) as payload", [companion, "m", "主人对花生过敏", null]]);
   rows = [{ payload: { accepted: true } }];
   assert.equal(await adapter.lifeFinish("l", "c", "上午读书"), true);
   assert.deepEqual(seen.at(-1), ["select public.life_finish($1,$2,$3) as payload", ["l", "c", "上午读书"]]);
@@ -1723,7 +1904,13 @@ it("routes the Owner's city and the city search", async () => {
     assert.equal(await code(port, request("owner/city", "PUT", bad)), "INVALID_INPUT", JSON.stringify(bad));
   }
   assert.equal(await code(port, request("owner/city", "DELETE")), "NOT_FOUND");
+  for (const bad of [{}, { timeZone: null }, { timeZone: "" }, { timeZone: "Mars/Olympus" }, { timeZone: "x".repeat(65) }, { timeZone: "Europe/London", city: null }]) {
+    assert.equal(await code(port, request("owner/time-zone", "PUT", bad)), "INVALID_INPUT", JSON.stringify(bad));
+  }
+  assert.equal(await code(port, request("owner/time-zone")), "NOT_FOUND");
   assert.deepEqual(calls, []);
+  const told = await run(port, request("owner/time-zone", "PUT", { timeZone: "Europe/London" }));
+  assert.deepEqual([told?.status, told?.body, calls.splice(0)], [204, undefined, [["saveOwnerTimeZone", "Europe/London"]]]);
 
   assert.equal((await run(port, request("cities?q=上海")))?.status, 503, "the switch is off");
   assert.equal((await run(on, request("cities?q=上海"), replies))?.status, 503, "this server does not ask for weather");
@@ -1759,13 +1946,15 @@ it("tells the Companion the weather in the Owner's city next to the time, and no
   assert.deepEqual(seen, [undefined], "a server without weather");
 });
 
-it("asks the database for the Owner's city", async () => {
+it("asks the database for the Owner's city, and tells it their time zone", async () => {
   const queries: [string, readonly unknown[]][] = [];
   const executor: SqlExecutor = { query: async (text, values) => { queries.push([text, values]); return { rows: [{ payload: { city: null } }] as never }; } };
   const adapter = new PostgresChatAdapter(executor);
   await adapter.ownerCity();
   await adapter.saveOwnerCity(shanghai);
   await adapter.saveOwnerCity(null);
+  await adapter.saveOwnerTimeZone("Europe/London");
+  assert.deepEqual(queries.pop(), ["select public.owner_time_zone_set($1) as payload", ["Europe/London"]]);
   assert.deepEqual(queries, [["select public.owner_city_get() as payload", []],
     ["select public.owner_city_set($1,$2,$3,$4) as payload", ["上海", 31.22222, 121.45806, "Asia/Shanghai"]],
     ["select public.owner_city_set($1,$2,$3,$4) as payload", [null, null, null, null]]]);

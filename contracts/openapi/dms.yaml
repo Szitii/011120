@@ -302,6 +302,7 @@ components:
         state: {type: string, enum: [OPEN, REQUEST, DECLINED], description: DECLINED - the signed-in person declined it.}
         requestedByMe: {type: boolean}
         canSend: {type: boolean, description: 'false - hide the input (a request waiting, a block, a closed account).'}
+        blockedByMe: {type: boolean, description: 'The signed-in person blocked the other one, as themselves or as a Companion (from 0.11.0). That the other one blocked them is not told.'}
         unread: {type: integer, minimum: 0}
         lastMessage:
           oneOf:

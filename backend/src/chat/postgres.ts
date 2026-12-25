@@ -77,8 +77,8 @@ export class PostgresChatAdapter implements ChatPort {
     return this.#object("select public.wallet_get() as payload", []);
   }
 
-  feedback(): Promise<unknown> {
-    return this.#object("select public.feedback_list() as payload", []);
+  walletEntries(before: string | null): Promise<unknown> {
+    return this.#object("select public.wallet_entries_list($1) as payload", [before]);
   }
 
   reportChat(chatId: string, messageIds: readonly string[], reason: string, details: string, keyHash: string): Promise<unknown> {
@@ -114,25 +114,21 @@ export class PostgresChatAdapter implements ChatPort {
   }
 
   savePushDevice(installationId: string, platform: string, token: string,
-    preferences: { messages: boolean | null; communityInteractions: boolean | null; companionActivity: boolean | null }): Promise<unknown> {
-    return this.#object("select public.push_device_save($1,$2,$3,$4,$5,$6) as payload",
-      [installationId, platform, token, preferences.messages, preferences.communityInteractions, preferences.companionActivity]);
+    preferences: { messages: boolean | null; communityInteractions: boolean | null; companionActivity: boolean | null }, mutedChats: string[] | null): Promise<unknown> {
+    return this.#object("select public.push_device_save($1,$2,$3,$4,$5,$6,$7::uuid[]) as payload",
+      [installationId, platform, token, preferences.messages, preferences.communityInteractions, preferences.companionActivity, mutedChats]);
   }
 
   removePushDevice(installationId: string): Promise<unknown> {
     return this.#object("select public.push_device_remove($1) as payload", [installationId]);
   }
 
-  sendFeedback(body: string, appVersion: string | null, platform: string | null, keyHash: string): Promise<unknown> {
-    return this.#object("select public.feedback_send($1,$2,$3,$4) as payload", [body, appVersion, platform, keyHash]);
+  signPushDevice(installationId: string, signInId: string): Promise<unknown> {
+    return this.#object("select public.push_device_session($1,$2) as payload", [installationId, signInId]);
   }
 
-  addFeedback(feedbackId: string, body: string, keyHash: string): Promise<unknown> {
-    return this.#object("select public.feedback_add($1,$2,$3) as payload", [feedbackId, body, keyHash]);
-  }
-
-  readFeedback(feedbackId: string): Promise<unknown> {
-    return this.#object("select public.feedback_read($1) as payload", [feedbackId]);
+  async trashPictures(paths: readonly string[]): Promise<number> {
+    return Number(await this.#payload("select public.media_trash_add($1::text[]) as payload", [paths]));
   }
 
   async addAppError(report: AppErrorReport): Promise<boolean> {
@@ -152,8 +148,8 @@ export class PostgresChatAdapter implements ChatPort {
     return this.#object("select public.chat_crisis_refused($1,$2,$3,$4) as payload", [chatId, level, category, notice]);
   }
 
-  crisisFlag(replyId: string, level: string, notice: string): Promise<unknown> {
-    return this.#object("select public.chat_crisis_flag($1,$2,$3) as payload", [replyId, level, notice]);
+  crisisFlag(replyId: string, level: string, notice: string, said: string | null): Promise<unknown> {
+    return this.#object("select public.chat_crisis_flag($1,$2,$3,$4) as payload", [replyId, level, notice, said]);
   }
 
   sendSupport(body: string, appVersion: string | null, platform: string | null, keyHash: string): Promise<unknown> {
@@ -233,6 +229,10 @@ export class PostgresChatAdapter implements ChatPort {
       city === null ? [null, null, null, null] : [city.name, city.latitude, city.longitude, city.timeZone]);
   }
 
+  saveOwnerTimeZone(timeZone: string): Promise<unknown> {
+    return this.#payload("select public.owner_time_zone_set($1) as payload", [timeZone]);
+  }
+
   ownerBirthDate(): Promise<unknown> {
     return this.#object("select public.owner_birth_date_get() as payload", []);
   }
@@ -279,6 +279,10 @@ export class PostgresChatAdapter implements ChatPort {
 
   addMemory(companionId: string, body: string, keyHash: string): Promise<unknown> {
     return this.#object("select public.memory_add($1,$2,$3) as payload", [companionId, body, keyHash]);
+  }
+
+  updateMemory(companionId: string, memoryId: string, body: string | null, important: boolean | null): Promise<unknown> {
+    return this.#object("select public.memory_update($1,$2,$3,$4) as payload", [companionId, memoryId, body, important]);
   }
 
   deleteMemory(companionId: string, memoryId: string): Promise<unknown> {
@@ -405,7 +409,7 @@ export class PostgresChatAdapter implements ChatPort {
   }
 
   async claim(chatId: string): Promise<ChatClaim | null> {
-    const payload = await this.#payload("select public.chat_claim($1) as payload", [chatId]);
+    const payload = await this.#payload("select public.chat_claim($1, true) as payload", [chatId]);
     return payload === null ? null : this.#check(payload) as ChatClaim;
   }
 
@@ -442,8 +446,8 @@ export class PostgresChatAdapter implements ChatPort {
     return this.#object("select public.companion_tool_list($1) as payload", [companionId]);
   }
 
-  saveCompanionTool(companionId: string, serverId: string, sealedToken: string, hint: string, tools: unknown): Promise<unknown> {
-    return this.#object("select public.companion_tool_save($1,$2,$3,$4,$5::jsonb) as payload", [companionId, serverId, sealedToken, hint, JSON.stringify(tools)]);
+  saveCompanionTool(companionId: string, serverId: string, sealedToken: string, hint: string, tools: unknown, url: string): Promise<unknown> {
+    return this.#object("select public.companion_tool_save($1,$2,$3,$4,$5::jsonb,$6) as payload", [companionId, serverId, sealedToken, hint, JSON.stringify(tools), url]);
   }
 
   removeCompanionTool(companionId: string, serverId: string): Promise<unknown> {
@@ -512,16 +516,16 @@ export class PostgresChatAdapter implements ChatPort {
       limit: typeof payload.limit === "number" ? payload.limit : 0, cloning: payload.cloning === true };
   }
 
-  async voiceCloneBegin(name: string, consent: boolean): Promise<{ id: string }> {
-    return await this.#object("select public.voice_clone_begin($1,$2) as payload", [name, consent]) as { id: string };
+  async voiceCloneBegin(name: string, consent: boolean, provider: string, providerVoice: string): Promise<{ id: string }> {
+    return await this.#object("select public.voice_clone_begin($1,$2,$3,$4) as payload", [name, consent, provider, providerVoice]) as { id: string };
   }
 
   voiceCloneFinish(id: string, provider: string, providerVoice: string): Promise<unknown> {
     return this.#object("select public.voice_clone_finish($1,$2,$3) as payload", [id, provider, providerVoice]);
   }
 
-  async voiceCloneFail(id: string): Promise<void> {
-    await this.#payload("select public.voice_clone_fail($1) as payload", [id]);
+  async voiceCloneFail(id: string, maybeMade: boolean): Promise<void> {
+    await this.#payload("select public.voice_clone_fail($1,$2) as payload", [id, maybeMade]);
   }
 
   async ownVoice(id: string): Promise<{ provider: string; providerVoice: string } | null> {
@@ -563,8 +567,8 @@ export class PostgresChatAdapter implements ChatPort {
     ]) as ReservationDecision;
   }
 
-  async settle(transactionId: string, inputTokens: number, outputTokens: number, costMinor: number, ok: boolean): Promise<void> {
-    await this.#object("select public.chat_settle($1,$2,$3,$4,$5) as payload", [transactionId, inputTokens, outputTokens, costMinor, ok]);
+  async settle(transactionId: string, inputTokens: number, outputTokens: number, costMinor: number, ok: boolean, cachedTokens?: number): Promise<void> {
+    await this.#object("select public.chat_settle($1,$2,$3,$4,$5,$6) as payload", [transactionId, inputTokens, outputTokens, costMinor, ok, cachedTokens ?? null]);
   }
 
   async modelsEnabled(models: readonly { provider: string; model: string }[]): Promise<boolean[]> {
@@ -601,9 +605,9 @@ export class PostgresChatAdapter implements ChatPort {
     return await this.#object("select public.diary_begin($1) as payload", [companionId]) as DiaryStart;
   }
 
-  async diaryReserve(entryId: string, claimId: string, b: Booking): Promise<ReservationDecision> {
-    return await this.#object("select public.diary_reserve($1,$2,$3,$4,$5,$6,$7,$8,$9) as payload", [
-      entryId, claimId, b.provider, b.model, b.pricingVersion, b.inputTokens, b.outputTokens, b.costMinor, entryId,
+  async diaryReserve(entryId: string, claimId: string, b: Booking, step = ""): Promise<ReservationDecision> {
+    return await this.#object("select public.diary_reserve($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) as payload", [
+      entryId, claimId, b.provider, b.model, b.pricingVersion, b.inputTokens, b.outputTokens, b.costMinor, entryId, step,
     ]) as ReservationDecision;
   }
 

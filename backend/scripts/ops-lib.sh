@@ -167,6 +167,13 @@ backup_key_state() {   # $1 = 备份目录
   fi
 }
 
+# 这个备份是不是 48 小时以内的。文件名里就是时间（UTC），所以按名字比，不看文件的日期（换电脑、复制会变）。
+backup_is_recent() {   # $1 = 备份文件
+  local since
+  since="$(date -u -v-48H +%Y%m%dT%H%M%SZ 2>/dev/null || date -u -d '48 hours ago' +%Y%m%dT%H%M%SZ)" || return 1
+  [[ "$(basename "$1")" > "data-$since" ]]
+}
+
 # 和 pack.sh 同一种加密。手工解开：openssl enc -d -aes-256-cbc -md sha256 -pbkdf2 -iter 600000 -pass file:<钥匙文件> -in <备份>
 backup_crypt() { /usr/bin/openssl enc -aes-256-cbc -md sha256 -pbkdf2 -iter 600000 "$@" -pass "file:$(backup_key_file)"; }
 

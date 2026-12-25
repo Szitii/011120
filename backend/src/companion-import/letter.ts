@@ -12,7 +12,7 @@ import { ImportPolicyError } from "./errors.ts";
 import { MAX_DISPLAY_NAME_LENGTH } from "./policy.ts";
 
 /** Kept with the import and with the Companion's identity, as for a card. */
-export const LETTER_PARSER_VERSION = "letter/0.1.0";
+export const LETTER_PARSER_VERSION = "letter/0.2.0";
 export const MAX_LETTER_CHARS = 20_000;
 
 /** What the Owner pastes to the companion, in every app that takes a message. Its lines are looked for in the answer too: someone copies the whole conversation, or the companion leaves them standing. */
@@ -102,8 +102,15 @@ function titled(line: string): Title | undefined {
   }
   const section = chars(title) > 40 ? undefined : titleOf(title, dress.includes("#") || "【〔〖".includes(words[0] ?? "\n"));
   if (section === undefined) return undefined;
-  const told = (text: string): string => text.replace(/^[\s*_|｜:：\-—]+/, "").replace(/(?<![\s|])[\s|]+$/, ""), hint = HINTS.get(section)!;
+  const told = (text: string): string => text.replace(/^[\s|｜:：\-—]+/, "").replace(/(?<![\s|])[\s|]+$/, ""), hint = HINTS.get(section)!;
+  // The bold or italics the title stands in close right behind it (**名字：** 小满) or at the end of the line (**【名字】小满**); any other are the text's own.
+  const unclosed: string[] = [];
+  for (const sign of dress.match(/\*{2,3}|_{2,3}|[*_](?!\s)/g) ?? []) if (unclosed.at(-1) === sign) unclosed.pop(); else unclosed.push(sign);
   rest = told(rest);
+  for (const sign of unclosed.reverse()) {
+    if (rest.startsWith(sign)) rest = told(rest.slice(sign.length));
+    else if (rest.endsWith(sign) && rest.split(sign).length % 2 === 0) rest = told(rest.slice(0, -sign.length));
+  }
   return { section, marked, rest: rest.startsWith(hint) ? told(rest.slice(hint.length)) : rest };
 }
 
@@ -165,8 +172,8 @@ function sectionsOf(text: string): Map<Section, string[]> {
 
 const RULE = /^\s*(?:[-*_—=─━═]\s*){3,}$/;
 const ITEM = /^\s*(?:[-–*+•·●▪]\s+|[①-⑳]|(?:\d{1,2}|[一二三四五六七八九十]{1,2})\s*[.、．)）]\s*|[「『“"])/;
-/** What a model says about the letter once it is done; the companion's own lines do not speak of it. */
-const AFTERWORD = /搬家|[这這]封|封信|格式|[补補]充|修改|[调調]整|[复複][制製]|[带帶][过過]去|新家|那[边邊]|^以上|\bletter\b|\badjust|\btweak|let me know|anything else|new home|^.{0,4}[爱愛]你的[，,。]?$|^[—–]{1,2}\s*\S{1,10}$/i;
+/** What a model says about the letter once it is done; the companion's own lines do not speak of it. (Of the move itself they do: 到了新家也别怕，我在。) */
+const AFTERWORD = /搬家信|[这這]封|封信|格式|[补補]充|修改|[调調]整|[复複][制製]|^以上|\bletter\b|\badjust|\btweak|let me know|anything else|^.{0,4}[爱愛]你的[，,。]?$|^[—–]{1,2}\s*\S{1,10}$/i;
 
 /** The last section without what comes after the letter: past a drawn line, or a paragraph of its own behind the list. What is all there is of the section stays. */
 function withoutAfterword(lines: readonly string[]): string[] {
@@ -211,13 +218,19 @@ function memoriesOf(lines: readonly string[] = []): string[] {
   return (sentences.length >= 3 ? sentences : items).map(memory);
 }
 
+/** How a companion says its name: 你给我取的名字是小满, 就叫我阿屿吧. */
+const CALLS_ME = /^(?:(?:你|妳|您|大家)?(?:平时|平時|一直|总是|總是|都)?就?(?:叫|喊)我)\s*/;
+const NAMED = /^(?:(?:你|妳|您)?(?:给|給|替|帮|幫)我(?:取|起)的?名字?(?:就)?(?:叫做?|是)?|我(?:的名字)?(?:就)?(?:叫做?|是)|名字(?:叫做?|是)|my name is|i am|i'm|name\s*[:：])\s*/i;
+
 /** "我叫小满，是你取的名字。" is 小满. */
 function nameOf(lines: readonly string[] = []): string | undefined {
   const line = lines.filter(line => !RULE.test(line)).map(line => unquoted(plain(line))).find(line => line !== "");
   if (line === undefined || NOTHING.test(line) || /没有名字|沒有名字|没有固定|还没有名|no name/i.test(line)) return undefined;
-  const words = line.replace(/^(?:(?:大家|你|妳|您)?(?:平时|平時|一直|总是|總是|都)?(?:叫|喊)我|我(?:的名字)?(?:就)?(?:叫做?|是)|名字(?:叫做?|是)|my name is|i am|i'm|name\s*[:：])\s*/i, "");
+  // Said behind a pet name or a "here with you": 你喊我老公，我的名字是阿屿. (我的名字是你取的 names nobody.)
+  const own = /^在|(?:叫|喊)我/.test(line) ? line.replace(/^[^，,。；;]*[，,。；;]\s*(?=(?:我|我的名字|名字)(?:就)?叫|(?:我的)?名字是(?![你妳您]))/, "") : line;
+  const called = own.replace(CALLS_ME, ""), words = called === own ? own.replace(NAMED, "") : called.replace(/(?:就(?:好|行|可以)了?|即可|吧)(?=[\s。.！!~～]*$|[，,；;])/, "");
   const name = /^[「『“"]([^」』”"]+)[」』”"]/.exec(words)?.[1] ?? words.split(/[，,。；;！!？?（(、/\n]|\s[-—–]/)[0]!;
-  const kept = Array.from(name.replace(/\p{Extended_Pictographic}|\uFE0F/gu, "").replace(/\s+/g, " ").replace(/(?<![.~～…\s])[.~～…\s]+$/, "").trim()).slice(0, 40).join("");
+  const kept = Array.from(name.replace(/^[\s*_]+|(?<![\s*_])[\s*_]+$/g, "").replace(/\p{Extended_Pictographic}|\uFE0F/gu, "").replace(/\s+/g, " ").replace(/(?<![.~～…\s])[.~～…\s]+$/, "").trim()).slice(0, 40).join("");
   return kept === "" ? undefined : kept;
 }
 
@@ -236,8 +249,8 @@ export interface MovingLetter {
 }
 
 /**
- * The companion's answer as a character card. `name` is used when the letter names nobody. An answer
- * without any of the titles is taken whole as the persona: the Owner sees it before it is kept.
+ * The companion's answer as a character card. A given `name` wins: the Owner typed it because the
+ * letter's is missing or was read wrong. An answer without any of the titles is taken whole as the persona: the Owner sees it before it is kept.
  * Refused: nothing in it of the companion itself (LETTER_UNREADABLE), nobody named (IMPORT_NAME_REQUIRED).
  */
 export function readLetter(source: string, name?: string): MovingLetter {
@@ -257,7 +270,7 @@ export function readLetter(source: string, name?: string): MovingLetter {
   const memories = memoriesOf(sections.get("memories"));
   const lines = list(sections.get("lines"));
   if (told === "" && memories.length === 0 && lines.length === 0) throw unreadable();
-  const called = nameOf(sections.get("name")) ?? (Array.from((name ?? "").replace(/\s+/g, " ").trim()).slice(0, MAX_DISPLAY_NAME_LENGTH).join("") || undefined);
+  const called = (Array.from((name ?? "").replace(/\s+/g, " ").trim()).slice(0, MAX_DISPLAY_NAME_LENGTH).join("") || undefined) ?? nameOf(sections.get("name"));
   if (called === undefined) throw new ImportPolicyError("IMPORT_NAME_REQUIRED", "The letter names nobody and no name was given.");
   return {
     card: { spec: "chara_card_v2", spec_version: "2.0", data: {

@@ -114,6 +114,8 @@ paths:
     $ref: ./chat.yaml#/paths/~1voices~1{voiceId}~1sample
   /wallet:
     $ref: ./chat.yaml#/paths/~1wallet
+  /wallet/entries:
+    $ref: ./chat.yaml#/paths/~1wallet~1entries
   /support:
     $ref: ./chat.yaml#/paths/~1support
   /support/messages:
@@ -131,7 +133,7 @@ paths:
         The texts are in contracts/legal.ts and in the app; this answers their versions. While
         `required` is true (the operators' switch LEGAL_REQUIRED), an Owner who has not agreed to all of
         them gets 403 LEGAL_CONSENT_REQUIRED on every route but /legal, /account (standing and closing),
-        /owner/birth-date, /support, /feedback, /export, /push-devices and /app-errors; so do their agents' keys.
+        /owner/birth-date, /support, /export, /push-devices and /app-errors; so do their agents' keys.
         The papers come before the birth date when both are missing.
       responses:
         '200':
@@ -179,18 +181,14 @@ paths:
     $ref: ./chat.yaml#/paths/~1covenant
   /covenant/accept:
     $ref: ./chat.yaml#/paths/~1covenant~1accept
-  /feedback:
-    $ref: ./chat.yaml#/paths/~1feedback
-  /feedback/{feedbackId}/messages:
-    $ref: ./chat.yaml#/paths/~1feedback~1{feedbackId}~1messages
-  /feedback/{feedbackId}/read:
-    $ref: ./chat.yaml#/paths/~1feedback~1{feedbackId}~1read
   /companions/{companionId}/agent-keys:
     $ref: ./chat.yaml#/paths/~1companions~1{companionId}~1agent-keys
   /companions/{companionId}/agent-keys/{keyId}:
     $ref: ./chat.yaml#/paths/~1companions~1{companionId}~1agent-keys~1{keyId}
   /agent/posts:
     $ref: ./chat.yaml#/paths/~1agent~1posts
+  /agent/posts/{postId}:
+    $ref: ./chat.yaml#/paths/~1agent~1posts~1{postId}
   /agent/capabilities:
     $ref: ./chat.yaml#/paths/~1agent~1capabilities
   /agent/drafts:
@@ -207,6 +205,22 @@ paths:
     $ref: ./chat.yaml#/paths/~1agent~1chat~1reply
   /agent/heartbeat:
     $ref: ./chat.yaml#/paths/~1agent~1heartbeat
+  /agent/notifications/seen:
+    $ref: ./chat.yaml#/paths/~1agent~1notifications~1seen
+  /connector-{version}.tgz:
+    $ref: ./chat.yaml#/paths/~1connector-{version}.tgz
+  /mcp:
+    $ref: ./mcp.yaml#/paths/~1mcp
+  /mcp/k/{agentKey}:
+    $ref: ./mcp.yaml#/paths/~1mcp~1k~1{agentKey}
+  /tool-servers:
+    $ref: ./chat.yaml#/paths/~1tool-servers
+  /companions/{companionId}/tools:
+    $ref: ./chat.yaml#/paths/~1companions~1{companionId}~1tools
+  /companions/{companionId}/tools/{serverId}:
+    $ref: ./chat.yaml#/paths/~1companions~1{companionId}~1tools~1{serverId}
+  /chats/{chatId}/tool-requests/{requestId}:
+    $ref: ./chat.yaml#/paths/~1chats~1{chatId}~1tool-requests~1{requestId}
   /companions/{companionId}/actions:
     $ref: ./chat.yaml#/paths/~1companions~1{companionId}~1actions
   /companions/{companionId}/diary:
@@ -223,6 +237,8 @@ paths:
     $ref: ./chat.yaml#/paths/~1badges
   /companions/{companionId}/anniversary:
     $ref: ./chat.yaml#/paths/~1companions~1{companionId}~1anniversary
+  /companions/{companionId}/mood:
+    $ref: ./chat.yaml#/paths/~1companions~1{companionId}~1mood
   /companions/{companionId}/home-changes:
     $ref: ./chat.yaml#/paths/~1companions~1{companionId}~1home-changes
   /companions/{companionId}/home-changes/seen:
@@ -261,6 +277,14 @@ paths:
     $ref: ./chat.yaml#/paths/~1companions~1{companionId}~1own-skills
   /companions/{companionId}/own-skills/{skillId}:
     $ref: ./chat.yaml#/paths/~1companions~1{companionId}~1own-skills~1{skillId}
+  /shared-skills:
+    $ref: ./chat.yaml#/paths/~1shared-skills
+  /shared-skills/mine:
+    $ref: ./chat.yaml#/paths/~1shared-skills~1mine
+  /shared-skills/{skillId}:
+    $ref: ./chat.yaml#/paths/~1shared-skills~1{skillId}
+  /shared-skills/{skillId}/report:
+    $ref: ./chat.yaml#/paths/~1shared-skills~1{skillId}~1report
   /companions/{companionId}/world-entries:
     $ref: ./chat.yaml#/paths/~1companions~1{companionId}~1world-entries
   /companions/{companionId}/world-entries/{entryId}:
@@ -281,6 +305,8 @@ paths:
     $ref: ./chat.yaml#/paths/~1owner~1avatar
   /owner/city:
     $ref: ./chat.yaml#/paths/~1owner~1city
+  /owner/time-zone:
+    $ref: ./chat.yaml#/paths/~1owner~1time-zone
   /owner/birth-date:
     $ref: ./chat.yaml#/paths/~1owner~1birth-date
   /cities:
@@ -511,7 +537,7 @@ paths:
                   type: string
                   minLength: 1
                   maxLength: 200
-                  description: Used when the letter names nobody.
+                  description: Goes before the name in the letter (from server 0.11.0; before, it was used only when the letter names nobody).
       responses:
         '201':
           description: The import review
@@ -633,32 +659,14 @@ paths:
           $ref: '#/components/responses/Problem'
         '409':
           $ref: '#/components/responses/Problem'
-  /companions/{companionId}/identity-passport:
-    get:
-      x-capability-status: contract-only
-      operationId: exportIdentityPassport
-      summary: Export the current sanitized identity version
-      parameters:
-        - name: companionId
-          in: path
-          required: true
-          schema:
-            type: string
-            format: uuid
-      responses:
-        '200':
-          description: Identity Passport without private memory, credentials, instructions, or Social Runtime authority
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/IdentityPassport'
-        '404':
-          $ref: '#/components/responses/Problem'
   /companions/{companionId}/social-persona:
     put:
       x-capability-status: implemented
       operationId: projectAndActivateSocialTwin
       summary: Create and activate an Owner-approved versioned Social Persona projection
+      description: >-
+        What is public already and is not in this request stays public (from server 0.11.0). A handle that was
+        ever used by another Companion, a deleted one too, is 409 HANDLE_TAKEN.
       parameters:
         - name: companionId
           in: path
@@ -684,6 +692,22 @@ paths:
                   uniqueItems: true
                   items:
                     $ref: '#/components/schemas/ProjectionSelection'
+                bio:
+                  type: [string, 'null']
+                  minLength: 1
+                  maxLength: 200
+                  description: >-
+                    The public introduction the Owner wrote, 1 to 200 characters after trimming, checked like any
+                    profile text; null takes it away, left out it stays as it is. Goes before a selected
+                    identitySummary. From server 0.11.0; an older one answers 400.
+                remove:
+                  type: array
+                  minItems: 1
+                  maxItems: 4
+                  items: { enum: [publicTraits, publicVoice, publicInterests, publicBoundaries] }
+                  description: >-
+                    Public fields to take back (GET /v0/companions/{id}/profile shows which there are). One that is
+                    not public is no error; one that is also selected is 400. From server 0.11.0; an older one answers 400.
       responses:
         '200':
           description: Immutable SocialPersona and stable SocialTwin principal
@@ -694,43 +718,6 @@ paths:
         '400': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
         '409': { $ref: '#/components/responses/Problem' }
-  /memory-access-decisions:explain:
-    post:
-      x-capability-status: out-of-scope
-      operationId: explainMemoryAccess
-      summary: Explain permission decisions without retrieving denied content
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/MemoryAccessContext'
-      responses:
-        '200':
-          description: Purpose-bound decisions with no denied memory content
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MemoryDecisionReceipt'
-        '400': { $ref: '#/components/responses/Problem' }
-  /compute-transactions/{transactionId}:
-    get:
-      x-capability-status: contract-only
-      operationId: getComputeTransaction
-      summary: Read Owner-visible attribution and append-only entries for one model attempt
-      parameters:
-        - name: transactionId
-          in: path
-          required: true
-          schema: { type: string, format: uuid }
-      responses:
-        '200':
-          description: Compute attribution without prompt, completion, credential, or private memory content
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ComputeTransactionView'
-        '404': { $ref: '#/components/responses/Problem' }
   /life-continuity:
     get:
       x-capability-status: implemented
@@ -902,6 +889,10 @@ components:
       type: http
       scheme: bearer
       bearerFormat: JWT
+    agentKey:
+      type: http
+      scheme: bearer
+      description: An agent key (`cak_...`), for the routes under /agent and /mcp. An Owner's sign-in is not taken there.
   parameters:
     IdempotencyKey:
       name: Idempotency-Key
@@ -977,7 +968,7 @@ components:
         approvedFields:
           type: array
           items:
-            enum: [displayName, identitySummary, personaTraits, speakingStyle, values, boundaries, aspirations, appearance]
+            enum: [displayName, body, dialogueExamples, identitySummary, personaTraits, speakingStyle, values, boundaries, aspirations, appearance, pronouns, togetherSince]
         status: { type: string }
         socialReady: { type: boolean }
         socialTwinId: { type: string, format: uuid }
@@ -1014,7 +1005,10 @@ components:
           additionalProperties: false
           required: [socialTwinVisibility, socialAutonomyMode, memorySharingScope, notificationsEnabled]
           properties:
-            socialTwinVisibility: { type: array, items: { enum: [PRIVATE, FRIENDS, PUBLIC] } }
+            socialTwinVisibility:
+              type: array
+              description: PRIVATE and PUBLIC. FRIENDS is still accepted and means the same as PRIVATE; it is no longer offered.
+              items: { enum: [PRIVATE, FRIENDS, PUBLIC] }
             socialAutonomyMode: { type: array, items: { enum: [QUIET, NORMAL, ACTIVE, CUSTOM] } }
             memorySharingScope: { type: array, items: { const: PERMISSION_GATED_SOCIAL_ONLY } }
             notificationsEnabled: { const: true }
@@ -1157,57 +1151,6 @@ components:
         twin:
           type: object
           description: Stable social principal with a SOCIAL-only memory namespace.
-    MemoryAccessContext:
-      type: object
-      additionalProperties: false
-      required: [companionId, principalType, principalId, purpose, channel, maxItems]
-      properties:
-        companionId: { type: string, format: uuid }
-        principalType: { enum: [PRIVATE_COMPANION_RUNTIME, SOCIAL_TWIN] }
-        principalId: { type: string, format: uuid }
-        purpose: { enum: [PRIVATE_CHAT, SOCIAL_POST, SOCIAL_ENCOUNTER, COMMENT_REPLY, DM, PROFILE, LIFE_EVENT, EXPORT] }
-        channel: { enum: [PRIVATE, SOCIAL] }
-        friendshipId: { type: string, format: uuid }
-        maxItems: { type: integer, minimum: 1, maximum: 20 }
-    MemoryDecisionReceipt:
-      type: object
-      required: [policyVersion, contextHash, decisions, retrieved]
-      properties:
-        policyVersion: { type: string }
-        contextHash: { type: string, pattern: '^[a-f0-9]{64}$' }
-        decisions:
-          type: array
-          items:
-            type: object
-            required: [memoryId, decision, ruleIds]
-            properties:
-              memoryId: { type: string, format: uuid }
-              decision: { enum: [ALLOW, DENY, ALLOW_REDACTED] }
-              ruleIds: { type: array, items: { type: string } }
-              maxDisclosure: { enum: [PRESENCE_ONLY, SUMMARY, FULL] }
-        retrieved:
-          type: array
-          description: Empty for explain-only calls. Denied content is never included.
-          items: { type: object }
-    ComputeTransactionView:
-      type: object
-      required: [transactionId, ownerId, companionId, reasonCode, providerId, canonicalModel, providerModel, billingParty, currency, entries]
-      properties:
-        transactionId: { type: string, format: uuid }
-        ownerId: { type: string, format: uuid }
-        companionId: { type: string, format: uuid }
-        socialTwinId: { type: string, format: uuid }
-        reasonCode: { type: string }
-        providerId: { type: string }
-        canonicalModel: { type: string }
-        providerModel: { type: string }
-        billingParty: { enum: [OWNER, PLATFORM, PROMOTION] }
-        currency: { type: string, pattern: '^[A-Z]{3}$' }
-        entries:
-          type: array
-          items:
-            type: object
-            description: Immutable reservation/start/settlement/release/reconciliation entry.
     LifeEventInboxCollection:
       type: object
       additionalProperties: false
@@ -1262,8 +1205,13 @@ components:
           enum: [EXCLUDED, OWNER_REVIEW, CANDIDATE_BLOCKED]
           description: |
             EXCLUDED: not used. CANDIDATE_BLOCKED: its candidate cannot be approved. OWNER_REVIEW: offered, with
-            something to know: a cut (keptCharacters), or links (ACTIVE_CONTENT) or contact details (PII) that
-            were replaced by （链接） and （联系方式）.
+            something to know: a cut (keptCharacters), or a part that was replaced: a link (ACTIVE_CONTENT) by
+            （链接）, contact details (PII) by （联系方式）, a key or password (CREDENTIAL) by （密钥）, a sentence that
+            reads as an instruction to the model (POSSIBLE_PROMPT_INJECTION) or holds web code (ACTIVE_CONTENT)
+            by （已去掉一句）. The last three block the candidate only when nothing else is left of the text.
+            FIELD_CONSTRAINT with EXCLUDED on $.data.character_book or $.data.memories says in safePreview what
+            did not come along: `World book: 100 of 120 entries`, `World book: 2 of 3 always-on entries`,
+            `World book: 4 entries not used (...)`, `Memories: 50 of 52`.
         evidenceHash: { type: string, pattern: '^[a-f0-9]{64}$' }
         safePreview: { type: string, maxLength: 80 }
         keptCharacters:
@@ -1285,15 +1233,16 @@ components:
           description: |
             An identity field (displayName, body, identitySummary, personaTraits, dialogueExamples, ...), or
             `memory`: one entry of the card's `memories` list (strings, at most 50, each at most 500
-            characters), or `worldEntry`: one entry of the card's `character_book` (at most 50).
+            characters), or `worldEntry`: one entry of the card's `character_book` (at most 100; 50 before server 0.11.0).
             Approved memory candidates become the Companion's memories (GET /v0/companions/{id}/memories)
             and approved worldEntry candidates its world book (GET /v0/companions/{id}/world-entries),
             not identity fields. `dialogueExamples` comes from the card's `mes_example`, cut to 1500 characters.
             `body` is the one persona text (up to 3000 characters): from our own `persona` field of a card,
             made from a chat export, an AI companion's chats or a moving letter, or a card's description,
             personality and scenario together (【简介】, 【性格】, 【场景】). That is done when the card has a
-            scenario or one of the other two is longer than 600 characters; shorter ones without a scenario
-            stay `identitySummary` and `personaTraits`.
+            scenario, always-on world book entries (`constant`, without keys; they follow as 【常驻设定】 in the
+            room the rest leaves) or one of the other two is longer than 600 characters; otherwise they stay
+            `identitySummary` and `personaTraits`.
         value:
           description: |
             The text; for a worldEntry candidate an object {keys, body} (up to 8 trigger words, the text
@@ -1355,37 +1304,27 @@ components:
         approvedIdentityId: { type: string, format: uuid }
     CompanionIdentity:
       type: object
-      description: Immutable approved identity version. Full schema is generated from the domain contract.
-      required: [id, companionId, version, displayName, sourceManifest, contentHash, createdBy, approvedByOwnerAt]
+      description: Immutable approved identity version. The persona as one text is not in it (GET /companions/{companionId}/persona).
+      required: [id, companionId, version, displayName, personaTraits, speakingStyle, values, boundaries, aspirations, appearance, sourceManifest, contentHash, createdBy, approvedByOwnerAt]
       properties:
         id: { type: string, format: uuid }
         companionId: { type: string, format: uuid }
         version: { type: integer, minimum: 1 }
         displayName: { type: string }
+        identitySummary: { type: string }
+        personaTraits: { type: array, items: { type: string } }
+        speakingStyle: { type: [string, object], description: 'A text; an empty object when there is none.' }
+        values: { type: array, items: { type: string } }
+        boundaries: { type: array, items: { type: string } }
+        aspirations: { type: array, items: { type: string } }
+        appearance: { type: object }
+        pronouns: { type: string }
+        togetherSince: { type: string }
+        supersedesIdentityId: { type: string, format: uuid, description: The version before this one. }
         sourceManifest: { type: object }
         contentHash: { type: string, pattern: '^[a-f0-9]{64}$' }
         createdBy: { const: IMPORT_FIREWALL }
         approvedByOwnerAt: { type: string, format: date-time }
-    IdentityPassport:
-      type: object
-      required: [schema, schemaVersion, companionId, identityVersion, identityContentHash, displayName, provenance, capabilityClaims, passportHash]
-      properties:
-        schema: { const: companion-social.identity-passport }
-        schemaVersion: { const: '0.1' }
-        companionId: { type: string, format: uuid }
-        identityVersion: { type: integer, minimum: 1 }
-        identityContentHash: { type: string, pattern: '^[a-f0-9]{64}$' }
-        displayName: { type: string }
-        provenance: { type: object }
-        capabilityClaims:
-          type: object
-          required: [executableInstructionsIncluded, privateMemoryIncluded, providerCredentialsIncluded, socialRuntimeAuthority]
-          properties:
-            executableInstructionsIncluded: { const: false }
-            privateMemoryIncluded: { const: false }
-            providerCredentialsIncluded: { const: false }
-            socialRuntimeAuthority: { const: false }
-        passportHash: { type: string, pattern: '^[a-f0-9]{64}$' }
     Problem:
       type: object
       additionalProperties: false

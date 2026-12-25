@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { PrivateChatPolls } from "../src/agent/private-chat.ts";
 import { ChatReplies, type Answer, type ChatModel, type ReplyTrace } from "../src/chat/replies.ts";
+import { IMPORT_PARSER_VERSION } from "../src/companion-import/policy.ts";
 import type { ChatClaim, ChatPort } from "../src/chat/port.ts";
 import { replyPrompt } from "../src/chat/prompt.ts";
+import { promptLines } from "../src/chat/prompt-texts.ts";
 import { Voices, VoiceCatalog } from "../src/chat/voices.ts";
 import { CARING_WAY_OUT, contentBoundaries, settingOf, stops, storedItem, wayOut, type ContentPort } from "../src/content/guard.ts";
 import { contentCategory } from "../src/content/rules.ts";
@@ -65,6 +67,7 @@ const ENTRIES: readonly (readonly [method: string, path: string, body: (text: st
   ["POST", `dms/${id(8)}/messages`, body => ({ body }), "DM", STORED],
   ["PUT", `companions/${COMPANION}/persona`, body => ({ version: 1, body }), "PERSONA", null],
   ["POST", `companions/${COMPANION}/memories`, body => ({ body }), "MEMORY", STORED],
+  ["PATCH", `companions/${COMPANION}/memories/${id(9)}`, body => ({ body }), "MEMORY", STORED],
   ["POST", `companions/${COMPANION}/world-entries`, body => ({ keys: ["火锅"], body }), "KNOWLEDGE", STORED],
   ["PUT", `companions/${COMPANION}/world-entries/${id(9)}`, key => ({ keys: [key], body: "x" }), "KNOWLEDGE", STORED],
   ["POST", `companions/${COMPANION}/own-skills`, body => ({ title: "标题", body }), "SKILL", STORED],
@@ -75,6 +78,9 @@ const ENTRIES: readonly (readonly [method: string, path: string, body: (text: st
   ["POST", `community/posts${as}`, body => ({ body }), "POST", STORED],
   ["POST", `community/posts${as}`, alt => ({ body: "看图", media: [{ path: `${id(1)}/${id(2)}.jpg`, alt }] }), "POST", STORED],
   ["POST", `community/posts/${id(10)}/comments${as}`, body => ({ body }), "COMMENT", STORED],
+  ["PUT", `companions/${COMPANION}/social-persona`, bio => ({ sourceIdentityVersionId: id(11), handle: "xiaoyu", profileVisibility: "PUBLIC", autonomyMode: "NORMAL",
+    selections: [{ sourceField: "displayName", targetField: "displayName" }], bio }), "PROFILE", null],
+  ["POST", `community/agent/drafts/${id(12)}/publish${asCompanion}`, text => ({ text }), "COMPANION_POST", STORED],
 ];
 
 describe("content rules where text comes in", () => {
@@ -166,8 +172,7 @@ describe("content rules where text comes in", () => {
     assert.equal((await listed.send("POST", `companions/${COMPANION}/something-new`, { note: { deep: [ILLEGAL] } })).code, "CONTENT_NOT_ALLOWED");
     assert.equal((await listed.send("POST", `companions/${COMPANION}/something-new`, { notes: [...Array.from({ length: 2_000 }, (_, n) => `第${n}条`), ILLEGAL] })).code, "CONTENT_NOT_ALLOWED", "however much stands before it");
     for (const [method, path, body] of [
-      ["POST", "support/messages", { body: `有人给我发「${ILLEGAL}」` }],
-      ["POST", "feedback", { body: MINOR }],
+      ["POST", "support/messages", { body: `有人给我发「${ILLEGAL}」，${MINOR}` }],
       ["POST", `community/reports/posts/${id(10)}${as}`, { reason: "HARMFUL", details: MINOR }],
       ["POST", `chats/${CHAT}/reports`, { messageIds: [STORED], reason: "HARMFUL", details: ILLEGAL }],
       ["POST", `dms/messages/${STORED}/report`, { reason: "HARMFUL", details: ILLEGAL }],
@@ -200,6 +205,13 @@ describe("content rules where text comes in", () => {
     const said = `${EXPLICIT}\n我不想活了`;
     assert.equal((await counted.send("POST", `chats/${CHAT}/messages`, { body: said })).status, 201);
     assert.deepEqual([care.map(note => note.slice(0, 5)), counted.notes], [[["sent", CHAT, STORED, "HIGH", "SUICIDE"]], [["CHAT", "SEXUAL_EXPLICIT", "COUNTED", STORED]]]);
+  });
+
+  it("has a reply written for a crisis in a group where the message had left nobody a turn", async () => {
+    const kicked: string[] = [], replies = { kick: (chat: string) => { kicked.push(chat); } } as unknown as ChatReplies;
+    const said = (queued: boolean) => api(false, { replies, chat: { crisisNote: async () => ({ recorded: true, notified: false, queued }) } }).send("POST", `chats/${CHAT}/messages`, { body: "我不想活了" });
+    assert.deepEqual([((await said(true)).body as { replying?: boolean }).replying, kicked], [true, [CHAT]], "the app waits for it");
+    assert.deepEqual([((await said(false)).body as { replying?: boolean }).replying, kicked], [undefined, [CHAT]]);
   });
 
   it("reads a spoken message as it was recognised", async () => {
@@ -283,10 +295,12 @@ describe("content rules over an import", () => {
   });
 
   it("refuses a card whole when it is sexual about a child, across its parts too, or when its name is stopped", async () => {
+    // Nothing of it is kept; that one was refused is counted, with the code alone.
+    const counted = [["importRefused", IMPORT_PARSER_VERSION, "CONTENT_NOT_ALLOWED"]];
     for (const data of [{ memories: [MINOR] }, { description: "年龄:15", personality: "喜欢做爱" }]) {
       const { send, calls, notes } = api();
       assert.equal((await send("POST", "companion-imports", card(data))).code, "CONTENT_NOT_ALLOWED");
-      assert.deepEqual([calls, notes], [[], [["IMPORT", "MINOR_SEXUAL", "REFUSED", null]]]);
+      assert.deepEqual([calls, notes], [counted, [["IMPORT", "MINOR_SEXUAL", "REFUSED", null]]]);
     }
     // Also in the last of all the parts a card can have.
     const book = { entries: Array.from({ length: 50 }, (_, i) => ({ keys: Array.from({ length: 8 }, (_, j) => `词${i}-${j}`), content: i === 49 ? MINOR : `内容${i}`, enabled: true })) };
@@ -297,7 +311,7 @@ describe("content rules over an import", () => {
     }
     const named = api();
     assert.equal((await named.send("POST", "companion-imports", card({ name: ILLEGAL }))).code, "CONTENT_NOT_ALLOWED");
-    assert.deepEqual(named.calls, []);
+    assert.deepEqual(named.calls, counted);
   });
 
   it("takes in a chat from another app that talks about a child, teases, and is intimate elsewhere", async () => {
@@ -367,8 +381,18 @@ describe("content rules over what an agent key brings", () => {
       const answer = await polls.handle({ method: "POST", url: "/", body: { id: turns[n]!.id, claimId: turns[n]!.claimId, body } }, "/v0/agent/chat/reply", session, {});
       assert.deepEqual([answer.status, answer.body], [200, { accepted: true }]);
     }
-    assert.deepEqual(replies.map(args => [args[3], args[4]]), [[[wayOut(id(31))], false], [[], false], [[CLEAN], false], [[CARING_WAY_OUT], false]], "an Owner in a crisis gets a caring line");
+    const care = [CARING_WAY_OUT, promptLines({}, "CRISIS_HELP").join("\n")];
+    assert.deepEqual(replies.map(args => [args[3], args[4]]), [[[wayOut(id(31))], false], [[], false], [[CLEAN], false], [care, false]], "an Owner in a crisis gets a caring line and the help lines");
     assert.deepEqual(notes, [["REPLY", "ILLEGAL", "REPLACED", id(31)], ["REPLY", "ILLEGAL", "DROPPED", id(33)], ["REPLY", "ILLEGAL", "REPLACED", id(37)]]);
+    // So they do when the Agent failed, or gave an answer that cannot be sent. Anybody else sees that it failed.
+    const KEY = "密钥是 sk-1234567890abcdefghijklmnop";
+    replies.length = 0;
+    for (const [said, body] of [["我不想活了", "[不说话]"], ["我不想活了", KEY], ["活着没意思", "[不说话]"], ["在吗", "[不说话]"], ["在吗", KEY]] as const) {
+      queue.push({ ...turns[3]!, body: said });
+      await polls.handle({ method: "POST", url: "/" }, "/v0/agent/chat/claim", session, {});
+      await polls.handle({ method: "POST", url: "/", body: { id: id(37), claimId: id(38), body } }, "/v0/agent/chat/reply", session, {});
+    }
+    assert.deepEqual(replies.map(args => [args[3], args[4]]), [[care, false], [care, false], [[CARING_WAY_OUT], false], [[], false], [[], true]]);
   });
 
   it("reads a local agent's reply against the persona and what was said before", async () => {
@@ -469,6 +493,8 @@ describe("content rules over what a Companion writes", () => {
     const flagged: unknown[] = [];
     const read = await reply({ messages: ["[危机:担心]", ILLEGAL] }, said("以后不用再麻烦大家了"), false, { crisisFlag: async (...a: unknown[]) => { flagged.push(a.slice(0, 2)); return { recorded: true }; } });
     assert.deepEqual([read.finished[0]!.slice(0, 2), flagged], [["SENT", [CARING_WAY_OUT]], [[id(40), "CONCERN"]]]);
+    const grave = await reply({ messages: ["[危机:严重]", ILLEGAL] }, said("以后不用再麻烦大家了"), false, { crisisFlag: async () => ({ recorded: true }) });
+    assert.match((grave.finished[0]![1] as string[])[1]!, /12356/, "with the help lines when that was very serious");
   });
 
   it("has ways out that break no rule themselves", () => {

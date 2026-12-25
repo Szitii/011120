@@ -1,12 +1,10 @@
 import type { LocalAgentChat } from "../agent/private-chat.ts";
 import type { LegalKey, LegalStatus } from "../../../contracts/legal.ts";
 import type {
-  CompanionIdentity,
-  ImportFinding,
-  ImportReview,
-  ImportSourceFormat,
-  NormalizedIdentityDraft,
-} from "../companion-import/types.ts";
+  ActiveIdentityContext, CompanionIdentity, CompanionProfile, ControlsPatch, ControlsResource, ImportReview, LifeContinuityCollection,
+  LifeEventInboxCollection, LifeEventInboxItem, OwnerCompanionSummary, ProjectionResult, ProjectionSelection, WorldCollection,
+} from "../../../contracts/owner.ts";
+import type { ImportFinding, ImportSourceFormat, NormalizedIdentityDraft } from "../companion-import/types.ts";
 
 export interface MvpHttpRequest {
   readonly method: string;
@@ -30,200 +28,31 @@ export interface MvpHttpResponse {
   readonly body: unknown;
 }
 
-
-export interface ActiveIdentityContextView {
-  readonly viewer: { readonly ownerId: string };
-  readonly activeSubject: {
-    readonly kind: "OWNER" | "COMPANION" | "SOCIAL_TWIN";
-    readonly id: string;
-    readonly identityVersion?: number;
-    readonly socialPersonaVersion?: number;
-    readonly presentation: {
-      readonly displayName: string;
-      readonly avatar?: string;
-    };
-  };
-  readonly relationship: "SELF" | "OWNER_OF" | "PARTICIPANT" | "PUBLIC_VIEWER" | "NONE";
-  readonly viewMode: "OWNER" | "COMPANION" | "PUBLIC";
-  readonly capabilities: Readonly<Record<string, boolean>>;
-}
-
-export interface WorldItemView {
-  readonly id: string;
-  readonly kind: "POST" | "MOMENT" | "ENCOUNTER_EXCERPT" | "PUBLIC_LIFE_TRACE";
-  readonly author: {
-    readonly subjectKind: "OWNER" | "SOCIAL_TWIN";
-    readonly subjectId: string;
-    readonly companionId?: string;
-    readonly displayName: string;
-    readonly handle?: string;
-    readonly avatar?: string;
-  };
-  readonly publishedAt: string;
-  readonly body?: string;
-  readonly media?: readonly Readonly<Record<string, unknown>>[];
-  readonly source: {
-    readonly type: "POST" | "MOMENT" | "ENCOUNTER" | "LIFE_EVENT";
-    readonly id: string;
-  };
-  readonly visibility: "PUBLIC" | "FRIENDS";
-  readonly viewerCapabilities: Readonly<Record<string, boolean>>;
-  readonly completeness: "COMPLETE" | "PARTIAL";
-}
-
-export interface WorldCollectionView {
-  readonly items: readonly WorldItemView[];
-  readonly nextCursor: string | null;
-}
-
-export interface LifeContinuityItemView {
-  readonly id: string;
-  readonly kind: "LIFE_EVENT" | "ENCOUNTER";
-  readonly title: string;
-  readonly summary?: string;
-  readonly occurredAt: string;
-  readonly companion: {
-    readonly companionId: string;
-    readonly displayName: string;
-  };
-  readonly counterpart?: {
-    readonly companionId: string;
-    readonly displayName?: string;
-    readonly handle?: string;
-  };
-  readonly inboxItemId?: string;
-  readonly readAt?: string;
-  readonly status: string;
-  readonly linkedObject: {
-    readonly type: "LIFE_EVENT" | "ENCOUNTER";
-    readonly id: string;
-  };
-  readonly viewerCapabilities: Readonly<Record<string, boolean>>;
-  readonly completeness: "COMPLETE" | "PARTIAL";
-}
-
-export interface LifeContinuityCollectionView {
-  readonly items: readonly LifeContinuityItemView[];
-  readonly nextCursor: { readonly beforeOccurredAt: string; readonly beforeId: string } | null;
-}
-
-export interface CompanionProfileView {
-  readonly companionId: string;
-  readonly socialTwinId: string;
-  readonly socialPersonaId: string;
-  readonly handle: string;
-  readonly displayName: string;
-  readonly profileVisibility: "PRIVATE" | "FRIENDS" | "PUBLIC";
-  readonly identityVersion: number;
-  readonly socialPersonaVersion: number;
-  readonly publicProfile: Readonly<Record<string, unknown>>;
-  readonly viewer: {
-    readonly relationship: "SELF" | "OWNER_OF" | "PUBLIC_VIEWER";
-    readonly capabilities: Readonly<Record<string, boolean>>;
-  };
-  readonly completeness: "COMPLETE" | "PARTIAL";
-}
-
-
-export interface LifeEventInboxItemView {
-  readonly id: string;
-  /** LIFE_EVENT: a life event. AGENT_DRAFT: a Companion's draft waiting for review. */
-  readonly kind: "LIFE_EVENT" | "AGENT_DRAFT";
-  /** LIFE_EVENT only. */
-  readonly lifeEventId?: string;
-  readonly companionId: string;
-  readonly title: string;
-  readonly createdAt: string;
-  readonly readAt?: string;
-  readonly linkedObject: { readonly type: "LIFE_EVENT" | "AGENT_DRAFT"; readonly id: string };
-}
-
-export interface LifeEventInboxCollectionView {
-  readonly items: readonly LifeEventInboxItemView[];
-  readonly nextCursor: { readonly beforeCreatedAt: string; readonly beforeId: string } | null;
-}
-
-
-export type SocialTwinVisibilityControl = "PRIVATE" | "FRIENDS" | "PUBLIC";
-export type SocialAutonomyModeControl = "QUIET" | "NORMAL" | "ACTIVE" | "CUSTOM";
-export type MemorySharingScopeControl = "PERMISSION_GATED_SOCIAL_ONLY";
-
-export interface ControlsSettingsView {
-  readonly socialTwinVisibility: SocialTwinVisibilityControl;
-  readonly socialAutonomyMode: SocialAutonomyModeControl;
-  readonly memorySharingScope: MemorySharingScopeControl;
-  readonly notificationsEnabled: boolean;
-}
-
-export interface ControlsPatchInput {
-  readonly socialTwinVisibility?: SocialTwinVisibilityControl;
-  readonly socialAutonomyMode?: SocialAutonomyModeControl;
-  readonly memorySharingScope?: MemorySharingScopeControl;
-  readonly notificationsEnabled?: boolean;
-}
-
-export interface ProjectionSelectionInput {
-  readonly sourceField: "displayName" | "identitySummary" | "personaTraits" | "speakingStyle" | "values" | "boundaries";
-  readonly targetField: "displayName" | "bio" | "publicTraits" | "publicVoice" | "publicInterests" | "publicBoundaries";
-}
-
-export interface ProjectionResultView {
-  readonly persona: Readonly<Record<string, unknown>>;
-  readonly twin: Readonly<Record<string, unknown>>;
-}
-
-export interface OwnerCompanionSummaryView {
-  readonly companionId: string;
-  readonly displayName: string;
-  readonly identityId: string;
-  readonly identityVersion: number;
-  readonly approvedFields: readonly string[];
-  readonly status: string;
-  readonly socialReady: boolean;
-  readonly socialTwinId?: string;
-  readonly handle?: string;
-  /** "preset:<id>"; left out when none is chosen. */
-  readonly avatar?: string;
-}
-
-export interface ControlsResourceView {
-  readonly companionId: string;
-  readonly schemaVersion: 1;
-  readonly revision: number;
-  readonly settings: ControlsSettingsView;
-  readonly supported: {
-    readonly socialTwinVisibility: readonly SocialTwinVisibilityControl[];
-    readonly socialAutonomyMode: readonly SocialAutonomyModeControl[];
-    readonly memorySharingScope: readonly MemorySharingScopeControl[];
-    readonly notificationsEnabled: true;
-  };
-}
-
 export interface OwnerApiPort {
-  getIdentityContext(input?: { readonly activeSubjectKind?: "OWNER" | "COMPANION" | "SOCIAL_TWIN"; readonly activeSubjectId?: string }): Promise<ActiveIdentityContextView>;
-  listOwnerCompanions(): Promise<readonly OwnerCompanionSummaryView[]>;
-  listWorldItems(limit: number, beforeCreatedAt?: string): Promise<WorldCollectionView>;
+  getIdentityContext(input?: { readonly activeSubjectKind?: "OWNER" | "COMPANION" | "SOCIAL_TWIN"; readonly activeSubjectId?: string }): Promise<ActiveIdentityContext>;
+  listOwnerCompanions(): Promise<readonly OwnerCompanionSummary[]>;
+  listWorldItems(limit: number, beforeCreatedAt?: string): Promise<WorldCollection>;
   listLifeContinuity(
     limit: number,
     viewer?: { readonly activeSubjectKind: "OWNER" | "COMPANION" | "SOCIAL_TWIN"; readonly activeSubjectId?: string },
     before?: { readonly occurredAt: string; readonly id: string },
-  ): Promise<LifeContinuityCollectionView>;
+  ): Promise<LifeContinuityCollection>;
   getCompanionProfile(
     companionId: string,
     viewer?: { readonly activeSubjectKind: "OWNER" | "COMPANION" | "SOCIAL_TWIN"; readonly activeSubjectId?: string },
-  ): Promise<CompanionProfileView | undefined>;
-  listLifeEventInbox(limit: number, before?: { readonly createdAt: string; readonly id: string }): Promise<LifeEventInboxCollectionView>;
-  acknowledgeLifeEvent(itemId: string): Promise<LifeEventInboxItemView | undefined>;
+  ): Promise<CompanionProfile | undefined>;
+  listLifeEventInbox(limit: number, before?: { readonly createdAt: string; readonly id: string }): Promise<LifeEventInboxCollection>;
+  acknowledgeLifeEvent(itemId: string): Promise<LifeEventInboxItem | undefined>;
   /** Marks the Owner's notices up to `before` (null: up to now) as read. */
   readLifeEventInbox(before: string | null): Promise<{ readonly read: number }>;
-  getControls(companionId: string): Promise<ControlsResourceView | undefined>;
+  getControls(companionId: string): Promise<ControlsResource | undefined>;
   updateControls(input: {
     readonly companionId: string;
     readonly ifMatch: number;
-    readonly patch: ControlsPatchInput;
+    readonly patch: ControlsPatch;
     readonly idempotencyKeyHash: string;
     readonly requestHash: string;
-  }): Promise<ControlsResourceView | undefined>;
+  }): Promise<ControlsResource | undefined>;
   createCompanionImport(input: {
     readonly rawPayload: string;
     readonly originalSha256: string;
@@ -238,6 +67,8 @@ export interface OwnerApiPort {
     /** For a chat with a real person (分身): the version of the statement the Owner agreed to, kept with the import. */
     readonly twinStatementVersion?: number;
   }): Promise<ImportReview>;
+  /** Counts, for the console, that an import of this kind (its parser version) was refused with this code. Left out by test stand-ins. */
+  importRefused?(parserVersion: string, code: string): Promise<void>;
   /** The operators' switch CHAT_LOG_TWIN. */
   chatLogTwinOpen(): Promise<boolean>;
   /** The papers in force and what the Owner agreed to. */
@@ -251,10 +82,14 @@ export interface OwnerApiPort {
     readonly handle: string;
     readonly profileVisibility: "PRIVATE" | "FRIENDS" | "PUBLIC";
     readonly autonomyMode: "QUIET" | "NORMAL" | "ACTIVE" | "CUSTOM";
-    readonly selections: readonly ProjectionSelectionInput[];
+    readonly selections: readonly ProjectionSelection[];
+    /** The public introduction the Owner wrote; "" takes it away, left out: what is public stays. */
+    readonly bio?: string;
+    /** Other public fields that are to be public no longer. */
+    readonly remove?: readonly Exclude<ProjectionSelection["targetField"], "displayName" | "bio">[];
     readonly idempotencyKeyHash: string;
     readonly requestHash: string;
-  }): Promise<ProjectionResultView>;
+  }): Promise<ProjectionResult>;
   approveCompanionImport(input: {
     readonly importId: string;
     readonly approvedCandidateIds: readonly string[];
@@ -274,6 +109,8 @@ export interface AuthenticatedOwnerSession {
    * the time. Unknown on the dev host, whose token is fixed, and for a sign-in without a password.
    */
   readonly signedInAt?: number;
+  /** The Supabase session of this sign-in (auth.sessions): one a phone, gone once it is signed out. Unknown on the dev host. */
+  readonly signInId?: string;
   /**
    * Fetches this Owner's chat pictures from Storage with the sign-in of this request, for the
    * Companion's turn the request starts. Left out where there is no Storage (the dev host).
@@ -288,6 +125,8 @@ export interface AuthenticatedOwnerSession {
    */
   readonly standing?: { readonly status: "SUSPENDED"; readonly since: string; readonly reason: string | null }
     | { readonly status: "CLOSED"; readonly since: string };
+  /** Set with CLOSED where the closing already ended this sign-in: all but what an app asks when it starts is answered 401. */
+  readonly signedOut?: true;
   /**
    * Set while the operators' switch ADULTS_ONLY is on (migration 0131) and the Owner has given no
    * birth date (BIRTH_DATE_REQUIRED) or is under 18 by the one on file (UNDERAGE): the session may
@@ -342,8 +181,9 @@ export class ApiAuthenticationError extends Error {
 export class OwnerSessionError extends Error {
   readonly code: "FORBIDDEN" | "SERVICE_UNAVAILABLE";
 
-  constructor(code: "FORBIDDEN" | "SERVICE_UNAVAILABLE") {
-    super(code);
+  /** `cause`: why the sign-in could not be checked, for the server log alone. */
+  constructor(code: "FORBIDDEN" | "SERVICE_UNAVAILABLE", cause?: unknown) {
+    super(code, { cause });
     this.code = code;
     this.name = "OwnerSessionError";
   }

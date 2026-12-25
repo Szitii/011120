@@ -9,12 +9,18 @@ export type PersistenceErrorCode =
 export class PostgresPersistenceError extends Error {
   readonly code: PersistenceErrorCode;
   readonly sqlState?: string;
+  /** Only where PostgreSQL itself refused: whether a function of ours did (`raise`), and not a constraint or a missing grant. */
+  readonly byRule?: boolean;
+  /** The function of ours it was in, as PostgreSQL names it. */
+  readonly where?: string;
 
-  constructor(code: PersistenceErrorCode, message: string, sqlState?: string) {
+  constructor(code: PersistenceErrorCode, message: string, sqlState?: string, raised: { byRule?: boolean; where?: string | undefined } = {}) {
     super(message);
     this.name = "PostgresPersistenceError";
     this.code = code;
     if (sqlState !== undefined) this.sqlState = sqlState;
+    if (raised.byRule !== undefined) this.byRule = raised.byRule;
+    if (raised.where !== undefined) this.where = raised.where;
   }
 }
 
@@ -33,14 +39,20 @@ const SQLSTATES: Readonly<Record<string, PersistenceErrorCode>> = {
  * The one translation from a pg error to PostgresPersistenceError. An error without a SQLSTATE
  * (connection refused, pool timeout, connection dropped) and classes 08/53/57 (connection,
  * resources, shutdown, and a statement stopped for taking too long) mean the database is unavailable,
- * so the client may retry. So does a transaction the database ended for being left open (25P03).
+ * so the client may retry. So does a transaction the database ended for being left open (25P03), or
+ * because it and another one waited for each other (40P01) or could not both be right (40001), and a
+ * database that takes no writes for now (25006: its disk is full, or it is being moved).
  */
 export function persistenceError(error: unknown): PostgresPersistenceError {
   if (error instanceof PostgresPersistenceError) return error;
-  const { code, message } = (error ?? {}) as { code?: unknown; message?: unknown };
-  const state = typeof code === "string" && /^[0-9A-Z]{5}$/.test(code) ? code : undefined;
-  const mapped = state === undefined || /^(?:08|53|57|25P03)/.test(state)
+  const { code, message, routine, where } = (error ?? {}) as { code?: unknown; message?: unknown; routine?: unknown; where?: unknown };
+  // Five characters, one of them a digit: EPIPE is a broken connection.
+  const state = typeof code === "string" && /^(?=.*\d)[0-9A-Z]{5}$/.test(code) ? code : undefined;
+  const mapped = state === undefined || /^(?:08|53|57|25P03|25006|40P01|40001)/.test(state)
     ? "DATABASE_UNAVAILABLE"
     : SQLSTATES[state] ?? "DATABASE_ERROR";
-  return new PostgresPersistenceError(mapped, typeof message === "string" ? message : "PostgreSQL command failed.", state);
+  return new PostgresPersistenceError(mapped, typeof message === "string" && message !== "" ? message : typeof code === "string" ? code : "PostgreSQL command failed.", state,
+    state === undefined ? {} : { byRule: routine === "exec_stmt_raise",
+      // Of the context only the line that names a function: others may quote the data.
+      where: typeof where === "string" ? /^(?:PL\/pgSQL|SQL) function .+$/m.exec(where)?.[0].slice(0, 200) : undefined });
 }

@@ -23,6 +23,8 @@ servers:
 - url: /
 paths:
   /mcp:
+    servers:
+    - url: /
     post:
       operationId: mcp
       summary: One MCP message, with the agent key as Bearer token
@@ -56,6 +58,8 @@ paths:
         '404': *refused
         '429': *refused
   /mcp/k/{agentKey}:
+    servers:
+    - url: /
     parameters:
     - {name: agentKey, in: path, required: true, schema: {type: string, pattern: '^cak_[A-Za-z0-9_-]{43}$'}}
     post:

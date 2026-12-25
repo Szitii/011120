@@ -2,13 +2,15 @@ import assert from "node:assert/strict";
 import { request as httpRequest, type IncomingMessage } from "node:http";
 import { connect, type AddressInfo } from "node:net";
 import { after, it } from "node:test";
+import { gunzipSync } from "node:zlib";
 import { createMobileHttpServer } from "../src/http/mobile-server.ts";
 import { ApiAuthenticationError, type AuthenticatedOwnerSession, type OwnerApiPort } from "../src/http/types.ts";
 
 const patches: unknown[] = [];
-const owner = { updateControls: async (input: { patch: unknown }) => { patches.push(input.patch); return { ok: true }; }, listOwnerCompanions: async () => [], chatLogTwinOpen: async () => true } as unknown as OwnerApiPort;
+const owner = { updateControls: async (input: { patch: unknown }) => { patches.push(input.patch); return { ok: true }; }, listOwnerCompanions: async () => companions(), chatLogTwinOpen: async () => true } as unknown as OwnerApiPort;
 const replied: (readonly string[])[] = [];
 let waiting: (() => void) | undefined;
+let companions: () => unknown = () => [];
 const server = createMobileHttpServer({
   resolve: async token => {
     if (token === "slow") await new Promise<void>(resolve => { waiting = resolve; });
@@ -128,8 +130,56 @@ it("answers an address that is none with a 400, and leaves no line in the log", 
   }
 });
 
-it("gives a request two minutes to arrive, not five", () => {
-  assert.deepEqual([server.requestTimeout, server.headersTimeout], [120_000, 20_000]);
+it("packs an answer worth it for whoever takes gzip, and leaves audio and short ones alone", async () => {
+  const ask = async (encoding: string | undefined, path = "/v0/companions", headers: Record<string, string> = {}) => {
+    const response = await new Promise<IncomingMessage>((resolve, reject) => {
+      httpRequest({ port, host: "127.0.0.1", path, headers: { authorization: "Bearer good", ...(encoding === undefined ? {} : { "accept-encoding": encoding }), ...headers } }, resolve).on("error", reject).end();
+    });
+    const chunks: Buffer[] = [];
+    for await (const chunk of response) chunks.push(chunk as Buffer);
+    const bytes = Buffer.concat(chunks), packed = response.headers["content-encoding"] === "gzip";
+    return { packed, bytes: bytes.length, body: JSON.parse((packed ? gunzipSync(bytes) : bytes).toString()) as unknown, vary: response.headers.vary, type: response.headers["content-type"] };
+  };
+  const items = Array.from({ length: 200 }, (_, i) => ({ id: i, body: `今天也想你了，第 ${i} 次` }));
+  companions = () => items;
+  try {
+    const plain = await ask(undefined), packed = await ask("br, gzip;q=0.8");
+    assert.deepEqual([plain.packed, plain.body, plain.vary, packed.packed, packed.body, packed.vary, packed.type], [false, { items }, "accept-encoding", true, { items }, "accept-encoding", "application/json"]);
+    assert.ok(packed.bytes * 3 < plain.bytes, `${plain.bytes} -> ${packed.bytes}`);
+    for (const refused of ["br", "gzip;q=0", "x-gzip", "GZIP ; q=0.000"]) assert.equal((await ask(refused)).packed, false, refused);
+    assert.deepEqual(await (await fetch(`http://127.0.0.1:${port}/v0/companions`, { headers: { authorization: "Bearer good" } })).json(), { items }, "fetch reads it by itself");
+    companions = () => [];
+    assert.deepEqual(await ask("gzip"), { packed: false, bytes: 12, body: { items: [] }, vary: undefined, type: "application/json" });
+  } finally {
+    companions = () => [];
+  }
+});
+
+it("answers 500 for what cannot be written as JSON, says so in the log, and goes on", async () => {
+  const { error } = console, lines: string[] = [], faults: string[] = [];
+  console.error = (line: string) => { lines.push(line); };
+  const other = createMobileHttpServer({ resolve: async () => ({ ownerId: "o1", owner }) }, "supabase-auth", undefined, undefined, false, what => faults.push(what));
+  await new Promise<void>(resolve => other.listen(0, "127.0.0.1", resolve));
+  const ask = async () => { const response = await fetch(`http://127.0.0.1:${(other.address() as AddressInfo).port}/v0/companions?x=1`, { headers: { authorization: "Bearer good" } }); return [response.status, await response.json()] as const; };
+  companions = () => [1n];
+  try {
+    const [status, body] = await ask();
+    const { traceId, code } = body as { traceId: string; code: string };
+    assert.deepEqual([status, code, faults], [500, "TRANSPORT_ERROR", ["GET /v0/companions 500 TRANSPORT_ERROR"]]);
+    const line = JSON.parse(lines[0]!) as Record<string, unknown>;
+    assert.deepEqual([lines.length, line.traceId, line.route, line.kind], [1, traceId, "GET /v0/companions", "TypeError"]);
+    companions = () => [];
+    assert.equal((await ask())[0], 200);
+  } finally {
+    companions = () => [];
+    console.error = error;
+    other.closeAllConnections();
+    other.close();
+  }
+});
+
+it("gives a request two minutes to arrive, not five, and keeps a quiet connection open for as long", () => {
+  assert.deepEqual([server.requestTimeout, server.headersTimeout, server.keepAliveTimeout], [120_000, 20_000, 120_000]);
 });
 
 // Last: it uses up what this address may ask without a sign-in.

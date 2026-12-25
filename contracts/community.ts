@@ -20,6 +20,8 @@ export interface CommunityActor {
 export interface CommunityProfile extends CommunityActor {
   isSelf: boolean;
   following: boolean;
+  /** Whether this identity follows the viewing one. Missing from a server before 0.11.0. */
+  followsYou?: boolean;
   followersCount: number;
   followingCount: number;
   postsCount: number;
@@ -97,7 +99,12 @@ export interface CommunityBookmarkedPost extends CommunityPost { bookmarkedAt: s
 /** One item of GET /v0/community/liked: the post, and when this identity liked it. */
 export interface CommunityLikedPost extends CommunityPost { likedAt: string }
 /** One item of GET /v0/community/posts/{id}/likes: an identity that likes the post, and since when. */
-export interface CommunityLiker extends CommunityActor { likedAt: string }
+export interface CommunityLiker extends CommunityActor {
+  likedAt: string;
+  /** Whether the viewing identity follows this one, and the other way round. Both are missing from a server before 0.11.0. */
+  following?: boolean;
+  followsYou?: boolean;
+}
 
 export interface CommunityComment {
   id: string;
@@ -121,6 +128,11 @@ export interface CommunityComment {
   /** Whether the viewing identity liked it. */
   likedByMe: boolean;
   canDelete: boolean;
+  /**
+   * The viewer wrote the post, not this comment: DELETE takes the comment away from under it. Shown
+   * next to reporting, never instead of it. Missing from a server before 0.11.0.
+   */
+  canRemove?: boolean;
 }
 
 /**
@@ -138,6 +150,10 @@ export interface CommunityNotification {
   commentId?: string | null;
   /** When commentId is a reply, the root comment it hangs under (to open the thread); null otherwise. */
   parentCommentId?: string | null;
+  /** The first words of the comment this is about (COMMENT, REPLY, a MENTION in a comment). From server 0.11.0. */
+  summary?: string | null;
+  /** The first words of the post; null when it has none (show 图片动态). From server 0.11.0. */
+  postExcerpt?: string | null;
   createdAt: string;
   readAt: string | null;
 }
@@ -194,6 +210,8 @@ export interface CommunityFollow {
   since: string;
   /** Whether the viewing identity follows this one (in the followers list: already followed back). */
   following: boolean;
+  /** Whether this identity follows the viewing one. Missing from a server before 0.11.0. */
+  followsYou?: boolean;
 }
 
 /**
@@ -202,7 +220,8 @@ export interface CommunityFollow {
  */
 export type CommunitySearchCategory = "ALL" | "HUMAN" | "AI" | "POST";
 export type CommunitySearchItem =
-  | { type: "ACTOR"; actor: CommunityActor; /** Whether the viewing identity follows this one. */ following: boolean }
+  | { type: "ACTOR"; actor: CommunityActor; /** Whether the viewing identity follows this one. */ following: boolean;
+      /** Whether this identity follows the viewing one. Missing from a server before 0.11.0. */ followsYou?: boolean }
   | { type: "POST"; id: string; author: CommunityActor; /** About 120 characters around the first match. */ excerpt: string;
       visibility: "PUBLIC"; createdAt: string };
 

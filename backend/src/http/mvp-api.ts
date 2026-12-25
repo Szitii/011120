@@ -18,20 +18,20 @@ import { CHAT_LOG_PARSER_VERSION, twinOf } from "../chat-log/twin.ts";
 import { AI_CHAT_PARSER_VERSION, aiCompanionOf } from "../companion-import/ai-chat.ts";
 import { LETTER_PARSER_VERSION, LETTER_REQUEST, MAX_LETTER_CHARS, readLetter } from "../companion-import/letter.ts";
 import type { AiChatImportInput } from "../../../contracts/chat.ts";
+import { logFault } from "../errors/fault-log.ts";
 import { PostgresPersistenceError } from "../persistence/postgres/types.ts";
 import { callerOf, RequestLimits } from "./limits.ts";
 import { CHAT_LOG_CONSENT, LEGAL_DOCUMENTS, type LegalKey } from "../../../contracts/legal.ts";
+import type { ControlsPatch, ProjectionSelection } from "../../../contracts/owner.ts";
 import {
   ApiAuthenticationError,
   OwnerSessionError,
   RequestProblem,
   type ApiProblem,
   type AuthenticatedOwnerSession,
-  type ControlsPatchInput,
   type MvpHttpRequest,
   type MvpHttpResponse,
   type OwnerSessionResolver,
-  type ProjectionSelectionInput,
 } from "./types.ts";
 
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -196,8 +196,21 @@ const json = (status: number, body: unknown, traceId: string): MvpHttpResponse =
   body,
 });
 
-/** The answer for an error a route threw. */
-export const mapError = (error: unknown, traceId: string): MvpHttpResponse => {
+/** The answer for an error a route threw. The log gets a line when it is the server's own doing; `route` is the method and path asked for. */
+export const mapError = (error: unknown, traceId: string, route?: string): MvpHttpResponse => {
+  const answer = answerFor(error, traceId);
+  if (answer.status === 500 || answer.status === 503 || unforeseen(error)) logFault(error, { traceId, status: answer.status, route });
+  return answer;
+};
+
+/**
+ * Refused by a constraint or a missing grant, where a function should have said no first: the caller is told
+ * that the input is wrong, or that they may not, and it may well be a migration of ours that is.
+ */
+const unforeseen = (error: unknown): boolean => error instanceof PostgresPersistenceError && error.byRule === false
+  && ["23502", "23514", "42501"].includes(error.sqlState ?? "");
+
+const answerFor = (error: unknown, traceId: string): MvpHttpResponse => {
   if (error instanceof RequestProblem) return problem(error.status, error.code, error.title, traceId, error.retryAfter);
   if (error instanceof ApiAuthenticationError) {
     return problem(401, error.code, "Authentication is required.", traceId);
@@ -224,6 +237,13 @@ export const mapError = (error: unknown, traceId: string): MvpHttpResponse => {
     if (error.code === "INVALID_STATE" && error.message === "twin stays private") {
       return problem(409, "TWIN_PRIVATE", "A Companion made from a chat with a real person has no account in the community.", traceId);
     }
+    // Refreshing does not help here, as it does with any other conflict: another account name does.
+    if (error.code === "CONFLICT" && error.message === "Social handle is already in use") {
+      return problem(409, "HANDLE_TAKEN", "This social handle has been used before.", traceId);
+    }
+    if (error.code === "INVALID_STATE" && error.message === "report limit reached") {
+      return problem(429, "REPORT_LIMIT", "The most reports allowed in a day were sent.", traceId);
+    }
     const mapped = {
       NOT_FOUND,
       INVALID_INPUT: [400, "INVALID_REQUEST", "The request is invalid."],
@@ -234,26 +254,10 @@ export const mapError = (error: unknown, traceId: string): MvpHttpResponse => {
       DATABASE_ERROR: [500, "INTERNAL_ERROR", "The request could not be completed."],
     } as const;
     const [status, code, title] = mapped[error.code];
-    if (status === 500) logFault(error, traceId);
     return problem(status, code, title, traceId);
   }
-  logFault(error, traceId);
   return problem(500, "INTERNAL_ERROR", "The request could not be completed.", traceId);
 };
-
-/**
- * One line in the server log for an answer of 500, under the trace id the client was given: without it
- * the id leads nowhere. What went wrong and where, never the request: the message is cut short.
- */
-function logFault(error: unknown, traceId: string): void {
-  const { name, message, stack, sqlState } = (error ?? {}) as { name?: unknown; message?: unknown; stack?: unknown; sqlState?: unknown };
-  console.error(JSON.stringify({
-    event: "api_error", traceId, kind: typeof name === "string" ? name : typeof error,
-    ...(typeof sqlState === "string" ? { sqlState } : {}),
-    message: typeof message === "string" ? message.slice(0, 200) : String(error).slice(0, 200),
-    ...(typeof stack === "string" ? { at: stack.split("\n")[1]?.trim() } : {}),
-  }));
-}
 
 const authenticate = async (
   request: MvpHttpRequest,
@@ -301,7 +305,7 @@ const listWorldItems: Handler = async ({ query, session }) => {
   return [200, await session.owner.listWorldItems(limit, beforeCreatedAt)];
 };
 
-const projectionSelection = (entry: unknown): ProjectionSelectionInput => {
+const projectionSelection = (entry: unknown): ProjectionSelection => {
   if (entry === null || typeof entry !== "object" || Array.isArray(entry)) {
     throw invalid("projection selection is invalid.");
   }
@@ -314,8 +318,21 @@ const projectionSelection = (entry: unknown): ProjectionSelectionInput => {
   if (PROJECTION_TARGETS.get(sourceField) !== targetField) {
     throw invalid("projection mapping is not allowlisted.");
   }
-  return { sourceField, targetField } as ProjectionSelectionInput;
+  return { sourceField, targetField } as ProjectionSelection;
 };
+
+/** The public introduction the Owner wrote: 1 to 200 characters, "" to take it away (null in the request), undefined to leave it. */
+const publicBio = (value: unknown): string | undefined => {
+  if (value === undefined) return undefined;
+  if (value === null) return "";
+  const bio = typeof value === "string" ? value.replaceAll("\r\n", "\n").trim() : "";
+  const length = Array.from(bio).length;
+  if (length < 1 || length > 200 || /[\x00-\x08\x0b-\x1f\x7f]/.test(bio)) throw invalid("bio is invalid.");
+  return bio;
+};
+
+/** Public fields the Owner takes back. The name cannot be, and the introduction has `bio` for it. */
+const TAKEN_BACK = ["publicTraits", "publicVoice", "publicInterests", "publicBoundaries"] as const;
 
 const projectSocialPersona: Handler = async (context) => {
   const companionId = requireUuid(context.params[0], "companionId");
@@ -326,6 +343,8 @@ const projectSocialPersona: Handler = async (context) => {
     "profileVisibility",
     "autonomyMode",
     "selections",
+    "bio",
+    "remove",
   ]);
   const sourceIdentityVersionId = requireUuid(body.sourceIdentityVersionId, "sourceIdentityVersionId");
   const handle = requireString(body.handle, "handle", 3, 30).trim().toLowerCase();
@@ -342,11 +361,17 @@ const projectSocialPersona: Handler = async (context) => {
   if (new Set(selections.map((entry) => entry.targetField)).size !== selections.length) {
     throw invalid("projection target fields must be unique.");
   }
+  const bio = publicBio(body.bio);
+  if (!(body.remove === undefined || (Array.isArray(body.remove) && body.remove.length > 0 && body.remove.length <= TAKEN_BACK.length))) throw invalid("remove is invalid.");
+  const remove = (body.remove as unknown[] | undefined)?.map((field) => oneOf(field, TAKEN_BACK, "remove"));
+  if (selections.some((entry) => (remove as string[] | undefined)?.includes(entry.targetField))) throw invalid("a field is both selected and removed.");
   // What becomes public was written earlier, maybe before the content rules: looked at as it goes out.
   const persona = await context.session.chat?.persona(companionId) as { displayName?: unknown; document?: Record<string, unknown> } | undefined;
-  const counted = await admit(contentOf(context.session), "PROFILE", textOf(selections.map(({ sourceField }) =>
-    sourceField === "displayName" ? persona?.displayName : persona?.document?.[sourceField])), settingOf(persona?.document));
-  const projection = { companionId, sourceIdentityVersionId, handle, profileVisibility, autonomyMode, selections };
+  const chosen = selections.filter(({ targetField }) => bio === undefined || targetField !== "bio");
+  const counted = await admit(contentOf(context.session), "PROFILE", textOf([...chosen.map(({ sourceField }) =>
+    sourceField === "displayName" ? persona?.displayName : persona?.document?.[sourceField]), bio, handle]), settingOf(persona?.document));
+  const projection = { companionId, sourceIdentityVersionId, handle, profileVisibility, autonomyMode, selections,
+    ...(bio === undefined ? {} : { bio }), ...(remove === undefined ? {} : { remove }) };
   const projected = await context.session.owner.projectAndActivateSocialTwin({
     ...projection,
     idempotencyKeyHash,
@@ -414,6 +439,18 @@ const importCard = async (context: RouteContext, card: ObjectValue, parserVersio
   });
   await counted(storedItem(review));
   return review;
+};
+
+/** The route, with what it turns an import away for counted for the console: the code, never the words. A count that fails changes nothing for the Owner. */
+const countingRefusals = (parserVersion: string, handler: Handler): Handler => async (context) => {
+  try {
+    return await handler(context);
+  } catch (error) {
+    if (error instanceof ImportPolicyError || error instanceof ContentNotAllowed) {
+      await context.session.owner.importRefused?.(parserVersion, error.code).catch(() => undefined);
+    }
+    throw error;
+  }
 };
 
 const createCompanionImport: Handler = async (context) => {
@@ -546,7 +583,7 @@ const updateControls: Handler = async (context) => {
   if (body.notificationsEnabled !== undefined && typeof body.notificationsEnabled !== "boolean") {
     throw invalid("notificationsEnabled must be boolean.");
   }
-  const patch = body as ControlsPatchInput;
+  const patch = body as ControlsPatch;
   return [200, await context.session.owner.updateControls({
     companionId,
     ifMatch,
@@ -587,11 +624,11 @@ const ROUTES: readonly (readonly [method: string, path: RegExp, handler: Handler
   ["GET", /^\/v0\/life-event-inbox$/, listLifeEventInbox],
   ["PUT", /^\/v0\/life-event-inbox\/read$/, readLifeEventInbox],
   ["PUT", /^\/v0\/life-event-inbox\/([^/]+)\/read$/, acknowledgeLifeEvent],
-  ["POST", /^\/v0\/companion-imports$/, createCompanionImport],
-  ["POST", /^\/v0\/companion-imports\/chat-log$/, createChatLogImport],
-  ["POST", /^\/v0\/companion-imports\/ai-chat$/, createAiChatImport],
+  ["POST", /^\/v0\/companion-imports$/, countingRefusals(parserMetadata.parserVersion, createCompanionImport)],
+  ["POST", /^\/v0\/companion-imports\/chat-log$/, countingRefusals(CHAT_LOG_PARSER_VERSION, createChatLogImport)],
+  ["POST", /^\/v0\/companion-imports\/ai-chat$/, countingRefusals(AI_CHAT_PARSER_VERSION, createAiChatImport)],
   ["GET", /^\/v0\/companion-imports\/letter-request$/, getLetterRequest],
-  ["POST", /^\/v0\/companion-imports\/letter$/, createLetterImport],
+  ["POST", /^\/v0\/companion-imports\/letter$/, countingRefusals(LETTER_PARSER_VERSION, createLetterImport)],
   ["POST", /^\/v0\/chat-logs\/speakers$/, readChatLogSpeakers],
   ["GET", /^\/v0\/companion-imports\/([^/]+)$/, getCompanionImportReview],
   ["POST", /^\/v0\/companion-imports\/([^/]+)\/approve$/, approveCompanionImport],
@@ -626,7 +663,7 @@ export class MvpApiBoundary {
     readonly limits?: RequestLimits;
   }) {
     this.#sessions = input.sessions;
-    this.#mcp = new McpDoor(input.sessions, mapError);
+    this.#mcp = new McpDoor(input.sessions, (error, traceId) => mapError(error, traceId, "POST /mcp"));
     this.#id = input.id ?? randomUUID;
     this.#replies = input.replies ?? new ChatReplies();
     this.#catalog = input.catalog;
@@ -659,15 +696,20 @@ export class MvpApiBoundary {
       if (pathname === "/v0/account/standing" && method === "GET" && session.agent === undefined) {
         return json(200, session.standing ?? { status: "ACTIVE", ...(session.ageGate ? { ageGate: session.ageGate } : {}) }, traceId);
       }
-      if (session.standing?.status === "CLOSED") throw new OwnerSessionError("FORBIDDEN");
-      if (session.standing !== undefined && !/^\/v0\/(feedback|support)(\/|$)/.test(pathname)) {
+      if (session.standing?.status === "CLOSED") {
+        // On a phone that was signed out by it, what the app asks when it starts says so (it then asks for the standing);
+        // everything else says that the sign-in is over, or an open app would stay where it is.
+        if (session.signedOut && !/^\/v0\/(identity-context|legal)$/.test(pathname)) throw new ApiAuthenticationError("INVALID_TOKEN");
+        throw new OwnerSessionError("FORBIDDEN");
+      }
+      if (session.standing !== undefined && !/^\/v0\/support(\/|$)/.test(pathname)) {
         return problem(403, "ACCOUNT_SUSPENDED", "This account is suspended; only the conversation with the team is open.", traceId);
       }
       // Two gates the operators can turn on. The papers in force must be agreed to (LEGAL_REQUIRED), and the
       // service is for adults only (ADULTS_ONLY): a birth date on file that says 18 or more. Until then the
       // Owner can do just that, write to the team, sign a phone out, take their data and close the account,
       // and the app can say that it broke: it may be the page that asks. An agent is let in where its Owner is.
-      const open = /^\/v0\/(legal|owner\/birth-date|feedback|support|account|export|push-devices|app-errors)(\/|$)/.test(pathname);
+      const open = /^\/v0\/(legal|owner\/birth-date|support|account|export|push-devices|app-errors)(\/|$)/.test(pathname);
       if (session.legalGate && !open) {
         return problem(403, "LEGAL_CONSENT_REQUIRED", "Agree to the user agreement and the privacy policy first (GET /v0/legal).", traceId);
       }
@@ -699,7 +741,7 @@ export class MvpApiBoundary {
       }
       return problem(404, "ROUTE_NOT_FOUND", "The requested API route was not found.", traceId);
     } catch (error) {
-      return mapError(error, traceId);
+      return mapError(error, traceId, `${sent.method} ${mcp ? "/mcp" : sent.url.split("?", 1)[0]}`);
     }
   }
 }

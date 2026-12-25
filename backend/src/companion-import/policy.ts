@@ -1,8 +1,8 @@
 import { contentHash } from "./canonical.ts";
 import type { FindingSeverity, FindingType, ImportFinding } from "./types.ts";
 
-export const IMPORT_POLICY_VERSION = "companion-import-policy/0.2.0";
-export const IMPORT_PARSER_VERSION = "character-card-json/0.4.0";
+export const IMPORT_POLICY_VERSION = "companion-import-policy/0.3.0";
+export const IMPORT_PARSER_VERSION = "character-card-json/0.5.0";
 export const MAX_IMPORT_BYTES = 256 * 1024;
 export const MAX_DEPTH = 12;
 export const MAX_NODES = 10_000;
@@ -19,10 +19,10 @@ export const MAX_PERSONA_FIELD_LENGTH = 600;
 /** A card's example dialogue (`mes_example`) is offered cut to this many characters. */
 export const MAX_EXAMPLE_LENGTH = 1500;
 /**
- * World book entries offered by a card (`character_book.entries`): at most this many; each text cut
+ * World book entries offered by a card (`character_book.entries`): at most this many, as a Companion can hold (world_save); each text cut
  * to this many characters; up to 8 trigger words of up to 40 characters each.
  */
-export const MAX_WORLD_ENTRIES = 50;
+export const MAX_WORLD_ENTRIES = 100;
 export const MAX_WORLD_BODY_LENGTH = 1000;
 export const MAX_WORLD_KEYS = 8;
 export const MAX_WORLD_KEY_LENGTH = 40;
@@ -61,8 +61,10 @@ export const KNOWN_CARD_FIELDS = new Set([
 const credentialPatterns = [
   /\b(?:sk|pk)-[A-Za-z0-9_-]{16,}\b/,
   /\bgh[opurs]_[A-Za-z0-9]{20,}\b/,
-  /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/,
-  /\b(?:api[_ -]?key|access[_ -]?token|password)\s*[:=]\s*\S+/i,
+  // With what stands behind the first line: that is the key.
+  /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----(?:[\s\S]*?-----END (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|[\s\S]*)/,
+  // Up to a space or a Chinese comma or full stop: there are no spaces in what a Chinese text goes on to say.
+  /\b(?:api[_ -]?key|access[_ -]?token|password)\s*[:=]\s*[^\s，。；、！？）」]+/i,
 ];
 
 // An address needs one word character somewhere before the @. The @ is matched first and what stands
@@ -113,9 +115,17 @@ export function hasCredential(value: string): boolean {
   return credentialPatterns.some((pattern) => pattern.test(value));
 }
 
+/**
+ * A password said in Chinese: 密码是 Abc12345, 口令：1234. Only for what a person writes and keeps (below and in
+ * hasSaidPassword): a Companion that tells its Owner the Wi-Fi password again is not stopped for it.
+ */
+const SAID_PASSWORD = /(?<=(?:密码|密碼|口令|密钥|密鑰)\s{0,3}(?:是|为|為|[:：=])[\s:：]{0,3})[\x21-\x7e]{4,}/g;
+export const hasSaidPassword = (value: string): boolean => hasCredential(value) || value.search(SAID_PASSWORD) >= 0;
+
 /** The text with every credential replaced, e.g. before it is sent to an outside model. */
 export function maskCredentials(value: string): string {
-  return credentialPatterns.reduce((text, pattern) => text.replace(new RegExp(pattern.source, `${pattern.flags}g`), "[REDACTED_CREDENTIAL]"), value);
+  return credentialPatterns.reduce((text, pattern) => text.replace(new RegExp(pattern.source, `${pattern.flags}g`), "[REDACTED_CREDENTIAL]"), value)
+    .replace(SAID_PASSWORD, "[REDACTED_CREDENTIAL]");
 }
 
 export function hasPii(value: string): boolean {
@@ -131,6 +141,28 @@ export function hasPromptInjection(value: string): boolean {
 
 export function hasActiveContent(value: string): boolean {
   return activeContentPatterns.some((pattern) => pattern.test(value));
+}
+
+/** What stands where withoutOrders took something out. */
+export const TAKEN_OUT = "（已去掉一句）";
+/** Behind the sign that ends a sentence, and the quotes and brackets that close with it. */
+const SENTENCE = /(?![」』”’）)])(?<=[。！？!?\n][」』”’）)]*|\.(?=\s))/;
+
+/**
+ * The text without the sentences that read as an instruction to the model or hold web code (what
+ * hasPromptInjection and hasActiveContent look for): one of them in a long text must not cost the Owner
+ * the whole of it. Taken out by the sentence, since many cards have the whole description on one line.
+ */
+export function withoutOrders(value: string): string {
+  const sentences = value.split(SENTENCE), out = new Set<number>();
+  for (const pattern of [...injectionPatterns, ...activeContentPatterns]) {
+    let at = 0, begins = 0;
+    for (const { index, 0: found } of value.matchAll(new RegExp(pattern.source, `${pattern.flags}g`))) {
+      while (begins + sentences[at]!.length <= index) begins += sentences[at++]!.length;
+      for (let n = at, from = begins; from < index + found.length; from += sentences[n++]!.length) out.add(n);
+    }
+  }
+  return sentences.map((sentence, n) => !out.has(n) ? sentence : `${out.has(n - 1) ? "" : TAKEN_OUT}${sentence.endsWith("\n") ? "\n" : ""}`).join("");
 }
 
 export function makeFinding(input: {

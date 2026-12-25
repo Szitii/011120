@@ -1,25 +1,27 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { sha256 } from "../companion-import/canonical.ts";
 import { maskCredentials } from "../companion-import/policy.ts";
-import { MAX_REPLY_MESSAGES, mergeReplyMessages, asksLong, parseReply, splitCrisis, spoken, standingRules } from "../chat/prompt.ts";
-import { usablePromptTexts } from "../chat/prompt-texts.ts";
+import { agentReadingRules, MAX_REPLY_MESSAGES, mergeReplyMessages, asksLong, parseReply, type Said, splitCrisis, spoken, standingRules, toldToAgent } from "../chat/prompt.ts";
+import { promptLines, usablePromptTexts } from "../chat/prompt-texts.ts";
 import { screenLocalAgentOutput } from "../chat/safety.ts";
 import { crisisSignal } from "../chat/crisis.ts";
 import { CARING_WAY_OUT, contentOf, stops, wayOut } from "../content/guard.ts";
 import type { Setting } from "../content/rules.ts";
 import type { AuthenticatedOwnerSession, MvpHttpRequest, MvpHttpResponse } from "../http/types.ts";
 
+/** What the database tells of a message besides its text (local_agent_said): the Agent gets it as words in the text. */
+interface Extras { action?: Said["action"]; images?: readonly { description: string | null }[] | null; share?: Said["share"] }
 /** One message of the talk before a turn. */
-export interface LocalChatLine { from: "OWNER" | "COMPANION"; text: string; at: string }
+export interface LocalChatLine extends Extras { from: "OWNER" | "COMPANION"; text: string; at: string }
 /**
- * One turn for the local Agent. reason OWNER: answer the Owner's message in body. GREETING: it may write
+ * One turn for the local Agent. reason OWNER: answer the Owner's message (or home-room action) in body. GREETING: it may write
  * first (optional). REMINDER: remind the Owner of reminder.note. body is null for the last two.
  * history: what was said before it, oldest first, for an Agent that was started again.
  * rules (added to it here): what holds for whoever answers the Owner, a sentence each (standingRules):
  * the truth about being an AI, what is never written and, when what was just said calls for it, how to
  * answer someone in a crisis. With every turn, because a crisis can come in the middle of a session.
  */
-export interface LocalChatDelivery {
+export interface LocalChatDelivery extends Extras {
   id: string; claimId: string; chatId: string; body: string | null;
   reason: "OWNER" | "GREETING" | "REMINDER"; reminder: { note: string; dueAt: string } | null;
   history: readonly LocalChatLine[];
@@ -42,15 +44,19 @@ const MAX_HISTORY_CHARS = 12_000;
 const MAX_POLLS = 256;
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 
+/** A message as the prompts know one. Nobody looks at the pictures of a chat the platform does not answer: one without a description will not get one. */
+const said = (from: LocalChatLine["from"], body: string, { action, images, share }: Extras): Said => ({ companionId: from === "OWNER" ? null : "self", body,
+  action: action ?? null, share: share ?? null, images: (images ?? []).map(({ description }) => ({ path: "", description, tries: 2 })) });
+
 /** The talk before a turn as the Agent gets it: handed over like the message itself, the newest that fits. */
 function recent(history: readonly LocalChatLine[]): LocalChatLine[] {
   const kept: LocalChatLine[] = [];
   let room = MAX_HISTORY_CHARS;
   for (const line of [...history].reverse()) {
-    const text = maskCredentials(spoken(line.text));
+    const text = maskCredentials(toldToAgent(said(line.from, line.text, line)));
     room -= text.length;
     if (room < 0) break;
-    kept.unshift({ ...line, text });
+    kept.unshift({ from: line.from, text, at: line.at });
   }
   return kept;
 }
@@ -58,10 +64,11 @@ function recent(history: readonly LocalChatLine[]): LocalChatLine[] {
 /** The rules that go with a turn. What cannot be read now (the operators' wording, a switch) is as built in: the turn is claimed and must be handed over. */
 async function rulesFor(delivery: LocalChatDelivery, session: AuthenticatedOwnerSession): Promise<string[]> {
   const [texts, noExplicit] = await Promise.all([session.localAgentChat?.promptTexts?.().catch(() => undefined), contentOf(session)?.sexualBlock().catch(() => false)]);
-  const said = delivery.history.map(line => ({ companionId: line.from === "OWNER" ? null : "self", body: line.text, sentAt: line.at }));
+  const before = delivery.history.map(line => ({ companionId: line.from === "OWNER" ? null : "self", body: line.text, sentAt: line.at }));
   const now = new Date();
-  return standingRules({ companion: { companionId: "self" }, noExplicit: noExplicit === true, reach: delivery.body === null ? { kind: "GREETING" } : null,
-    history: delivery.body === null ? said : [...said, { companionId: null, body: delivery.body, sentAt: now.toISOString() }] }, usablePromptTexts(texts), now);
+  const shown = [...delivery.history.map(line => said(line.from, line.text, line)), said("OWNER", delivery.body ?? "", delivery)];
+  return [...agentReadingRules(shown), ...standingRules({ companion: { companionId: "self" }, noExplicit: noExplicit === true, reach: delivery.body === null ? { kind: "GREETING" } : null,
+    history: delivery.body === null ? before : [...before, { companionId: null, body: delivery.body, sentAt: now.toISOString() }] }, usablePromptTexts(texts), now)];
 }
 
 export class PrivateChatPolls {
@@ -71,7 +78,9 @@ export class PrivateChatPolls {
   /**
    * What a reply the content rules stop gives way to, where that is not the usual way out: nothing for a
    * turn of the Companion's own, which nobody waits for (a reminder is then delivered in plain words by
-   * local_agent_reply), and a caring line for an Owner in a crisis. Lost on a restart like the above.
+   * local_agent_reply), and for an Owner in a crisis a caring line, with the help lines after it when the
+   * sign was clear. They get that too when the Agent has no answer, or one that is no answer to send
+   * (as from the platform's models, chat/replies.ts). Lost on a restart like the above.
    */
   readonly #instead = new Map<string, readonly string[]>();
 
@@ -93,21 +102,29 @@ export class PrivateChatPolls {
           // An agent that hung up gets nothing more: a turn claimed for it would be lost for two minutes.
           if (request.gone?.aborted) break;
           const delivery = await port.claim();
+          // What the Agent gets of it, whatever else the database told.
+          const turn = delivery && { id: delivery.id, claimId: delivery.claimId, chatId: delivery.chatId, reason: delivery.reason, reminder: delivery.reminder,
+            history: recent(delivery.history), rules: await rulesFor(delivery, session) };
           // A turn of its own carries no words of the Owner's.
           if (delivery?.body === null) {
             this.#giveWay(delivery.claimId, []);
-            return response(200, { ...delivery, history: recent(delivery.history), rules: await rulesFor(delivery, session) });
+            return response(200, { ...turn, body: null });
           }
           if (delivery) {
             // The Owner's own words to their own Agent: handed over as they were said, keys and passwords
-            // masked. The app's marks for a quoted message or a sticker read as words, like for a model.
-            const body = maskCredentials(spoken(delivery.body));
-            if (asksLong(body)) {
+            // masked. The app's marks for a quoted message or a sticker read as words, like for a model, and
+            // so do a picture, a shared post and a home-room action. (Only the Owner's own words ask for a letter.)
+            const body = maskCredentials(toldToAgent(said("OWNER", delivery.body, delivery)));
+            if (asksLong(maskCredentials(spoken(delivery.body)))) {
               if (this.#long.size >= 1_000) this.#long.clear();
               this.#long.add(delivery.claimId);
             }
-            if (crisisSignal(delivery.body) !== null) this.#giveWay(delivery.claimId, [CARING_WAY_OUT]);
-            return response(200, { ...delivery, body, history: recent(delivery.history), rules: await rulesFor(delivery, session) });
+            const crisis = crisisSignal(delivery.body);
+            if (crisis !== null) {
+              const help = crisis.level === "HIGH" ? promptLines(usablePromptTexts(await port.promptTexts?.().catch(() => undefined)), "CRISIS_HELP").join("\n") : "";
+              this.#giveWay(delivery.claimId, [CARING_WAY_OUT, ...(help === "" ? [] : [help])]);
+            }
+            return response(200, { ...turn, body });
           }
           if (Date.now() < deadline) await delay(Math.min(deadline - Date.now(), 750));
         } while (Date.now() < deadline);
@@ -131,7 +148,8 @@ export class PrivateChatPolls {
       if (messages.some(text => text.length > MAX_BUBBLE_CHARS)) return response(400, { code: "INVALID_REQUEST" });
       const instead = this.#instead.get(claimId) ?? [wayOut(id)];
       if (await stops(contentOf(session), "REPLY", messages.join("\n"), id, instead.length === 0 ? "DROPPED" : "REPLACED", await port.setting?.(id))) messages = [...instead];
-      const accepted = await port.reply(id, claimId, hash, messages, output.blocked);
+      const caring = (output.blocked || messages.length === 0) ? this.#instead.get(claimId) ?? [] : [];
+      const accepted = await port.reply(id, claimId, hash, caring.length > 0 ? caring : messages, output.blocked && caring.length === 0);
       if (accepted) { this.#long.delete(claimId); this.#instead.delete(claimId); }
       return accepted ? response(200, { accepted: true }) : response(409, { code: "CHAT_CLAIM_STALE" });
     }

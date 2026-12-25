@@ -5,7 +5,7 @@ import { ChatCatalog, type CatalogFile } from "../src/chat/models.ts";
 import { PlatformChatModel } from "../src/chat/platform.ts";
 import { PostgresChatAdapter } from "../src/chat/postgres.ts";
 import { diaryPrompt } from "../src/chat/prompt.ts";
-import type { CallModel } from "../src/chat/providers.ts";
+import { ProviderError, type CallModel } from "../src/chat/providers.ts";
 import { ChatReplies, devChatModel, type ChatModel, type DiaryAnswer } from "../src/chat/replies.ts";
 import type { Booking, ChatPort, DiaryJob, DiaryStart, LifeJob, MemoryJob, ReservationDecision } from "../src/chat/port.ts";
 import type { AuthenticatedOwnerSession, MvpHttpRequest, OwnerApiPort } from "../src/http/types.ts";
@@ -115,6 +115,7 @@ it("writes a diary entry only when the database says so, through the model and t
   const failed = (failure: DiaryWriteResult["failure"]) => ({ status: "FAILED", entry: null, nextAt: null, failure });
 
   assert.deepEqual(await write({ text: "x" }, { status: "OFF" }), [{ status: "OFF", entry: null, nextAt: null, failure: null }, []]);
+  assert.deepEqual(await write({ text: "x" }, { status: "LOCAL_AGENT" }), [failed("DISABLED"), []], "the chat is with the Owner's own agent: no platform model is asked");
   assert.deepEqual((await write({ text: "x" }, { status: "NOT_DUE", nextAt: "2026-11-24T00:00:00Z" }))[0].nextAt, "2026-11-24T00:00:00Z");
   assert.deepEqual(await write({ text: " 今天很好。 " }), [{ status: "WRITTEN", entry: { ...entry, body: "今天很好。" }, nextAt: null, failure: null }, ["今天很好。"]]);
   assert.deepEqual(await write(undefined), [failed("UNAVAILABLE"), [null]]);
@@ -164,6 +165,21 @@ it("builds the diary prompt from the persona, the masked chat and own posts", ()
   assert.match(dated.system, /- 写到主人时用「阿澈」这个称呼。/);
   assert.match(dated.user, /^现在是 2026年11月26日 周四 21:00。\n\n上一篇日记之后/);
   assert.match(dated.user, /—— 11月25日 周三 23:40 ——\n【主人】晚安\n—— 11月26日 周四 08:10，隔了 9 小时 ——\n【主人】早/);
+  assert.doesNotMatch(dated.system + dated.user, /图片|上一篇写得|日记的开头|今天是/, "nothing of what is not there");
+  // What a picture shows, how the last entry began, and what today is to them; the other days they keep stay out.
+  const now = new Date("2026-12-25T13:00:00Z");
+  const kept = { today: "2026-12-25", together: "2026-09-17", own: [{ date: "2026-12-25", title: "第一次看海" }, { date: "2025-12-25", title: "领养团子" }, { date: "2026-12-24", title: "搬家" }] };
+  const rich = diaryPrompt(job({ timeZone: "Asia/Shanghai", days: kept, lastEntry: "今天主人带我\n去看了海。", messages: [
+    { companionId: null, body: "[图片]", action: null, sentAt: "2026-12-25T02:00:00Z", images: [{ path: "chat/a.jpg", description: "落日下的沙滩", tries: 1 }] }] }), [], {}, now);
+  assert.match(rich.user, /\n今天是你们在一起的第 100 天，也是主人记下的日子「第一次看海」，也是主人记下的日子「领养团子」的 1 周年。\n/);
+  assert.doesNotMatch(rich.user, /搬家/);
+  assert.match(rich.user, /\n\n你上一篇日记的开头：\n今天主人带我 去看了海。\n\n上一篇日记之后/);
+  assert.match(rich.user, /【主人】（图片：落日下的沙滩）/);
+  assert.match(rich.system, /- 私聊里的（图片：……）是主人发的照片.*\n- 不要和上一篇写得一样/);
+  const saysToday = (days: DiaryJob["days"], at = now) => /今天是.*。/.exec(diaryPrompt(job({ timeZone: "Asia/Shanghai", days }), [], {}, at).user)?.[0];
+  assert.deepEqual([saysToday({ together: "2026-09-18", own: [] }), saysToday(null), saysToday({ together: "2025-12-25", married: "2024-12-25" }), saysToday({ married: "2026-12-25" }),
+    saysToday({ together: "2026-12-25" }), saysToday({ divorced: "2026-12-25" })],
+  [undefined, undefined, "今天是你们在一起 1 周年，也是你们结婚 2 周年。", "今天是主人和你结婚的日子。", "今天是你们在一起的第 1 天。", undefined]);
   const bare = diaryPrompt(job({ messages: [], posts: [], companion: { ...job().companion, identity: null } }));
   assert.doesNotMatch(bare.system, /确认过的你的人设/);
   assert.doesNotMatch(bare.user, /社区/);
@@ -217,6 +233,43 @@ it("writes a diary through a platform model: booked as a diary entry, with the d
   assert.deepEqual(called, ["claude-big"], "no cheap model: the default");
 });
 
+it("writes the diary with less of the talk when the provider will not read all of it", async () => {
+  const catalog = new ChatCatalog({ defaultModel: "m", decisionModel: null, providers: { p: { kind: "openai-compatible", baseUrl: "https://llm.example/v1", apiKeyEnv: "K" } },
+    models: [{ id: "m", name: "M", provider: "p", model: "m", tier: "STANDARD", inputPerMTok: 1, outputPerMTok: 2, enabled: true }] }, { K: "k" });
+  const said = (...bodies: string[]) => job({ messages: bodies.map((body, i) => ({ companionId: null, body, action: null, sentAt: `2026-12-25T0${i}:00:00Z` })) });
+  const write = async (start: DiaryJob, ...unreadable: string[]) => {
+    const { port, finished } = diaryPort(start), steps: (string | undefined)[] = [], told: string[] = [];
+    const reserve = port.diaryReserve;
+    Object.assign(port, { memories: async () => ({ items: [{ body: "主人喜欢雨天", source: "OWNER" }] }),
+      diaryReserve: async (...args: Parameters<ChatPort["diaryReserve"]>) => { steps.push(args[3]); return reserve(...args); } });
+    const call: CallModel = async (_model, { system, user }) => {
+      told.push(system + user);
+      if (unreadable.some(words => (system + user).includes(words))) throw new ProviderError("p", 400, { refused: true });
+      return { text: "今天也好好过了。", inputTokens: 9, outputTokens: 9, refused: false, cutOff: false };
+    };
+    const { status } = await new ChatReplies(new PlatformChatModel(catalog, call)).writeDiary(companion, port);
+    return { status, finished, steps, last: told.at(-1)! };
+  };
+  const all = await write(said("甲", "乙", "丙", "丁"));
+  assert.deepEqual([all.status, all.steps, all.last.includes("没有留下来")], ["WRITTEN", [undefined], false]);
+  const newer = await write(said("甲", "乙", "丙", "丁"), "甲");
+  assert.deepEqual([newer.status, newer.steps, newer.finished], ["WRITTEN", [undefined, "newer"], ["今天也好好过了。"]]);
+  assert.match(newer.last, /【主人】丙\n[^]*【主人】丁\n（这段时间你们还说过别的，没有留下来。不要猜，/);
+  assert.match(newer.last, /主人喜欢雨天/);
+  const older = await write(said("甲", "乙", "丙", "丁"), "丁");
+  assert.deepEqual([older.steps, /【主人】甲[^]*【主人】乙/.test(older.last), /丙|很难受/.test(older.last)], [[undefined, "newer", "older"], true, false]);
+  // Both halves, or something else it is told: from nothing that was said or written, but not as if nothing had been.
+  for (const words of [["甲", "丁"], ["主人喜欢雨天"]]) {
+    const none = await write(said("甲", "我不想活了", "丙", "丁"), ...words);
+    assert.deepEqual([none.status, none.steps], ["WRITTEN", [undefined, "newer", "older", "none"]]);
+    assert.match(none.last, /都没有留下来。[^]*只记得那时主人心里很难受/);
+    assert.doesNotMatch(none.last, /甲|不想活|雨天|还没有消息/);
+  }
+  assert.deepEqual((await write(said("甲"), "甲")).steps, [undefined, "none"], "one message has no halves");
+  const never = await write(said("甲", "乙"), "温柔");
+  assert.deepEqual([never.status, never.finished], ["FAILED", [null]]);
+});
+
 it("writes a day of its own life through a platform model: booked as LIFE within 4000 input tokens, sampled like a reply", async () => {
   const file: CatalogFile = {
     defaultModel: "big", decisionModel: "small",
@@ -261,7 +314,7 @@ it("maps diary payloads in the Postgres adapter", async () => {
   rows = [{ payload: { decision: "RESERVED", transactionId: "tx" } }];
   assert.deepEqual(await adapter.diaryReserve(entryId, "c", { provider: "p", model: "m", pricingVersion: "v", inputTokens: 1, outputTokens: 2, costMinor: 3 }),
     { decision: "RESERVED", transactionId: "tx" });
-  assert.deepEqual(seen.at(-1)![1], [entryId, "c", "p", "m", "v", 1, 2, 3, entryId]);
+  assert.deepEqual(seen.at(-1)![1], [entryId, "c", "p", "m", "v", 1, 2, 3, entryId, ""]);
   rows = [{ payload: { accepted: true, entry } }];
   assert.deepEqual(await adapter.diaryFinish(entryId, "c", "今天很好。"), entry);
   rows = [{ payload: { accepted: false, entry: null } }];

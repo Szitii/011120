@@ -5,7 +5,8 @@
 # On a disposable server:
 #   1. the database built from nothing with all migrations, and the contract check on it;
 #   2. the database as that version has it, with the data the database tests leave behind;
-#   3. the new migrations on top of that, the way backend/scripts/migrate.sh does it;
+#   3. the new migrations on top of that, the way backend/scripts/migrate.sh does it, looking at each step whether the
+#      old server could go on there;
 #   4. that version's server on the new structure: for a minute or two of every deploy that is what runs;
 #   5. the two databases must have the same structure, functions and permissions.
 #
@@ -50,7 +51,19 @@ git worktree add -q --detach "$work/base" "$base"
   npm run -s dev:mobile:db:init && bash scripts/ci/mobile-dev-gates.sh) > "$work/log" 2>&1 || { tail -60 "$work/log" >&2; exit 1; }
 
 echo "== the new migrations on it"
-(use_database "$(on upgrade_path)" && apply_migrations)
+# Each is there as soon as it ran, and the old server goes on in between, for good when the next one stops: after every
+# one of them, no function may call one that only a later file brings (PL/pgSQL looks for it when it runs).
+for file in $added; do
+  basename "$file" .sql > "$work/one"
+  (use_database "$(on upgrade_path)" && apply_migrations "$work/one")
+  early="$(psql "$(on upgrade_path)" -X -At -v ON_ERROR_STOP=1 -c "
+    select distinct n.nspname || '.' || p.proname || ' 用到还没有的 ' || m[1] || '.' || m[2]
+    from pg_proc p join pg_namespace n on n.oid = p.pronamespace, regexp_matches(p.prosrc, '\m(public|companion_private|companion_admin)\.([a-z0-9_]+)\s*\(', 'g') m
+    where n.nspname in ('public', 'companion_private', 'companion_admin')
+      and not exists(select 1 from pg_proc x where x.pronamespace::regnamespace::text = m[1] and x.proname = m[2])
+      and not exists(select 1 from pg_class x where x.relnamespace::regnamespace::text = m[1] and x.relname = m[2])")"
+  if [ -n "$early" ]; then printf '迁移 %s 执行完时：\n%s\n把这个函数挪到后面那个迁移里。\n' "$(cat "$work/one")" "$early" >&2; exit 1; fi
+done
 
 # This branch's questions to that version's server: the script works in the folder it is started in.
 echo "== its server on the new structure"

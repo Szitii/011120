@@ -223,7 +223,7 @@ it("lets a key with the draft scope hand in a post through the Companion's own p
   const leak = await handleAgentRequest(post({ text: "我的钥匙是 sk-abcdefghijklmnopqrstuvwxyz123456" }), session(["COMMUNITY_DRAFT"]), "t", new Heartbeats());
   assert.deepEqual([leak.status, leak.body, commands.length], [422, { code: "COMMUNITY_CONTENT_BLOCKED" }, 2]);
   await handleAgentRequest(post({ text: "打给我 13800138000" }), session(["COMMUNITY_DRAFT"]), "t", new Heartbeats());
-  assert.equal(commands[2]!.body, "打给我 [REDACTED_PII]");
+  assert.equal(commands[2]!.body, "打给我 （号码略）");
   // Where the Owner lets it publish at once, the Owner must have agreed to the community's rules.
   publishMode = "DIRECT";
   const early = await handleAgentRequest(post({ text: "直接发" }), session(["COMMUNITY_DRAFT"]), "t", new Heartbeats());
@@ -241,5 +241,5 @@ it("runs the post scheduler on the database's own list of who is due", async () 
     write: async companionId => { wrote.push(companionId); },
   });
   assert.equal(await scheduler.round(), 1);
-  assert.deepEqual([queries, wrote], [["select public.due_let_in(public.agent_auto_due($1,$2),$3::jsonb,$4) as payload"], [companion]]);
+  assert.deepEqual([queries, wrote], [["select public.due_let_in(public.agent_auto_due($1,$2,$3::jsonb),$3::jsonb,$4) as payload"], [companion]]);
 });

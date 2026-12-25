@@ -75,6 +75,12 @@ it("makes a key once, for its owner only, and encrypts with it what openssl by h
   assert.ok(!existsSync(`${key}.part`));
 });
 
+it("tells a backup of the last two days from an older one by its name", { skip }, () => {
+  const named = (hoursAgo: number) => `data-${new Date(Date.now() - hoursAgo * 3_600_000).toISOString().replace(/[-:]|\.\d+/g, "")}-daily.dump.enc`;
+  const recent = (hoursAgo: number) => sh(`backup_is_recent '/some where/${named(hoursAgo)}'`).status === 0;
+  assert.deepEqual([0, 24, 47, 49, 24 * 14].map(recent), [true, true, true, false, false]);
+});
+
 it("counts the rows of each table, whatever is written in them", { skip }, () => {
   const sql = "SET x;\nCOPY public.a (id, body) FROM stdin;\n1\tCOPY public.b (x) FROM stdin;\n2\tselect\n\\.\n\nCOPY public.c (id) FROM stdin;\n\\.\nSELECT 1;\n";
   assert.equal(sh("count_rows", sql).out, "public.a\t2\npublic.c\t0\n");

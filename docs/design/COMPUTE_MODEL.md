@@ -76,7 +76,7 @@ stateDiagram-v2
     Released --> [*]
 ```
 
-The API atomically checks the activity budget and creates a maximum-cost reservation. The provider adapter records an attempt before external I/O. On completion it appends actual usage and releases the difference. Input the provider reports as served from its cache is settled at the model's cached price where the catalog has one (`cachedInputPerMTok`); the reservation never counts on it. If the provider omits usage, a versioned tokenizer/pricing estimate is recorded as such and may later be reconciled. Timeout does not mean zero cost.
+The API atomically checks the activity budget and creates a maximum-cost reservation. The provider adapter records an attempt before external I/O. On completion it appends actual usage and releases the difference. Input the provider reports as served from its cache is settled at the model's cached price where the catalog has one (`cachedInputPerMTok`); the reservation never counts on it. The settlement entry keeps how many tokens that was (`cached_input_tokens`; null where the provider did not say). If the provider omits usage, a versioned tokenizer/pricing estimate is recorded as such and may later be reconciled. Timeout does not mean zero cost.
 
 The PostgreSQL persistence boundary implements reservation as one private service-role command. It serializes the Owner-scoped idempotency key, locks the active Owner/Companion budget, validates the immutable reason registry and hard ceilings, then writes the attribution envelope and first ledger fact in the same transaction. Identical replay returns the original decision; request substitution fails. A rejected reservation appends `REJECTION` but does not change budget counters.
 

@@ -94,8 +94,8 @@ export interface CatalogFile {
   readonly models: readonly CatalogModel[];
 }
 
-/** Bump when prices change, so ledger rows say which prices they were charged at. (2: cached input at its own price.) */
-export const PRICING_VERSION = "chat-pricing/2";
+/** Bump when prices change, so ledger rows say which prices they were charged at. (2: cached input at its own price. 3: for V4 Pro too.) */
+export const PRICING_VERSION = "chat-pricing/3";
 const DEFAULT_FILE = fileURLToPath(new URL("../../config/chat-models.json", import.meta.url));
 const ID = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,119}$/;
 /** A key's name: an environment variable name, and what the database keeps a console key under (migration 0088 checks the same). */

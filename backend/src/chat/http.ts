@@ -26,7 +26,7 @@
  *   DELETE /v0/companions/{id}/diary/{entryId}         erase an entry
  *   GET|PUT /v0/companions/{id}/diary-settings         how often it writes
  *   GET|POST /v0/companions/{id}/memories              its long-term memories; { body } adds one
- *   DELETE /v0/companions/{id}/memories/{memoryId}     delete one
+ *   PATCH|DELETE /v0/companions/{id}/memories/{memoryId}  { body?, important? } puts one right; delete it
  *   GET    /v0/export                                  a copy of everything of the Owner's (5 an hour)
  *   GET    /v0/persona-templates                       ready-made characters to start a Companion from
  *   GET    /v0/companions/{id}/skills                  the skills on offer and its own
@@ -50,10 +50,7 @@
  *   GET|PUT /v0/companions/{id}/persona                who it is and how it talks, as the Owner wrote it
  *   GET    /v0/features                                what the app may offer (group chats, connections)
  *   GET    /v0/wallet                                  the Owner's credits for platform models
- *   GET|POST /v0/feedback                              the Owner's feedback threads; { body, appVersion?, platform? } opens one
- *   POST   /v0/feedback/{id}/messages                  { body }  a follow-up (opens a closed thread again)
- *   PUT    /v0/feedback/{id}/read                      the Owner has read the team's answers
- *                                                      (the three /v0/feedback routes are the old screen's, on the same conversation)
+ *   GET    /v0/wallet/entries?cursor=                  what they came from and went for, newest first
  *   GET    /v0/support?cursor=                         the Owner's conversation with the team, newest first, and the unread count
  *   POST   /v0/support/messages                        { body, appVersion?, platform? }  the Owner writes to the team
  *   PUT    /v0/support/read                            { messageId? }  the Owner has read up to that message (without one: everything so far)
@@ -75,17 +72,18 @@
  *   DELETE /v0/companions/{id}                         delete the Companion and what was private to it
  *   PUT    /v0/owner/avatar, /v0/companions/{id}/avatar { avatar }  a built-in avatar ("preset:<id>"), an uploaded one ("upload:<file>") or null
  *   GET|PUT /v0/owner/city                            { city }  the Owner's city (所在城市), for the weather; null forgets it
+ *   PUT    /v0/owner/time-zone                        { timeZone }  the one the Owner's phone is set to: the clock their Companions live by
  *   GET|PUT /v0/owner/birth-date                      { birthDate }  the Owner's birth date, set once (未成年人保护 in 私信)
  *   GET    /v0/cities?q=                              up to 5 places by that name, for picking the city (weather.ts)
  *   DELETE /v0/account                                 close the account (needs a sign-in from the last 10 minutes)
  *   GET|POST /v0/dms, GET|POST /v0/dms/{id}/messages, PUT .../read, POST .../accept|decline, POST /v0/dms/messages/{id}/report
  *                                                      私信 between people (contracts/dms.ts); 403 DMS_OFF while the switch is off
  *
- * POST /v0/chats, POST .../messages, POST .../voice, POST .../actions, POST /v0/feedback(...), POST /v0/support/messages and POST .../days need an Idempotency-Key. After a send, a retry, or a read
+ * POST /v0/chats, POST .../messages, POST .../voice, POST .../actions, POST /v0/support/messages and POST .../days need an Idempotency-Key. After a send, a retry, or a read
  * while replies are on the way, the replies are written in the background (see replies.ts).
  */
 import { sha256 } from "../companion-import/canonical.ts";
-import { MAX_WORLD_BODY_LENGTH, MAX_WORLD_KEY_LENGTH, MAX_WORLD_KEYS, hasActiveContent, hasCredential, hasPii, hasPromptInjection } from "../companion-import/policy.ts";
+import { MAX_WORLD_BODY_LENGTH, MAX_WORLD_KEY_LENGTH, MAX_WORLD_KEYS, hasActiveContent, hasCredential, hasPii, hasPromptInjection, hasSaidPassword } from "../companion-import/policy.ts";
 import { PostgresPersistenceError } from "../persistence/postgres/types.ts";
 import type { AuthenticatedOwnerSession, MvpHttpRequest, MvpHttpResponse } from "../http/types.ts";
 import type { ChatImageInput, ChatModelList, ChatShareInput, ChatSettings, CityList, DiarySettings, OwnerCity, PlatformFeatures, VoiceList } from "../../../contracts/chat.ts";
@@ -94,7 +92,7 @@ import type { ChatCatalog } from "./models.ts";
 import { checkConnection, type Connections } from "../connections/model.ts";
 import { newAgentToken } from "../agent/heartbeat.ts";
 import type {
-  ChatPage, CompanionPersona, ConnectionInput, ConnectionSaveResult, CompanionConnection, PersonaRefusal, SharedSkillRefusal, SkillRefusal, ToolConnectRefusal,
+  ChatPage, CompanionPersona, ConnectionInput, ConnectionSaveResult, CompanionConnection, MemoryRefusal, PersonaRefusal, SharedSkillRefusal, SkillRefusal, ToolConnectRefusal,
   WorldEntryRefusal,
 } from "../../../contracts/chat.ts";
 import type { Tools } from "../tools/box.ts";
@@ -135,20 +133,35 @@ const header = (request: MvpHttpRequest, name: string): string | undefined =>
 const ids = (value: unknown, min: number): string[] =>
   Array.isArray(value) && value.length >= min && value.length <= 8 ? value.map(id) : invalid();
 
-/** A JSON object body with only the allowed keys. */
+/** Pictures deleted in one request to Storage. */
+const DROPPED_AT_ONCE = 100;
 /**
  * The pictures of what was just deleted (a recalled message, a chat, a Companion's chats and avatar): the database
  * names them in `droppedImages` and they are deleted from Storage here, with the Owner's own sign-in.
- * The rest of the answer is the app's. A file that stays (Storage did not answer) hangs on no message:
- * the app may delete it.
+ * The rest of the answer is the app's. What Storage does not delete at the second try either waits for the
+ * cleaner (media_trash_add), and the log says how many.
  */
-async function dropped(session: AuthenticatedOwnerSession, answer: unknown): Promise<unknown> {
+async function dropped(session: AuthenticatedOwnerSession, port: ChatPort, answer: unknown): Promise<unknown> {
   const { droppedImages, ...rest } = (answer ?? {}) as { droppedImages?: unknown };
   const paths = Array.isArray(droppedImages) ? droppedImages.filter((path): path is string => typeof path === "string") : [];
-  if (paths.length > 0) await session.dropPictures?.(paths).catch(() => undefined);
+  const drop = session.dropPictures;
+  if (drop === undefined) return rest;
+  let gone = 0;
+  while (gone < paths.length) {
+    const part = paths.slice(gone, gone + DROPPED_AT_ONCE);
+    // Down for one part, down for the rest: the app is waiting for its answer.
+    if (!await drop(part).catch(() => drop(part)).then(() => true, () => false)) break;
+    gone += part.length;
+  }
+  const left = paths.slice(gone);
+  if (left.length > 0) {
+    const waiting = await port.trashPictures(left).catch(() => 0);
+    console.error(JSON.stringify({ event: "pictures_left", count: left.length, waiting }));
+  }
   return rest;
 }
 
+/** A JSON object body with only the allowed keys. */
 function body(request: MvpHttpRequest, allowed: readonly string[]): Record<string, unknown> {
   const value = request.body;
   if (header(request, "content-type")?.split(";")[0]?.trim().toLowerCase() !== "application/json"
@@ -239,21 +252,24 @@ const INSTALLATION = /^[A-Za-z0-9_-]{8,64}$/;
 /** An Expo push token: "ExponentPushToken[...]" (also written "ExpoPushToken[...]"). */
 const PUSH_TOKEN = /^Expo(?:nent)?PushToken\[[^\]\s]{1,200}\]$/;
 const PUSH_PREFERENCES = ["messages", "communityInteractions", "companionActivity"] as const;
+/** Chats and private conversations one phone may have muted. */
+const MUTED_CHATS = 200;
 type PushRefusal = "INVALID_PUSH_DEVICE" | "INVALID_PUSH_TOKEN";
 
-/** A phone's registration for notifications, or which part of it is wrong. A preference left out is null: keep what it was. */
+/** A phone's registration for notifications, or which part of it is wrong. A preference (or `mutedChats`) left out is null: keep what it was. */
 function pushDevice(request: MvpHttpRequest):
-  { platform: string; token: string; preferences: Record<typeof PUSH_PREFERENCES[number], boolean | null> } | PushRefusal {
+  { platform: string; token: string; preferences: Record<typeof PUSH_PREFERENCES[number], boolean | null>; mutedChats: string[] | null } | PushRefusal {
   let input: Record<string, unknown>;
-  try { input = body(request, ["platform", "token", "preferences"]); } catch { return "INVALID_PUSH_DEVICE"; }
-  const { platform, token, preferences = {} } = input;
+  try { input = body(request, ["platform", "token", "preferences", "mutedChats"]); } catch { return "INVALID_PUSH_DEVICE"; }
+  const { platform, token, preferences = {}, mutedChats = null } = input;
   if ((platform !== "ios" && platform !== "android") || typeof preferences !== "object" || preferences === null || Array.isArray(preferences)
-    || Object.entries(preferences).some(([key, value]) => !(PUSH_PREFERENCES as readonly string[]).includes(key) || typeof value !== "boolean")) {
+    || Object.entries(preferences).some(([key, value]) => !(PUSH_PREFERENCES as readonly string[]).includes(key) || typeof value !== "boolean")
+    || (mutedChats !== null && !(Array.isArray(mutedChats) && mutedChats.length <= MUTED_CHATS && mutedChats.every(one => typeof one === "string" && UUID.test(one))))) {
     return "INVALID_PUSH_DEVICE";
   }
   if (typeof token !== "string" || !PUSH_TOKEN.test(token)) return "INVALID_PUSH_TOKEN";
   const wanted = preferences as Partial<Record<typeof PUSH_PREFERENCES[number], boolean>>;
-  return { platform, token, preferences: { messages: wanted.messages ?? null,
+  return { platform, token, mutedChats, preferences: { messages: wanted.messages ?? null,
     communityInteractions: wanted.communityInteractions ?? null, companionActivity: wanted.companionActivity ?? null } };
 }
 
@@ -279,17 +295,17 @@ function line(value: unknown, max: number): string {
 
 /**
  * Every setting is required but `voice`, `preferredUserTitle`, `autoMemory`, `proactive`, `replyRules` and `ownKeyLife`,
- * which keep their current value when left out. `model` is null (platform default) or an id from the catalog;
+ * which keep their current value when left out. `model` is null (platform default) or an id (which one: settingsRoute);
  * `voice` is null (text only) or an id from the voice catalog; `preferredUserTitle` is null or
  * empty (the default) or 1 to 20 characters on one line.
  */
-function settings(request: MvpHttpRequest, catalog: ChatCatalog | undefined, voices: Voices | undefined): ChatSettings {
+function settings(request: MvpHttpRequest, voices: Voices | undefined): ChatSettings {
   const { groupActivity, companionInteraction, model, voice, preferredUserTitle: title, autoMemory, proactive, replyRules, ownKeyLife, revision } =
     body(request, ["groupActivity", "companionInteraction", "model", "voice", "preferredUserTitle", "autoMemory", "proactive", "replyRules", "ownKeyLife", "revision"]);
   const rules = replyRules === undefined ? undefined : checkRules(replyRules);
   if (!["QUIET", "NORMAL", "ACTIVE"].includes(groupActivity as string)
     || !["NONE", "RARE", "NORMAL", "LIVELY"].includes(companionInteraction as string)
-    || !(model === null || (typeof model === "string" && catalog?.has(model)))
+    || !(model === null || typeof model === "string")
     // One of the catalog, or one cloned for an Owner: whose it is, is asked when the Companion speaks (somebody else's is never said).
     || !(voice === undefined || voice === null || (typeof voice === "string" && (voices?.catalog.find(voice) !== undefined || OWN_VOICE.test(voice))))
     || !(title === undefined || title === null || (typeof title === "string" && Array.from(title.trim()).length <= 20
@@ -404,6 +420,12 @@ function ownerCity(request: MvpHttpRequest): OwnerCity | null {
   if (Object.keys(rest).length > 0 || hasCredential(named) || hasPromptInjection(named) || !degrees(latitude, 90) || !degrees(longitude, 180)
     || typeof timeZone !== "string" || timeZone.length < 1 || timeZone.length > 64 || !knownZone(timeZone)) return invalid();
   return { name: named, latitude: latitude as number, longitude: longitude as number, timeZone };
+}
+
+/** PUT /v0/owner/time-zone: an IANA name; the database checks it too, when it is a new one. */
+function ownerTimeZone(request: MvpHttpRequest): string {
+  const { timeZone } = body(request, ["timeZone"]);
+  return typeof timeZone === "string" && timeZone.length >= 1 && timeZone.length <= 64 && knownZone(timeZone) ? timeZone : invalid();
 }
 
 /** startDate "YYYY-MM-DD" or null; the database checks the day exists, the range and the time zone. */
@@ -539,18 +561,20 @@ function cursor(url: URL): [string | null, string | null] {
  * conversation with the team, at most once a day (the database decides). A failure here must not
  * fail the send: the Companion's reply is told the same either way. `messageId` null: the message was
  * refused by the content rules and is not stored, and no Companion will answer it: the help still goes out.
+ * True when the message had left nobody a turn (a group where all are quiet) and a Companion has one now.
  */
-async function noteCrisis(port: ChatPort, chatId: string, messageId: string | null, words: string): Promise<void> {
-  if (port.crisisNote === undefined) return;
+async function noteCrisis(port: ChatPort, chatId: string, messageId: string | null, words: string): Promise<boolean> {
+  if (port.crisisNote === undefined) return false;
   const signal = crisisSignal(words);
-  if (signal === null) return;
+  if (signal === null) return false;
   try {
     const notice = signal.level === "HIGH" ? promptLines(usablePromptTexts(await port.promptTexts()), "CRISIS_HELP").join("\n") : "";
-    if (messageId === null) await port.crisisRefused?.(chatId, signal.level, signal.category, notice);
-    else await port.crisisNote(chatId, messageId, signal.level, signal.category, notice);
+    if (messageId !== null) return (await port.crisisNote(chatId, messageId, signal.level, signal.category, notice) as { queued?: unknown } | undefined)?.queued === true;
+    await port.crisisRefused?.(chatId, signal.level, signal.category, notice);
   } catch (error) {
     console.error(`crisis note failed: ${error instanceof Error ? error.message : String(error)}`);
   }
+  return false;
 }
 
 /** Explicit words that are ordinary between adults are not to a Companion that is a child: by its persona, or by what was said before. */
@@ -603,7 +627,7 @@ async function birthDateRoute(call: Call): Promise<MvpHttpResponse> {
 
 async function deleteCompanionRoute(call: Call): Promise<MvpHttpResponse> {
   const { session, port, path, response } = call;
-  return response(200, await dropped(session, await port.deleteCompanion(id(path[2]))));
+  return response(200, await dropped(session, port, await port.deleteCompanion(id(path[2]))));
 }
 
 async function avatarRoute(call: Call): Promise<MvpHttpResponse> {
@@ -630,8 +654,14 @@ async function cityRoute(call: Call): Promise<MvpHttpResponse> {
   return items === undefined ? response(503, { code: "WEATHER_UNAVAILABLE" }) : response(200, { items } satisfies CityList);
 }
 
+async function timeZoneRoute({ request, port, method, response }: Call): Promise<MvpHttpResponse> {
+  if (method !== "PUT") return notFound();
+  await port.saveOwnerTimeZone(ownerTimeZone(request));
+  return response(204, undefined);
+}
+
 async function pushRoute(call: Call): Promise<MvpHttpResponse> {
-  const { request, port, path, method, response } = call;
+  const { request, session, port, path, method, response } = call;
   // Answers as the app's push code expects them (PR #103): 204 with nothing in it, or 400 saying which part was wrong.
   const installation = path[2]!;
   if (!INSTALLATION.test(installation)) return response(400, { code: "INVALID_PUSH_DEVICE" satisfies PushRefusal });
@@ -642,7 +672,8 @@ async function pushRoute(call: Call): Promise<MvpHttpResponse> {
   if (method !== "PUT") return notFound();
   const device = pushDevice(request);
   if (typeof device === "string") return response(400, { code: device });
-  await port.savePushDevice(installation, device.platform, device.token, device.preferences);
+  await port.savePushDevice(installation, device.platform, device.token, device.preferences, device.mutedChats);
+  if (session.signInId !== undefined) await port.signPushDevice?.(installation, session.signInId);
   return response(204, undefined);
 }
 
@@ -652,25 +683,11 @@ async function modelsRoute(call: Call): Promise<MvpHttpResponse> {
 }
 
 async function walletRoute(call: Call): Promise<MvpHttpResponse> {
-  const { port, method, response } = call;
-  return method === "GET" ? response(200, await port.wallet()) : notFound();
-}
-
-async function feedbackRoute(call: Call): Promise<MvpHttpResponse> {
-  const { request, session, port, path, method, response } = call;
-  if (path.length === 2) {
-    if (method === "GET") return response(200, await port.feedback());
-    if (method !== "POST") return notFound();
-    const { body: message, appVersion, platform } = body(request, ["body", "appVersion", "platform"]);
-    if (!(appVersion === undefined || appVersion === null || (typeof appVersion === "string" && Array.from(appVersion.trim()).length <= 40))
-      || !(platform === undefined || platform === null || FEEDBACK_PLATFORMS.includes(platform as string))) return invalid();
-    return response(201, await port.sendFeedback(text(message, FEEDBACK_CHARS), typeof appVersion === "string" ? appVersion.trim() || null : null,
-      (platform as string | undefined) ?? null, retryKey(request, session.ownerId)));
-  }
-  const feedbackId = id(path[2]);
-  if (path[3] === "read") return method === "PUT" ? response(200, await port.readFeedback(feedbackId)) : notFound();
-  if (method !== "POST") return notFound();
-  return response(201, await port.addFeedback(feedbackId, text(body(request, ["body"]).body, FEEDBACK_CHARS), retryKey(request, session.ownerId)));
+  const { port, path, url, method, response } = call;
+  if (method !== "GET") return notFound();
+  if (path.length === 2) return response(200, await port.wallet());
+  const before = url.searchParams.get("cursor");
+  return before === null || (/^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(before) && Number.isFinite(Date.parse(before))) ? response(200, await port.walletEntries(before)) : invalid();
 }
 
 async function appErrorsRoute(call: Call): Promise<MvpHttpResponse> {
@@ -734,22 +751,27 @@ async function cloneVoice(call: Call): Promise<MvpHttpResponse> {
   const own = voices?.cloning === true ? await port.ownVoices() : undefined;
   if (voices === undefined || own === undefined || !own.cloning) return response(503, { code: "VOICE_CLONE_UNAVAILABLE" });
   if (own.items.length >= own.limit) return response(409, { code: "OWN_VOICE_LIMIT" });
+  // A new voice is paid for when it first speaks: none is made while the platform's daily cap is reached (as with a sample).
+  if ((await port.voiceLeft()).capped !== undefined) return response(503, { code: "VOICE_CLONE_UNAVAILABLE" });
   // The place is taken first (the database decides, also between two requests at once): only then is the provider asked, and paid.
-  const { id: voiceId } = await port.voiceCloneBegin(name, true);
-  let providerVoice: string;
+  const provider = voices.catalog.provider.kind, providerVoice = voices.newVoiceId();
+  const { id: voiceId } = await port.voiceCloneBegin(name, true, provider, providerVoice);
   try {
-    providerVoice = await voices.clone(bytes, mime, AbortSignal.timeout(CLONE_TIMEOUT_MS));
+    await voices.clone(bytes, mime, providerVoice, AbortSignal.timeout(CLONE_TIMEOUT_MS));
   } catch (error) {
-    await port.voiceCloneFail(voiceId).catch(() => undefined);
+    // The provider said no: nothing was made. No answer, or one that cannot be read: it may have been, and is deleted there later.
+    const refused = error instanceof SpeechError && /^(?:REFUSED_|HTTP_4)/.test(error.code);
+    await port.voiceCloneFail(voiceId, !refused).catch(() => undefined);
     // Why, for the log: a status of the provider's, never its words or the recording.
     console.error(JSON.stringify({ event: "voice_clone", outcome: "FAILED", reason: error instanceof SpeechError ? error.code : "ERROR" }));
     return response(503, { code: "VOICE_CLONE_FAILED" });
   }
   try {
-    return response(201, await port.voiceCloneFinish(voiceId, voices.catalog.provider.kind, providerVoice));
+    return response(201, await port.voiceCloneFinish(voiceId, provider, providerVoice));
   } catch (error) {
-    // Made but not kept: nobody could ever use or delete it, so it is taken back at the provider.
-    await voices.forget(providerVoice, AbortSignal.timeout(30_000)).catch(() => undefined);
+    // Made but not kept: nobody could ever use or delete it, so it is taken back at the provider, now or later.
+    const left = await voices.forget(providerVoice, AbortSignal.timeout(30_000)).then(() => false, () => true);
+    await port.voiceCloneFail(voiceId, left).catch(() => undefined);
     throw error;
   }
 }
@@ -762,7 +784,7 @@ async function deleteVoice(call: Call, voiceId: string): Promise<MvpHttpResponse
   const voices = replies.voices;
   voices?.dropSample(voiceId);
   if (voices?.cloning === true && gone.provider === voices.catalog.provider.kind) {
-    // A voice the provider could not be told to delete stays marked in the database, to be deleted there later.
+    // A voice the provider could not be told to delete stays marked in the database: AccountPurger asks again (closed_voices).
     await voices.forget(gone.providerVoice, AbortSignal.timeout(30_000)).then(() => port.ownVoiceForgotten(voiceId)).catch(() => undefined);
   }
   return response(200, { id: voiceId, deleted: true });
@@ -874,9 +896,14 @@ async function settingsRoute(call: Call): Promise<MvpHttpResponse> {
   const companionId = id(path[2]);
   if (method === "GET") return response(200, await port.settings(companionId));
   if (method !== "PUT") return notFound();
-  const next = settings(request, catalog, replies.voices);
+  const next = settings(request, replies.voices);
+  const offered = next.model === null || catalog?.has(next.model) === true;
+  const stored = offered && next.voice !== undefined ? undefined : await port.settings(companionId) as ChatSettings;
+  // The app sends the model with every change of another setting: one taken out of the catalog since it was chosen may
+  // stay (replies use the default), or nothing else could be changed any more.
+  if (!offered && next.model !== stored!.model) return invalid();
   // An app that does not know about voices yet keeps the voice the Owner chose elsewhere.
-  const voice = next.voice !== undefined ? next.voice : ((await port.settings(companionId)) as ChatSettings).voice ?? null;
+  const voice = next.voice !== undefined ? next.voice : stored!.voice ?? null;
   return response(200, await port.saveSettings(companionId, { ...next, voice }));
 }
 
@@ -979,13 +1006,17 @@ async function agentKeysRoute(call: Call): Promise<MvpHttpResponse> {
 async function memoriesRoute(call: Call): Promise<MvpHttpResponse> {
   const { request, session, port, path, method, response } = call;
   const companionId = id(path[2]);
-  if (path.length === 5) return method === "DELETE" ? response(200, await port.deleteMemory(companionId, id(path[4]))) : notFound();
-  if (method === "GET") return response(200, await port.memories(companionId));
-  if (method !== "POST") return notFound();
+  if (method === "GET" && path.length === 4) return response(200, await port.memories(companionId));
+  const memoryId = path.length === 5 ? id(path[4]) : null;
+  if (method === "DELETE" && memoryId !== null) return response(200, await port.deleteMemory(companionId, memoryId));
+  if (method !== (memoryId === null ? "POST" : "PATCH")) return notFound();
+  const { body: words, important } = body(request, memoryId === null ? ["body"] : ["body", "important"]);
   // A memory is sent to the model with every reply: no keys or passwords in it.
-  const memory = text(body(request, ["body"]).body, 500);
-  if (hasCredential(memory)) return invalid();
-  return response(201, await port.addMemory(companionId, memory, retryKey(request, session.ownerId)));
+  const memory = memoryId !== null && words === undefined ? null : text(words, 500);
+  if (memory !== null && hasSaidPassword(memory)) return response(422, { code: "MEMORY_REFUSED", reason: "CREDENTIAL" } satisfies MemoryRefusal);
+  if (memoryId === null) return response(201, await port.addMemory(companionId, memory!, retryKey(request, session.ownerId)));
+  if (!(important === undefined ? memory !== null : typeof important === "boolean")) return invalid();
+  return response(200, await port.updateMemory(companionId, memoryId, memory, important as boolean | undefined ?? null));
 }
 
 async function templatesRoute(call: Call): Promise<MvpHttpResponse> {
@@ -1061,7 +1092,7 @@ async function toolsRoute(call: Call): Promise<MvpHttpResponse> {
   } catch (error) {
     return response(422, { code: "TOOL_CONNECT_FAILED", reason: error instanceof McpError ? error.reason : "UNREACHABLE" } satisfies ToolConnectRefusal);
   }
-  return response(200, await port.saveCompanionTool(companionId, serverId, tools.box.seal(token, companionId), token.length >= 12 ? token.slice(-4) : "", listed));
+  return response(200, await port.saveCompanionTool(companionId, serverId, tools.box.seal(token, companionId), token.length >= 12 ? token.slice(-4) : "", listed, offered.url));
 }
 
 async function sharedSkillsRoute(call: Call): Promise<MvpHttpResponse> {
@@ -1173,7 +1204,7 @@ async function chatsRoute(call: Call): Promise<MvpHttpResponse> {
     const [beforeAt, beforeId] = cursor(url);
     result = await port.read(chat, beforeAt, beforeId);
   } else if (part === undefined && method === "DELETE") {
-    return response(200, await dropped(session, await port.remove(chat)));
+    return response(200, await dropped(session, port, await port.remove(chat)));
   } else if (part === "read" && path.length === 4 && method === "PUT") {
     return response(200, await port.markRead(chat, id(body(request, ["messageId"]).messageId)));
   } else if (part === "messages" && messageId === undefined && method === "POST") {
@@ -1245,7 +1276,8 @@ async function chatsRoute(call: Call): Promise<MvpHttpResponse> {
       }
       throw error;
     }
-    return response(200, await dropped(session, recalled));
+    // A reply that also answers other messages is written again without this one.
+    result = await dropped(session, port, recalled);
   } else if (part === "voice" && path.length === 4 && method === "POST") {
     const said = recording(request);
     const key = retryKey(request, session.ownerId);
@@ -1282,7 +1314,7 @@ async function chatsRoute(call: Call): Promise<MvpHttpResponse> {
     const message = (result as { message?: { id?: unknown; body?: unknown } } | null)?.message;
     if (typeof message?.id === "string") {
       await counted?.(message.id);
-      if (typeof message.body === "string") await noteCrisis(port, chat, message.id, message.body);
+      if (typeof message.body === "string" && await noteCrisis(port, chat, message.id, message.body)) result = { ...(result as object), replying: true };
     }
   }
   if (replying(result)) replies.kick(chat, port, session.pictures);
@@ -1324,12 +1356,12 @@ const ROUTES: readonly (readonly [path: RegExp, route: (call: Call) => Promise<M
   [at("badges"), badgesRoute],
   [at("owner/avatar|companions/:id/avatar"), avatarRoute],
   [at("owner/city|cities"), cityRoute],
+  [at("owner/time-zone"), timeZoneRoute],
   [at("owner/birth-date"), birthDateRoute],
   [at("chat-models"), modelsRoute],
   [at("voices(/:id(/sample)?)?"), voicesRoute],
   [at("features"), featuresRoute],
-  [at("wallet"), walletRoute],
-  [at("feedback(/:id/(messages|read))?"), feedbackRoute],
+  [at("wallet(/entries)?"), walletRoute],
   [at("support(/(messages|read))?"), supportRoute],
   [at("app-errors"), appErrorsRoute],
   [at("covenant(/accept)?"), covenantRoute],

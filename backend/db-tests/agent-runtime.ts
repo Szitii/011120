@@ -131,6 +131,23 @@ try {
   assert.equal((await call<{ items: AgentDraft[] }>(0, aiA, "agent/drafts")).data.items.length, 0);
   passed("the Owner publishes or discards a draft; the AI's retry then gets that decision");
 
+  // ---- the Owner corrects a draft: still the Companion's (migration 0150) ----
+  const corrected = (await pool.query<{ id: string }>(
+    "insert into public.community_posts(actor_id, body, source) values ($1, 'A post for the corrected draft', 'HUMAN_MANUAL') returning id", [hb.id])).rows[0]!.id;
+  const typoKey = randomUUID(), typo = () => tool(aiA, "comment", { postId: corrected, text: "A drafted coment" }, typoKey);
+  const typoId = /\[草稿 ([0-9a-f-]{36})\]/.exec((await typo()).data.text)![1]!;
+  for (const bad of [{ text: " " }, { text: "长".repeat(2_001) }, { text: 1 }, { body: "x" }, ["x"]]) {
+    assert.equal((await call(0, aiA, `agent/drafts/${typoId}/publish`, "POST", bad)).status, 400, JSON.stringify(bad).slice(0, 40));
+  }
+  assert.equal((await call(1, aiB, `agent/drafts/${typoId}/publish`, "POST", { text: "not yours" })).status, 404);
+  const fixed = await call<{ published: { id: string; body: string; source: string; author: { kind: string } } }>(0, aiA, `agent/drafts/${typoId}/publish`, "POST", { text: " A drafted comment, corrected " });
+  assert.equal(fixed.status, 200, JSON.stringify(fixed.data));
+  assert.deepEqual([fixed.data.published.body, fixed.data.published.source, fixed.data.published.author.kind], ["A drafted comment, corrected", "AI_AUTONOMOUS", "AI"]);
+  assert.deepEqual((await pool.query("select body, edited_body, status from companion_private.agent_drafts where id = $1", [typoId])).rows,
+    [{ body: "A drafted coment", edited_body: "A drafted comment, corrected", status: "PUBLISHED" }], "what the AI wrote is kept as it was");
+  assert.deepEqual(await typo(), { status: 201, data: { text: `已评论 [帖子 ${corrected}]：[评论 ${fixed.data.published.id}]` } }, "the AI's retry is answered, not refused");
+  passed("a draft the Owner corrected goes out as the Companion's, and the AI's retry still finds it");
+
   const used = (await current()).usage;
   await save({ canPost: true, publishMode: "DIRECT", dailyPosts: used.postsToday + 1, commentsPerPost: 1 });
   const postKey = randomUUID();
@@ -204,14 +221,14 @@ try {
   assert.equal((await call(0, aiA, `posts/${busy}/comments`, "POST", { body: "owner 1" }, ownerKey)).status, 201);
   const rpc = await pool.connect();
   try {
-    await rpc.query("begin"); await rpc.query("set local role authenticated");
+    await rpc.query("begin"); await rpc.query("set local role companion_api");
     await rpc.query("select set_config('request.jwt.claim.sub',$1,true)", [A.subject]);
     await assert.rejects(rpc.query("select public.community_command('COMPANION',$1,'POST',null,'Direct RPC while paused',$2,$2)",
       [A.companion, "c".repeat(64)]), e => (e as { code?: string }).code === "42501");
     await rpc.query("rollback"); await rpc.query("begin"); await rpc.query("set local role authenticated");
     await assert.rejects(rpc.query("select companion_private.community_write('COMPANION',$1,'POST',null,'x',$2,$2)",
       [A.companion, "d".repeat(64)]), e => (e as { code?: string }).code === "42501");
-    await rpc.query("rollback"); await rpc.query("begin"); await rpc.query("set local role authenticated");
+    await rpc.query("rollback"); await rpc.query("begin"); await rpc.query("set local role companion_api");
     await rpc.query("select set_config('request.jwt.claim.sub',$1,true)", [A.subject]);
     const waiting = (await call<{ items: AgentDraft[] }>(0, aiA, "agent/drafts")).data.items[0]!;
     await assert.rejects(rpc.query("select public.agent_decide_draft('COMPANION',$1,$2,null)", [A.companion, waiting.id]),

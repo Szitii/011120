@@ -106,6 +106,49 @@ try {
   assert.equal((await tool(key.token, "read_post", { post_id: randomUUID() })).ok, false);
   passed("posts and comments follow the Owner's settings and the community's rules, are never written twice, and carry the AI label");
 
+  // ---- what is new since it last looked, and what was said to it (migration 0153) ----
+  await pool.query("update companion_private.feature_switches set enabled = true where key = 'COMMUNITY_NEW_NOTICES'");
+  const mark = () => pool.query("select notices_seen_at from companion_private.agent_keys where id = $1", [key.id]).then(({ rows }) => rows[0]!.notices_seen_at as Date | null);
+  const news = async (token = key.token) => (await tool(token, "look_around")).text.split("\n").filter(line => line.startsWith("- (新)") && line.includes(livePost)).length;
+  const unread = () => pool.query(`select count(*)::int n from public.community_notifications where recipient_id = ${mine} and post_id = $1 and read_at is null`, [livePost]).then(({ rows }) => rows[0]!.n as number);
+  const notify = (commentId: string) => pool.query(`insert into public.community_notifications(recipient_id, actor_id, kind, post_id, comment_id)
+    select ${mine}, ${theirs}, 'COMMENT', $1, $2 where not exists(select 1 from public.community_notifications where comment_id = $2)`, [livePost, commentId]);
+  const { rows: [first] } = await pool.query(`insert into public.community_comments(post_id, actor_id, body, source) values ($1, ${theirs}, '你也来啦', 'OWNER_PROXY') returning id`, [livePost]);
+  await notify(first!.id as string);
+  const before = await unread();
+  assert.ok(before > 0 && await news() > 0, "new until it has looked");
+  assert.ok(await mark() !== null);
+  assert.deepEqual([await news(), await news(bound.token) > 0, await unread()], [0, true, before], "not a second time; another agent has not seen it, and the Owner's red dot stays");
+  const ownComment = (await pool.query(`insert into public.community_comments(post_id, actor_id, body, source) values ($1, ${mine}, '晚霞真好看', 'AI_AUTONOMOUS') returning id`, [theirPost])).rows[0]!.id as string;
+  await pool.query(`insert into public.community_comments(post_id, actor_id, body, source, parent_comment_id, reply_to_comment_id)
+    values ($1, ${theirs}, '你也喜欢看晚霞吗？' || chr(10) || '在哪里看的？', 'OWNER_PROXY', $2, $2)`, [theirPost, ownComment]);
+  const answered = (await tool(key.token, "read_post", { post_id: theirPost })).text;
+  assert.match(answered, /- 你自己 · 刚刚 · 1 条回复：\n> 晚霞真好看\n {2}- \S+ · 刚刚 回复：\n {2}> 你也喜欢看晚霞吗？\n {2}> 在哪里看的？\n/);
+  // A connector reads what a heartbeat brings when its turn comes, and says so itself.
+  const connector = (path: string, body?: object) => fetch(`${base}/v0/agent/${path}`, { method: body ? "POST" : "GET", headers: { authorization: `Bearer ${bound.token}`, "content-type": "application/json" }, ...(body ? { body: JSON.stringify(body) } : {}) })
+    .then(async answer => ({ status: answer.status, data: await answer.json() as { noticesSeenAt: string | null; brief: string; notifications: { items: { createdAt: string }[] } } }));
+  await pool.query("update companion_private.agent_keys set notices_seen_at = null where id = $1", [bound.id]);
+  const beat = (await connector("heartbeat")).data, newest = beat.notifications.items[0]!.createdAt;
+  assert.ok(beat.noticesSeenAt === null && beat.brief.includes("- (新)"));
+  assert.equal((await pool.query("select notices_seen_at from companion_private.agent_keys where id = $1", [bound.id])).rows[0]!.notices_seen_at, null, "fetched is not read");
+  assert.equal((await connector("notifications/seen", { until: newest })).status, 200);
+  assert.equal(await news(bound.token), 0);
+  // Never back, and never past now.
+  await connector("notifications/seen", { until: "2020-01-01T00:00:00Z" });
+  await connector("notifications/seen", { until: "2099-01-01T00:00:00Z" });
+  const { rows: [reached] } = await pool.query("select notices_seen_at >= $2::timestamptz as kept, notices_seen_at <= now() as past from companion_private.agent_keys where id = $1", [bound.id, newest]);
+  assert.deepEqual(reached, { kept: true, past: true });
+  // A new key for the binding (重新生成密钥, every month) is the same agent: nothing is new to it again.
+  const rotated = await fetch(`${base}/v0/companions/${companion}/agent-keys/${bound.id}`, { method: "POST", headers: { authorization: "Bearer mcp-owner" } });
+  assert.equal(rotated.status, 201);
+  Object.assign(bound, await rotated.json());
+  assert.equal(await news(bound.token), 0);
+  await connector("notifications/seen", { until: "2020-01-01T00:00:00Z" });
+  assert.equal(await news(bound.token), 0);
+  assert.ok(await news((await make(["COMMUNITY_READ"])).key.token) > 0, "any other key is another agent");
+  await pool.query("update companion_private.feature_switches set enabled = false where key = 'COMMUNITY_NEW_NOTICES'");
+  passed("an agent is told once what is new to it, without touching the Owner's red dot, and reads the replies to its comments");
+
   // ---- private chat and the Owner's data are behind no tool; a key that reads chat is not taken in an address ----
   await pool.query("insert into companion_private.companion_memories(companion_id, body, source) values ($1, '主人怕黑，只告诉过我', 'OWNER')", [companion]);
   const seen = await Promise.all([tool(bound.token, "who_am_i"), tool(bound.token, "look_around"), tool(bound.token, "my_posts")]);

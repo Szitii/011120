@@ -56,13 +56,16 @@
 
 1. **规则写在哪**：权限、额度、扣费、轮到谁回复，只写在数据库函数里，TypeScript 不另写一份。模型单价在 `backend/config/chat-models.json`。
 2. **迁移**
-   - 在线上跑过的不能改、不能删，要改就写新的。改函数前先找到它现在的定义（找法见功能地图开头），后来的 `alter function` 也要带上。
+   - 在线上跑过的不能改、不能删，要改就写新的。改函数从 `backend/supabase/current/` 里它现在的定义抄起。改完在执行过全部迁移的一次性库上运行 `npm run db:functions`，把更新的文件一起提交；评审看那里的改动。
    - 一个文件一个事务，`commit;` 前写 `insert into companion_private.schema_migrations(name) values ('<文件名，不带 .sql>');`，缺了部署会停。
    - 旧服务器会在新结构上再跑一会儿：不能删改它还在用的函数和列。要删，分两次部署。
-   - 给函数加参数：在同一个迁移里先 `drop function` 再建，新参数放最后、带默认值。服务器和管理后台直接调用的函数要写 `grant execute`，`companion_private` 里的内部函数不写。
+   - 给函数加参数：在同一个迁移里先 `drop function` 再建，新参数放最后、带默认值。服务器直接调用的函数写在 `public`，只 `grant execute` 给 `companion_api`；管理后台的写在 `companion_admin`，授权给 `companion_admin`、`companion_support`；`companion_private` 里的内部函数不授权。`authenticated`、`anon` 一个都不给（图片存储规则用的 `media_*` 除外），`security-contract.sql` 会逐个查。`backend/db-tests/isolation-runtime.ts` 会拿别人的编号去调每个新函数；参数名它不认识就停，把这个参数是谁的东西写进去。
+   - 查询里每一行都要调用的函数用 `plpgsql` 写，并写上 `cost`（见迁移 0150）；重建时两样都要带上，不然信息流会慢几倍到几百倍。
+   - 函数里锁用户或家机那一行，用 `for no key update`，不用 `for update`：后者会和正在存的消息互相等。几样都要锁时，先账号、再家机、再 Agent 密钥、再聊天。
+   - 函数不能用到更后面的迁移才有的函数：旧服务器在两个迁移之间照样在跑，`upgrade-path.sh` 会拦。
    - 函数报错要写 `errcode`，对应关系在 `backend/src/persistence/postgres/types.ts`。不写就是 `P0001`，App 收到 404。
    - 存用户数据的新表，用 `on delete cascade` 的外键挂到 `public.owners` 或 `public.companions`，注销清理会自动带上；挂不上的，在 `account_purge_step` 里处理。`backend/db-tests/purge-runtime.ts` 会查。
-3. **接口**：`contracts/` 是前后端共用的，修改先和对方商量，并同时更新类型、OpenAPI 和 [FRONTEND_HANDOFF.md](./docs/FRONTEND_HANDOFF.md)。
+3. **接口**：`contracts/` 是前后端共用的，修改先和对方商量，并同时更新类型、OpenAPI 和 [FRONTEND_HANDOFF.md](./docs/FRONTEND_HANDOFF.md)。`mobile-dev-gates.sh` 会拿数据库测试里的真实回答对 OpenAPI，多一个、少一个字段都会停。
 4. **协议和隐私政策**：收集什么、存在哪、发给谁、留多久变了，要改 `contracts/legal.ts` 的正文、版本和日期，再复制到 `frontend/src/settings/legal-documents.ts`。版本加一，所有用户都要重新同意，改之前先问。
 5. **安全规则副本**：改了 `backend/src/chat/safety.ts` 或它引用的文件，运行 `node connectors/copy-platform.mjs`。
 6. **依赖**：根目录的运行时依赖由测试锁定，不随意增加。

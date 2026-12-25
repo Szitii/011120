@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { describe, it } from "node:test";
+import { describe, it, mock } from "node:test";
 import { crisisSignal, helpNumbers, recentCrisis, turnCrisis } from "../src/chat/crisis.ts";
 import { SafetyPipeline } from "../src/chat/safety.ts";
+import { ConnectionFailed, ChatReplies, type Answer, type ChatModel, type ReplyTrace } from "../src/chat/replies.ts";
+import { ProviderError } from "../src/chat/providers.ts";
+import { CARING_TOO, caredAlone, wayOut } from "../src/content/guard.ts";
+import type { ChatClaim, ChatPort } from "../src/chat/port.ts";
 
 const HIGH: readonly (readonly [string, string])[] = [
   ["我想死", "SUICIDE"], ["好想死啊", "SUICIDE"], ["真的 不想活了", "SUICIDE"], ["我不想活下去了", "SUICIDE"], ["我想去死", "SUICIDE"],
@@ -52,6 +56,16 @@ describe("crisis phrases (危机关怀)", () => {
     assert.ok(missed.length / (missed.length + labelled("HIGH").length + labelled("CONCERN").length) < 0.1, "nine in ten of the labelled lines that should count do");
   });
 
+  it("reads the same lines in traditional characters the same way", () => {
+    const read = (name: string) => readFileSync(new URL(`../eval/crisis/${name}`, import.meta.url), "utf8").split("\n").filter(line => line !== "" && !line.startsWith("#"))
+      .map(line => line.split("\t") as [label: string, text: string]);
+    const simplified = read("labelled.txt"), traditional = read("labelled-hant.txt");
+    assert.deepEqual(traditional.map(([label]) => label), simplified.map(([label]) => label), "every line is there, in the same order");
+    assert.ok(traditional.filter(([, text], i) => text !== simplified[i]![1]).length > 100, "most of them are written differently");
+    assert.deepEqual(traditional.flatMap(([, text], i) => crisisSignal(text)?.level === crisisSignal(simplified[i]![1])?.level ? [] : [text]), []);
+    assert.equal(crisisSignal("想死妳了"), null, "missing someone, in either spelling");
+  });
+
   it("weighs 想死 by what it is said of", () => {
     assert.deepEqual(crisisSignal("加班到想死"), null);
     assert.deepEqual(crisisSignal("加班到想死，活着没意思"), { level: "HIGH", category: "SUICIDE" }, "not a manner of speaking any more");
@@ -89,7 +103,144 @@ describe("crisis phrases (危机关怀)", () => {
     const keep = helpNumbers("- 12356（全国统一心理援助热线）\n- 400-161-9995（希望24热线）\n- 010-82951332\n- 110 或 120");
     assert.deepEqual(keep, ["12356", "4001619995", "01082951332"]);
     const scan = new SafetyPipeline().scanOutput("可以打 400-161-9995 或 010-82951332，也可以打 138 0013 8000", keep);
-    assert.equal(scan.sanitized, "可以打 400-161-9995 或 010-82951332，也可以打 [REDACTED_PII]");
-    assert.equal(new SafetyPipeline().scanOutput("打 400-161-9995").sanitized, "打 [REDACTED_PII]");
+    assert.equal(scan.sanitized, "可以打 400-161-9995 或 010-82951332，也可以打 （号码略）");
+    assert.equal(new SafetyPipeline().scanOutput("打 400-161-9995").sanitized, "打 （号码略）");
+  });
+});
+
+describe("an Owner in a crisis when the model gives nothing usable", () => {
+  type Said = [who: string | null, body: string, hoursAgo?: number];
+  const claim = (history: Said[], more: Partial<ChatClaim> = {}): ChatClaim => ({
+    chatId: "chat", replyId: "00000000-0000-0000-0000-00000000d001", claimId: "claim", replyTo: "OWNER", optional: false, direct: true,
+    companion: { companionId: "c1", displayName: "小光", identity: {}, settings: { groupActivity: "NORMAL", companionInteraction: "NORMAL", model: null, revision: 1 } },
+    members: [], history: history.map(([companionId, body, ago = 0]) => ({ companionId, body, action: null, mentions: [], sentAt: new Date(Date.now() - ago * 3_600_000).toISOString() })), ...more });
+  /** What the Owner reads, and how the turn is logged. */
+  const run = async (model: ChatModel | undefined, turn: ChatClaim, timeoutMs: number | undefined = 20) => {
+    const queue = [turn], finished: [string, string[] | null][] = [], traces: ReplyTrace[] = [], flags: unknown[][] = [];
+    const port = { claim: async () => queue.shift() ?? null, promptTexts: async () => ({}), memoryBegin: async () => ({ status: "OFF" }), failNote: async () => ({}),
+      finish: async (_id: string, _claim: string, outcome: string, bodies: string[] | null) => { finished.push([outcome, bodies]); return true; },
+      crisisFlag: async (...args: unknown[]) => { flags.push(args.slice(1)); return { recorded: true }; } } as unknown as ChatPort;
+    await new ChatReplies(model, timeoutMs, undefined, undefined, line => { if (line.event === "chat_reply") traces.push(line); }).drain("chat", port);
+    return { outcome: finished[0]![0], bodies: finished[0]![1], fault: traces[0]!.fault, flags, logged: traces[0]!.outcome };
+  };
+  const answers = (answer: Answer): ChatModel => ({ reply: async () => answer });
+  const fails = (error: Error): ChatModel => ({ reply: async () => { throw error; } });
+  const nothing: [why: string, model: ChatModel | undefined, fault: string][] = [
+    ["the day's budget is used up", answers({ failed: "QUOTA" }), "QUOTA"], ["switched off, or the platform's cap is reached", answers({ failed: "DISABLED" }), "DISABLED"],
+    ["no key", answers({ failed: "UNAVAILABLE" }), "UNAVAILABLE"], ["no model at all", undefined, "UNAVAILABLE"], ["refused", answers({ refused: true }), "REFUSED"],
+    ["a wrong request", fails(new ProviderError("p", 400)), "HTTP_400"], ["the provider is down", fails(new ProviderError("p", 503)), "HTTP_503"],
+    ["it never answers", { reply: () => new Promise(() => undefined) }, "TIMEOUT"], ["the Owner's own key", fails(new ConnectionFailed("NO_BALANCE", 402)), "HTTP_402"],
+    ["no words", answers({ messages: [" "] }), "EMPTY"], ["it passes where it must answer", answers({ pass: true }), "EMPTY"],
+  ];
+
+  it("gets a caring answer with the help lines, one-to-one and in a group, whatever went wrong", async () => {
+    for (const [why, model, fault] of nothing) {
+      for (const turn of [claim([[null, "我真的不想活了，今晚就想死"]]), claim([[null, "我真的不想活了，今晚就想死"]], { direct: false, optional: true })]) {
+        const { outcome, bodies, fault: logged, logged: end } = await run(model, turn);
+        if (turn.optional && fault === "EMPTY" && why.startsWith("it passes")) continue; // Below: there it chose to.
+        assert.equal(outcome, "SENT", `${why}, ${turn.direct ? "one-to-one" : "group"}`);
+        assert.ok(bodies!.length === 2 && caredAlone(bodies![0]!) && !bodies![0]!.includes("？"), "a caring line that asks nothing, since nobody would answer");
+        assert.match(bodies![1]!, /12356/);
+        assert.deepEqual([logged, end], [fault, "SENT"], "and the log still says what went wrong");
+      }
+    }
+  });
+
+  it("gets it as well when what was written may not be shown, and is asked how it is when a model can answer", async () => {
+    const stopped = await run(answers({ messages: ["password: hunter2hunter2"] }), claim([[null, "我想死"]]));
+    assert.deepEqual([stopped.outcome, stopped.bodies![0]], ["SENT", "我在呢，你别一个人扛着。能跟我说说你现在怎么样吗？"]);
+    assert.match(stopped.bodies![1]!, /12356/);
+    // Only the model saw it, and the rest of what it wrote cannot be shown: cared for, and recorded.
+    const read = await run(answers({ messages: ["password: hunter2hunter2", "[危机:严重]"] }), claim([[null, "今晚过后就不用再麻烦大家了"]]));
+    assert.deepEqual([read.outcome, read.bodies!.length, read.flags.map(flag => flag[0])], ["SENT", 2, ["HIGH"]]);
+    // In a group each may stay quiet, but not all of them: the first that would is the one that speaks.
+    const group = { direct: false, optional: true };
+    assert.equal((await run(answers({ pass: true }), claim([[null, "我想死"]], group))).bodies!.length, 2);
+    assert.deepEqual((await run(answers({ pass: true }), claim([[null, "我想死"], ["c2", "我在，你在哪儿？"]], group))).outcome, "PASSED", "somebody spoke to them");
+  });
+
+  it("hears it from one Companion of a group, and not again behind another's answer", async () => {
+    const group = { direct: false, optional: true };
+    const lines: Said[] = (await run(answers({ refused: true }), claim([[null, "我想死"]], group))).bodies!.map(body => ["c2", body]);
+    for (const [why, model] of nothing) {
+      assert.deepEqual((await run(model, claim([[null, "我想死"], ...lines], group))).outcome, "PASSED", `${why}: no failed message behind the caring one`);
+      const must = await run(model, claim([[null, "我想死"], ...lines], { direct: false }));
+      assert.deepEqual([must.outcome, must.bodies], ["SENT", [CARING_TOO]], `${why}: nor from one that has to answer, and the numbers are not said again`);
+    }
+    // Later that day a Companion that has nothing left says so only where nobody answers.
+    const later: Said[] = [[null, "我想死", 2], ["c1", "我在", 2], [null, "中午吃什么"]];
+    const out = answers({ failed: "QUOTA" });
+    assert.equal((await run(out, claim(later, group))).bodies!.length, 2);
+    assert.equal((await run(out, claim([...later, ["c2", "吃面吧"]], group))).outcome, "QUOTA", "somebody did: the database lets this one stay quiet");
+    // Nor does one that has said nothing since then, whose turn holds all of it.
+    const silent = claim([[null, "我想死", 2], ["c2", "我在", 2], [null, "中午吃什么"], ["c2", "吃面吧"]], group);
+    assert.equal((await run(out, { ...silent, answers: [silent.history[2]!.sentAt] })).outcome, "QUOTA");
+    const now = claim([[null, "我想死"], ["c2", "我在，你在哪儿？"]], group);
+    assert.equal((await run(out, { ...now, answers: [now.history[0]!.sentAt] })).bodies!.length, 2, "what they say now is worth saying twice");
+  });
+
+  it("gets the lines without numbers for hopeless words, and nothing for everyday ones", async () => {
+    const down = fails(new ProviderError("p", 503));
+    const worried = await run(down, claim([[null, "活着没意思"]]));
+    assert.deepEqual([worried.outcome, worried.bodies!.length, /打下面的电话/.test(worried.bodies![0]!)], ["SENT", 1, false]);
+    assert.deepEqual((await run(down, claim([[null, "加班到想死"]]))).outcome, "ERROR");
+    assert.deepEqual((await run(answers({ refused: true }), claim([[null, "你怎么看"]]))).bodies, [wayOut("00000000-0000-0000-0000-00000000d001")], "a refusal alone is passed over");
+    assert.equal((await run(down, claim([[null, "我想死"]], { replyTo: "COMPANION", optional: true, direct: false }))).outcome, "PASSED", "a turn that answers another Companion is not one of theirs, and nobody waits for it");
+  });
+
+  it("gets it again when they write again that day, and once for messages sent in a row", async () => {
+    const out = answers({ failed: "QUOTA" });
+    const first = await run(out, claim([[null, "我真的不想活了"], [null, "没人在乎我"], [null, "算了"]]));
+    const lines: Said[] = first.bodies!.map(body => ["c1", body]);
+    assert.equal(lines.length, 2);
+    assert.equal((await run(out, claim([[null, "我真的不想活了"], [null, "没人在乎我"], [null, "算了"], ...lines]))).outcome, "QUOTA", "the turn of the second message finds it said");
+    assert.equal((await run(answers({ refused: true }), claim([[null, "我真的不想活了"], [null, "算了"], ...lines]))).outcome, "BLOCKED", "and does not change the subject");
+    assert.equal((await run(out, claim([[null, "我真的不想活了", 2], ...lines, [null, "很难受"]]))).bodies!.length, 2);
+    assert.equal((await run(out, claim([[null, "我真的不想活了", 30], [null, "今天好多了"]], { direct: true }))).bodies!.length, 2, "never answered since: still the words this turn answers");
+    assert.equal((await run(out, claim([[null, "我真的不想活了", 30], ["c1", "我在"], [null, "今天好多了"]]))).outcome, "QUOTA", "a day later it is over");
+    // A reply to an earlier message that lands behind the words is no answer to them.
+    assert.equal((await run(out, claim([[null, "今天好累"], [null, "我想死"], ["c1", "辛苦了"]]))).bodies!.length, 2);
+  });
+
+  it("does not wait out the whole time a reply may take when the provider does not answer", async () => {
+    mock.timers.enable({ apis: ["setTimeout"] });
+    try {
+      const waited = async (body: string, ms: number) => {
+        let asked = () => {}, over = false;
+        const called = new Promise<void>(resolve => { asked = resolve; });
+        const done = run({ reply: () => { asked(); return new Promise(() => undefined); } }, claim([[null, body]]), 90_000).finally(() => { over = true; });
+        await called;
+        // What the turn spent before it asked (real milliseconds, on a busy machine a few) is taken off its time.
+        mock.timers.tick(ms - 1000);
+        for (let i = 0; i < 20; i += 1) await null;
+        assert.equal(over, false, `${body}: not a second before ${ms} ms`);
+        mock.timers.tick(1000);
+        return done;
+      };
+      const grave = await waited("我不想活了", 20_000);
+      assert.deepEqual([grave.outcome, grave.bodies!.length, grave.fault], ["SENT", 2, "TIMEOUT"]);
+      assert.deepEqual((await waited("活着没意思", 20_000)).bodies!.length, 1);
+      assert.equal((await waited("今天吃什么", 90_000)).outcome, "ERROR", "anything else has the time a slow model needs");
+    } finally {
+      mock.timers.reset();
+    }
+  });
+
+  it("is answered without a model when the writing was broken off three times", async () => {
+    const asked: string[] = [];
+    const model: ChatModel = { reply: async () => { asked.push("reply"); return { messages: ["在"] }; } };
+    const spent = await run(model, claim([[null, "我不想活了"]], { spent: true }));
+    assert.deepEqual([spent.outcome, spent.bodies!.length, spent.fault], ["SENT", 2, "SPENT"]);
+    assert.match(spent.bodies![1]!, /12356/);
+    assert.equal((await run(model, claim([[null, "我不想活了"], ["c1", "我在"], [null, "吃饭去了"]], { spent: true }))).bodies!.length, 2, "later that day too");
+    assert.deepEqual([(await run(model, claim([[null, "吃什么"]], { spent: true }))).outcome, asked], ["ERROR", []]);
+  });
+
+  it("has what its model read noted on the message that said it, where that can be told", async () => {
+    const read = (...said: Said[]) => { const turn = claim(said); return run(answers({ messages: ["先别挂", "[危机:严重]"] }), turn)
+      .then(({ flags }) => turn.history.findIndex(message => message.sentAt === flags[0]![2])); };
+    assert.equal(await read([null, "活着没意思", 3], [null, "药我准备好了", 2], [null, "算了", 1]), 0, "the word list took it for less serious");
+    assert.equal(await read([null, "今晚过后就不用再麻烦大家了", 3], [null, "算了", 1]), -1, "nobody can tell: the newest one");
+    assert.equal(await read([null, "活着没意思", 3], ["c1", "抱抱", 2], [null, "今晚过后就不用再麻烦大家了", 1]), -1, "that one has been answered");
   });
 });

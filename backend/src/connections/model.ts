@@ -10,15 +10,17 @@
  * The operators' kill switches stop these too: "all models off", or the provider `owner-key`
  * (every BYOK connection) or `owner-agent` (every EXTERNAL one).
  */
-import { diaryPrompt, lifePrompt, memoryPrompt, parseFollowUps, parseLife, parseMemories, parsePost, parseReply, parseSummary, postPrompt, promptContextCounts, replyPrompt, agentMessages, wantsLong } from "../chat/prompt.ts";
+import { diaryPrompt, lifePrompt, memoryPrompt, parseFollowUps, parseLife, parseMemories, parsePost, parseReply, parseSummary, postPrompt, promptContextCounts, replyPrompt, agentMessages, lately, wantsLong } from "../chat/prompt.ts";
+import { turnCrisis } from "../chat/crisis.ts";
 import { knowledgeActivity, memoryActivity } from "../chat/activities.ts";
 import { MEMORY_TOKENS, memoriesOf, skillsOf, textsOf, worldOf } from "../chat/platform.ts";
-import { readCompletion, type ModelResult } from "../chat/providers.ts";
+import { CutOffError, readCompletion, refusesContent, type ModelResult } from "../chat/providers.ts";
+import { stripModelInternalMarkup } from "../chat/internal-output.ts";
 import type { ChatClaim, ChatPort, DiaryJob, LifeJob, MemoryJob, PostJob } from "../chat/port.ts";
-import { ConnectionFailed, type Answer, type ChatModel, type DiaryAnswer, type LifeAnswer, type MemoryAnswer, type PostAnswer, type SeeAnswer,
+import { ConnectionFailed, type Answer, type BackgroundContext, type ChatModel, type DiaryAnswer, type LifeAnswer, type MemoryAnswer, type PostAnswer, type SeeAllAnswer, type SeeAnswer,
   type SeeJob } from "../chat/replies.ts";
 import type { ConnectionFailure, ConnectionInput, ConnectionTest } from "../../../contracts/chat.ts";
-import { BlockedAddressError, checkUrl, createPostJson, type PostJson } from "./guard.ts";
+import { BlockedAddressError, checkUrl, createPostJson, type PostJson, type PostResult } from "./guard.ts";
 import type { SecretBox } from "./secret-box.ts";
 
 /** The providers the app offers; their API base is fixed here, not taken from the app. */
@@ -29,6 +31,16 @@ export const PROVIDERS: Readonly<Record<string, string>> = {
   doubao: "https://ark.cn-beijing.volces.com/api/v3",
   glm: "https://open.bigmodel.cn/api/paas/v4",
   minimax: "https://api.minimaxi.com/v1",
+};
+
+/**
+ * What each company is told so that its model answers without thinking first. A chat reply does not need it, and the
+ * thinking is paid for and counts against the answer's limit: a model that thinks by default (DeepSeek, Doubao) spent
+ * the whole limit on it and said nothing. Kimi's models cannot stop, only think less (see complete).
+ */
+const UNTHINKING: Readonly<Record<string, object>> = {
+  deepseek: { thinking: { type: "disabled" } }, doubao: { thinking: { type: "disabled" } }, glm: { thinking: { type: "disabled" } },
+  minimax: { thinking: { type: "disabled" } }, qwen: { enable_thinking: false }, kimi: { reasoning_effort: "low" },
 };
 
 /**
@@ -48,6 +60,8 @@ const REPLY_TOKENS = 2_000;
 const DIARY_TOKENS = 2_000;
 const POST_TOKENS = 1_000;
 const LIFE_TOKENS = 300;
+/** For a model that thinks all the same: room for the thinking and the answer. Not the first choice, since a model with a small context has no room for so many. */
+const THINKING_TOKENS = 8_000;
 /** What a model with a small context is told instead of the whole window: this many messages (and memories), about this many characters. */
 const SHORT_MESSAGES = 30;
 const SHORT_CHARS = 3_000;
@@ -86,24 +100,50 @@ export function checkConnection(input: ConnectionInput): Connection | "INVALID_I
 
 type Message = { role: string; content: string };
 
-/** One /chat/completions call; `secret` in plain text (empty: no Authorization header). */
-const ask = (post: PostJson, connection: Connection, secret: string, messages: Message[], maxTokens: number, signal: AbortSignal,
-  timeoutMs: number) => post(endpoint(connection), secret ? { authorization: `Bearer ${secret}` } : {},
-  { ...(connection.model ? { model: connection.model } : {}), messages, max_tokens: maxTokens, stream: false }, { signal, timeoutMs });
+/**
+ * One /chat/completions call; `secret` in plain text (empty: no Authorization header). A 400 may be about how the
+ * request is put and not about what is in it, so it is put another way, once: to a company of ours without the
+ * words about thinking, which an older model may not know; to an address of the Owner's own with OpenAI's newer name
+ * for the limit, which its models insist on (they think, so with room for that).
+ */
+async function ask(post: PostJson, connection: Connection, secret: string, messages: Message[], maxTokens: number, signal: AbortSignal, timeoutMs: number) {
+  const send = (more: object) => post(endpoint(connection), secret ? { authorization: `Bearer ${secret}` } : {},
+    { ...(connection.model ? { model: connection.model } : {}), messages, ...more, stream: false }, { signal, timeoutMs });
+  const unthinking = connection.kind === "BYOK" ? UNTHINKING[connection.provider ?? ""] : undefined;
+  const answer = await send({ max_tokens: maxTokens, ...unthinking });
+  if (answer.status !== 400 || refusal(answer)) return answer;
+  return unthinking !== undefined ? send({ max_tokens: Math.min(maxTokens, REPLY_TOKENS) })
+    : connection.provider === "custom" ? send({ max_completion_tokens: THINKING_TOKENS }) : answer;
+}
+
+/** The company will not take what was said (providers.ts). */
+const refusal = ({ status, body }: PostResult): boolean => refusesContent(status, JSON.stringify(body ?? "").slice(0, 500));
 
 /** What an HTTP error from the Owner's provider or agent means for the Owner. */
 const failureOf = (status: number): ConnectionFailure => status === 401 || status === 403 ? "AUTH_FAILED" : status === 402 ? "NO_BALANCE"
   : status === 429 ? "RATE_LIMITED" : status === 404 ? "NOT_FOUND" : status >= 500 ? "UNREACHABLE" : "ERROR";
 
-/** One call through the Owner's key or agent. No usable answer: ConnectionFailed, with the reason the Owner is told. */
+/**
+ * One call through the Owner's key or agent, its answer without the thinking some models put into it (it would be
+ * kept as a memory of the Owner, and a diary with it is no diary). An answer that is all thinking and then
+ * cut off is asked for once more with room for both. No usable answer: ConnectionFailed, with the reason the Owner is told.
+ */
 async function complete(post: PostJson, connection: Connection, secret: string, messages: Message[], maxTokens: number,
   signal: AbortSignal): Promise<ModelResult> {
-  const answer = await ask(post, connection, secret, messages, maxTokens, signal, CALL_TIMEOUT_MS).catch((error: unknown) => {
-    throw new ConnectionFailed(error instanceof BlockedAddressError ? "BLOCKED_ADDRESS" : "UNREACHABLE");
-  });
-  if (answer.status < 200 || answer.status > 299) throw new ConnectionFailed(failureOf(answer.status));
-  if (answer.body === undefined) throw new ConnectionFailed("BAD_ANSWER");
-  return readCompletion(answer.body);
+  const once = async (limit: number): Promise<ModelResult> => {
+    const answer = await ask(post, connection, secret, messages, limit, signal, CALL_TIMEOUT_MS).catch((error: unknown) => {
+      throw new ConnectionFailed(error instanceof BlockedAddressError ? "BLOCKED_ADDRESS" : "UNREACHABLE");
+    });
+    if (refusal(answer)) return { text: "", inputTokens: 0, outputTokens: 0, refused: true, cutOff: false };
+    if (answer.status < 200 || answer.status > 299) throw new ConnectionFailed(failureOf(answer.status), answer.status);
+    if (answer.body === undefined) throw new ConnectionFailed("BAD_ANSWER");
+    const result = readCompletion(answer.body);
+    return { ...result, text: stripModelInternalMarkup(result.text).text };
+  };
+  // Kimi's models think whatever they are told, and get the room from the start.
+  if (connection.provider === "kimi") return once(THINKING_TOKENS);
+  const result = await once(maxTokens);
+  return result.cutOff && result.text === "" && connection.kind === "BYOK" ? once(THINKING_TOKENS) : result;
 }
 
 /** How a test went; `httpStatus` is what the other side answered with, when it answered at all. */
@@ -176,18 +216,26 @@ export class ConnectedChatModel implements ChatModel {
       const counts = promptContextCounts(turn, memories, world);
       if (counts.memories > 0) context.activity?.(memoryActivity(counts.memories));
       if (counts.world > 0) context.activity?.(knowledgeActivity(counts.world));
-      result = await send(toMessages(replyPrompt(turn, memories, texts, undefined, { world, skills }))).catch((error: unknown) => {
+      const write = (said: ChatClaim, known = memories, told: object = { world, skills }) => send(toMessages(replyPrompt(said, known, texts, undefined, told)));
+      result = await write(turn).catch((error: unknown) => {
         // An Owner may bring a model with a small context, and it turns a long talk away as a wrong request:
         // it is asked again with the end of the talk and the newest memories.
-        if (!(error instanceof ConnectionFailed && error.reason === "ERROR") || turn.history.length <= SHORT_MESSAGES) throw error;
-        const short = { ...turn, history: turn.history.slice(-SHORT_MESSAGES), historyChars: SHORT_CHARS };
-        return send(toMessages(replyPrompt(short, memories.slice(0, SHORT_MESSAGES), texts, undefined, { world, skills })));
+        if (!(error instanceof ConnectionFailed && error.status === 400) || turn.history.length <= SHORT_MESSAGES) throw error;
+        return write({ ...turn, history: turn.history.slice(-SHORT_MESSAGES), historyChars: SHORT_CHARS }, memories.slice(0, SHORT_MESSAGES));
       });
+      // It will not read this, and what it refuses may have been said long ago: as in PlatformChatModel.reply.
+      if (result.refused) {
+        context.fault?.("REFUSED");
+        result = await write(lately(turn), memories);
+        const bare = lately(turn, true);
+        if (result.refused && (turnCrisis(turn) === null || turnCrisis(bare) !== null)) result = await write(bare, [], {});
+      }
     }
+    context.billed?.(result);
     if (result.refused) return { refused: true };
-    if (result.cutOff) throw new Error("the reply was cut off");
-    // JSON, but with no reply in it (another format, or an error the service sent with a 200): the same as no usable answer.
+    // JSON, but with no reply in it (another format, an error the service sent with a 200, or nothing but thinking): the same as no usable answer.
     if (result.text.trim().length === 0) throw new ConnectionFailed("BAD_ANSWER");
+    if (result.cutOff) throw new CutOffError();
     return parseReply(result.text, turn.companion.displayName, wantsLong(turn));
   }
 
@@ -200,33 +248,39 @@ export class ConnectedChatModel implements ChatModel {
     return this.#platform?.see ? this.#platform.see(job, context) : { failed: "UNAVAILABLE" };
   }
 
+  async seeAll(jobs: readonly [SeeJob, ...SeeJob[]], context: { port: ChatPort; signal: AbortSignal }): Promise<SeeAllAnswer> {
+    return this.#platform?.seeAll ? this.#platform.seeAll(jobs, context) : { descriptions: null };
+  }
+
   /**
    * Through the Owner's key when the Owner chose so (the database asks for a day only then; ownKeyLife);
    * the platform's without a connection. An agent has its own life and is never asked.
    */
-  async life(job: LifeJob, context: { port: ChatPort; signal: AbortSignal }): Promise<LifeAnswer> {
+  async life(job: LifeJob, context: BackgroundContext): Promise<LifeAnswer> {
     const id = job.companion.companionId;
     const stored = await connectionOf(context.port, id);
     if (stored === null) return this.#platform?.life ? this.#platform.life(job, context) : { failed: "UNAVAILABLE" };
     if (stored === "DISABLED") return { failed: "DISABLED" };
     if (stored.kind === "EXTERNAL") return { failed: "UNAVAILABLE" };
+    context.via?.(stored.kind);
     const result = await complete(this.#post, stored, this.#box.open(stored.secret, id), toMessages(lifePrompt(job)), LIFE_TOKENS, context.signal);
     if (result.refused) return { refused: true };
-    if (result.cutOff) throw new Error("the text was cut off");
+    if (result.cutOff) throw new CutOffError();
     return { text: parseLife(result.text) };
   }
 
-  async diary(job: DiaryJob, context: { port: ChatPort; signal: AbortSignal }): Promise<DiaryAnswer> {
+  async diary(job: DiaryJob, context: BackgroundContext): Promise<DiaryAnswer> {
     const id = job.companion.companionId;
-    // An agent keeps its own memories; a key gets the Owner's, as in chat.
+    // An agent keeps its own memories; a key gets the Owner's, as in chat. What the privacy policy (contracts/legal.ts,
+    // section 4) does not list for an Owner's own service stays here: the last entry, and for an agent the days they keep.
     const result = await this.#write(id, context, DIARY_TOKENS, async byok =>
-      diaryPrompt(job, byok ? await memoriesOf(context.port, id) : [], await textsOf(context.port)));
+      diaryPrompt({ ...job, lastEntry: null, ...(byok ? {} : { days: null }) }, byok && !job.unread?.all ? await memoriesOf(context.port, id) : [], await textsOf(context.port)));
     if (result === null) return this.#platform?.diary ? this.#platform.diary(job, context) : { failed: "UNAVAILABLE" };
     if ("failed" in result) return result;
     return result.refused ? { refused: true } : { text: result.text };
   }
 
-  async post(job: PostJob, context: { port: ChatPort; signal: AbortSignal }): Promise<PostAnswer> {
+  async post(job: PostJob, context: BackgroundContext): Promise<PostAnswer> {
     const result = await this.#write(job.companion.companionId, context, POST_TOKENS, async () => postPrompt(job, await textsOf(context.port)));
     if (result === null) return this.#platform?.post ? this.#platform.post(job, context) : { failed: "UNAVAILABLE" };
     if ("failed" in result) return result;
@@ -234,11 +288,12 @@ export class ConnectedChatModel implements ChatModel {
   }
 
   /** Through the Owner's key. An agent keeps its own memories, so nothing is noted down for one. */
-  async memory(job: MemoryJob, context: { port: ChatPort; signal: AbortSignal }): Promise<MemoryAnswer> {
+  async memory(job: MemoryJob, context: BackgroundContext): Promise<MemoryAnswer> {
     const id = job.companion.companionId;
     const stored = await connectionOf(context.port, id);
     if (stored === null) return this.#platform?.memory ? this.#platform.memory(job, context) : { failed: "UNAVAILABLE" };
     if (stored === "DISABLED") return { failed: "DISABLED" };
+    context.via?.(stored.kind);
     if (stored.kind === "EXTERNAL") return { memories: [] };
     const prompt = memoryPrompt(job, await textsOf(context.port));
     const result = await complete(this.#post, stored, this.#box.open(stored.secret, id), toMessages(prompt), MEMORY_TOKENS, context.signal);
@@ -248,14 +303,15 @@ export class ConnectedChatModel implements ChatModel {
   }
 
   /** One call for a diary entry or a post through the Owner's key or agent; null without a connection. */
-  async #write(companionId: string, context: { port: ChatPort; signal: AbortSignal }, maxTokens: number,
+  async #write(companionId: string, context: BackgroundContext, maxTokens: number,
     prompt: (byok: boolean) => Promise<{ system: string; user: string }>): Promise<ModelResult | { failed: "DISABLED" } | null> {
     const stored = await connectionOf(context.port, companionId);
     if (stored === null) return null;
     if (stored === "DISABLED") return { failed: "DISABLED" };
+    context.via?.(stored.kind);
     const messages = toMessages(await prompt(stored.kind === "BYOK"));
     const result = await complete(this.#post, stored, this.#box.open(stored.secret, companionId), messages, maxTokens, context.signal);
-    if (result.cutOff) throw new Error("the text was cut off");
+    if (result.cutOff) throw new CutOffError();
     return result;
   }
 }

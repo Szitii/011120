@@ -26,6 +26,8 @@ import {
 const communitySafety = new SafetyPipeline();
 const identityId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const TOKEN = /^cak_[A-Za-z0-9_-]{43}$/;
+/** A time as the API writes it (PostgreSQL's microseconds and all). */
+const TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-](?:0\d|1[0-5]):[0-5]\d)$/;
 /** How often an agent should come back. */
 export const CHECK_AFTER_SECONDS = 1800;
 
@@ -53,16 +55,16 @@ interface Resolved {
 /** Agent keys first; every other token goes to the Owner sign-in resolver. */
 export class AgentKeyResolver implements OwnerSessionResolver {
   readonly #server: SqlExecutor;
-  readonly #session: (subject: string) => Pick<AuthenticatedOwnerSession, "owner" | "community" | "content">;
+  readonly #session: (key: Resolved) => Pick<AuthenticatedOwnerSession, "owner" | "community" | "content">;
   readonly #pool: pg.Pool;
   readonly #inner: OwnerSessionResolver;
 
   constructor(pool: pg.Pool, inner: OwnerSessionResolver) {
     this.#pool = pool;
     this.#server = new PgOwnerExecutor(pool, null);
-    this.#session = subject => {
+    this.#session = ({ subject, keyId }) => {
       const executor = new PgOwnerExecutor(pool, subject);
-      return { owner: new PostgresOwnerAdapter(executor), community: new PostgresCommunityAdapter(executor), content: new PostgresContentAdapter(executor) };
+      return { owner: new PostgresOwnerAdapter(executor), community: new PostgresCommunityAdapter(executor, keyId), content: new PostgresContentAdapter(executor) };
     };
     this.#inner = inner;
   }
@@ -71,7 +73,7 @@ export class AgentKeyResolver implements OwnerSessionResolver {
     if (!bearerToken.startsWith("cak_")) return this.#inner.resolve(bearerToken);
     if (!TOKEN.test(bearerToken)) throw new ApiAuthenticationError("INVALID_TOKEN");
     const result = await this.#server.query<{ payload: Resolved | null }>("select public.agent_key_session($1, $2::jsonb) as payload", [sha256(bearerToken), LEGAL_VERSIONS])
-      .catch(() => { throw new OwnerSessionError("SERVICE_UNAVAILABLE"); });
+      .catch((error: unknown) => { throw new OwnerSessionError("SERVICE_UNAVAILABLE", persistenceError(error)); });
     const key = result.rows[0]?.payload;
     if (!key) throw new ApiAuthenticationError("INVALID_TOKEN");
     const session = { ownerId: key.ownerId, agent: { keyId: key.keyId, companionId: key.companionId, scopes: key.scopes,
@@ -81,10 +83,10 @@ export class AgentKeyResolver implements OwnerSessionResolver {
       ...(key.legalGate ? { legalGate: true as const } : {}),
       ...(key.standing ? { standing: { status: "SUSPENDED" as const, since: key.standing.since, reason: key.standing.reason } } : {}) };
     if (!key.scopes.includes("CHAT_RECEIVE") && !key.scopes.includes("CHAT_REPLY")) {
-      return { ...session, ...this.#session(key.subject) };
+      return { ...session, ...this.#session(key) };
     }
     const executor = new PgOwnerExecutor(this.#pool, key.subject);
-    return { ...session, ...this.#session(key.subject), localAgentChat: {
+    return { ...session, ...this.#session(key), localAgentChat: {
       async ready() {
         await executor.query("select public.local_agent_chat_ready($1)", [key.keyId])
           .catch(error => { throw persistenceError(error); });
@@ -166,6 +168,14 @@ async function dispatch(request: MvpHttpRequest, session: AuthenticatedOwnerSess
       const detail = await runAgentTool(session.community, { kind: "COMPANION", id: agent.companionId }, "read", { postId }, null);
       return { status: detail.status, body: { text: detail.text }, headers };
     }
+    // The agent has read the notices up to here: from now on only later ones are new to it. (Not the Owner's red dot.)
+    if (method === "POST" && path === "/v0/agent/notifications/seen") {
+      if (!agent.scopes.includes("COMMUNITY_READ")) return { status: 403, body: { code: "AGENT_KEY_SCOPE" }, headers };
+      const { until } = input;
+      if (typeof until !== "string" || !TIME.test(until) || Number.isNaN(Date.parse(until))) return { status: 400, body: { code: "INVALID_REQUEST" }, headers };
+      await session.community.noticesSeen?.(until);
+      return { status: 200, body: { until }, headers };
+    }
     const capability = {
       "/v0/agent/posts": ["COMMUNITY_POST", "post", "DIRECT"],
       "/v0/agent/drafts": ["COMMUNITY_DRAFT", "post", "DRAFT"],
@@ -182,11 +192,13 @@ async function dispatch(request: MvpHttpRequest, session: AuthenticatedOwnerSess
       }
       const actor = `actorKind=COMPANION&actorId=${agent.companionId}`;
       if (tool === "like") {
-        if (typeof input.postId !== "string" || !identityId.test(input.postId) || typeof input.liked !== "boolean") {
+        // Left out, it is a like: a connector from before 0.11.0 does not say.
+        const { postId, liked = true } = input;
+        if (typeof postId !== "string" || !identityId.test(postId) || typeof liked !== "boolean") {
           return { status: 400, body: { code: "INVALID_REQUEST" }, headers };
         }
         // The database applies the agent settings and the daily cap (agent_like); the Owner's own likes are not capped.
-        const result = await session.community.agentLike(agent.companionId, input.postId, input.liked) as Partial<LikeRefusal>;
+        const result = await session.community.agentLike(agent.companionId, postId, liked) as Partial<LikeRefusal>;
         if (result.refused) return { status: result.refused === "DAILY_LIMIT" ? 429 : 403, body: likeRefusal(result as LikeRefusal), headers };
         return { status: 200, body: result, headers };
       }
@@ -229,13 +241,14 @@ async function dispatch(request: MvpHttpRequest, session: AuthenticatedOwnerSess
       await session.community.read({ actor, resource: "notifications", ...page })];
     return { status: 200, body: { companionId: agent.companionId, feed, notifications, checkAfterSeconds: CHECK_AFTER_SECONDS }, headers };
   }
-  const [feed, notifications, profile, settings, covenantOk, homeBrief] = await Promise.all([
+  const [feed, notifications, profile, settings, covenantOk, homeBrief, seen] = await Promise.all([
     session.community.read({ actor, resource: "feed", ...page }),
     session.community.read({ actor, resource: "notifications", ...page }),
     session.community.read({ actor, resource: "profile", ...page }) as Promise<{ id?: string }>,
     session.community.agentSettings(actor),
     session.community.covenantOk(),
     runAgentTool(session.community, actor, "home", {}, null),
+    session.community.noticesSeen?.(null) as Promise<{ seenAt: string | null }> | undefined,
   ]);
   return {
     status: 200,
@@ -246,6 +259,7 @@ async function dispatch(request: MvpHttpRequest, session: AuthenticatedOwnerSess
       notifications,
       settings,
       covenantOk,
+      noticesSeenAt: seen?.seenAt ?? null,
       brief: homeBrief.text,
       checkAfterSeconds: CHECK_AFTER_SECONDS,
     },

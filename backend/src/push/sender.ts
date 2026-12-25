@@ -223,10 +223,15 @@ export class PushSender {
     return tickets as ExpoTicket[];
   }
 
-  /** Runs a round every `everyMs`, and asks for receipts every minute; returns a function that stops both. */
-  start(everyMs: number, receiptsEveryMs = 60_000): () => void {
-    const timers = [setInterval(() => { void this.round(); }, everyMs), setInterval(() => { void this.receipts(); }, receiptsEveryMs)];
+  /**
+   * Runs a round every `everyMs`, and asks for receipts every minute. Returns a function that stops both; its
+   * promise resolves once what is under way is done: a round cut off after Expo's answer would be sent again.
+   */
+  start(everyMs: number, receiptsEveryMs = 60_000): () => Promise<unknown> {
+    let sending: Promise<unknown> = Promise.resolve(), asking: Promise<unknown> = Promise.resolve();
+    const timers = [setInterval(() => { if (!this.#running) sending = this.round(); }, everyMs),
+      setInterval(() => { if (!this.#asking) asking = this.receipts(); }, receiptsEveryMs)];
     for (const timer of timers) timer.unref();
-    return () => { for (const timer of timers) clearInterval(timer); };
+    return () => { for (const timer of timers) clearInterval(timer); return Promise.all([sending, asking]); };
   }
 }

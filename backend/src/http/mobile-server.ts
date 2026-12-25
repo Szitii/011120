@@ -1,4 +1,7 @@
+import { randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { promisify } from "node:util";
+import { gzip } from "node:zlib";
 import { CONNECTOR_PACKAGE, CONNECTOR_ROUTE } from "../agent/connector-package.ts";
 import type { Connections } from "../connections/model.ts";
 import type { Tools } from "../tools/box.ts";
@@ -8,6 +11,7 @@ import { MAX_VOICE_REQUEST_BYTES } from "../chat/http.ts";
 import type { ChatCatalog } from "../chat/models.ts";
 import { ChatReplies, devChatModel } from "../chat/replies.ts";
 import { devCloner, devSpeaker, devTranscriber, VoiceCatalog, Voices } from "../chat/voices.ts";
+import { logFault } from "../errors/fault-log.ts";
 import { MCP_ROUTE } from "../mcp/server.ts";
 import { MvpApiBoundary } from "./mvp-api.ts";
 import { VERSION } from "../version.ts";
@@ -41,6 +45,8 @@ const CORS_HEADERS = {
 /** How long a request may take to arrive, body and all: 4.5 MB over a poor phone line. (Not how long its answer may take.) */
 const REQUEST_ARRIVES_MS = 120_000;
 const HEADERS_ARRIVE_MS = 20_000;
+/** How long a quiet connection stays open: longer than the proxy in front keeps one, or it sends a request into one that is just being closed. */
+const KEEP_ALIVE_MS = 120_000;
 /** How long a browser may remember what OPTIONS said of an address: two hours, the longest Chrome keeps it. Not told, it asks again every few seconds. */
 const PREFLIGHT_SECONDS = "7200";
 
@@ -106,19 +112,36 @@ const toBoundaryRequest = (request: IncomingMessage, url: string, gone: AbortSig
   ),
 });
 
-const writeJson = (
+const pack = promisify(gzip);
+/** An answer shorter than this fits in one packet either way. */
+const PACK_FROM_BYTES = 1024;
+const takesGzip = (request: IncomingMessage): boolean => String(request.headers["accept-encoding"] ?? "").toLowerCase().split(",").some(one => {
+  const [name, q = "1"] = one.replaceAll(" ", "").split(";q=");
+  return name === "gzip" && Number(q) > 0;
+});
+
+/**
+ * JSON goes out packed to whoever takes it so: a chat is asked for again every few seconds, and is a quarter of
+ * its size then (the lightest level does nearly as well as the others, and takes no time). Audio (a voice
+ * message) goes out as it is: it is packed already, and may be asked for in parts.
+ */
+const writeJson = async (
   response: ServerResponse,
   status: number,
   body: unknown,
   headers: Readonly<Record<string, string>> = {},
-): void => {
-  response.writeHead(status, { "content-type": "application/json", "cache-control": "no-store", ...CORS_HEADERS, ...headers });
-  // Audio (a voice message) goes out as it is; everything else is JSON.
-  response.end(body instanceof Uint8Array ? body : JSON.stringify(body));
+): Promise<void> => {
+  // Made before the head is sent: what cannot be written as JSON must not have been a 200.
+  const plain = body instanceof Uint8Array ? body : JSON.stringify(body);
+  const long = typeof plain === "string" && Buffer.byteLength(plain) >= PACK_FROM_BYTES;
+  const packed = long && takesGzip(response.req) ? await pack(plain, { level: 1 }) : undefined;
+  response.writeHead(status, { "content-type": "application/json", "cache-control": "no-store", ...CORS_HEADERS, ...headers,
+    ...(long ? { vary: "accept-encoding" } : {}), ...(packed === undefined ? {} : { "content-encoding": "gzip" }) });
+  response.end(packed ?? plain);
 };
 
 /** The API answers its own failures; this is for one of the host itself. */
-const writeTransportProblem = (response: ServerResponse): void => {
+const writeTransportProblem = (response: ServerResponse, traceId: string): Promise<void> =>
   writeJson(response, 500, {
     type: "urn:companion-social:problem:transport-error",
     title: "The mobile HTTP host could not complete the request.",
@@ -126,9 +149,8 @@ const writeTransportProblem = (response: ServerResponse): void => {
     code: "TRANSPORT_ERROR",
     messageClass: "INTERNAL",
     retryHint: "RETRY_SAME_REQUEST",
-    traceId: "mobile-transport",
+    traceId,
   }, { "content-type": "application/problem+json" });
-};
 
 /**
  * One HTTP host for both the dev token resolver and the Supabase resolver. Chat replies: the dev
@@ -138,9 +160,11 @@ const writeTransportProblem = (response: ServerResponse): void => {
 export const createMobileHttpServer = (
   sessions: OwnerSessionResolver,
   mode: "stage1-mobile-dev" | "supabase-auth",
-  chat: { readonly replies: ChatReplies; readonly catalog?: ChatCatalog; readonly connections?: Connections; readonly tools?: Tools } =
+  chat: { readonly replies: ChatReplies; readonly catalog?: ChatCatalog; readonly connections?: Connections; readonly tools?: Tools;
+    /** Whether the platform's models answer (ModelHealth). /healthz tells it, whatever `ok` says: another server would ask the same company. */
+    readonly model?: (() => "UP" | "DOWN") | undefined } =
     { replies: mode === "stage1-mobile-dev" ? new ChatReplies(devChatModel, undefined, new Voices(VoiceCatalog.load(), devSpeaker, devTranscriber, devCloner)) : new ChatReplies() },
-  /** Whether the database answers (databaseHealth); without it /healthz only says that the server is up. */
+  /** Whether the database and the sign-in service answer (databaseHealth); without it /healthz only says that the server is up. */
   health?: ReturnType<typeof databaseHealth>,
   /** Requests come through Fly's proxy, which says where each is from (addressOf). */
   behindFly = false,
@@ -156,14 +180,14 @@ export const createMobileHttpServer = (
     ...(chat.tools === undefined ? {} : { tools: chat.tools }),
   });
 
-  return createServer({ requestTimeout: REQUEST_ARRIVES_MS, headersTimeout: HEADERS_ARRIVE_MS }, async (request, response) => {
+  return createServer({ requestTimeout: REQUEST_ARRIVES_MS, headersTimeout: HEADERS_ARRIVE_MS, keepAliveTimeout: KEEP_ALIVE_MS }, async (request, response) => {
     if (request.method === "OPTIONS") {
       response.writeHead(204, { ...CORS_HEADERS, "access-control-max-age": PREFLIGHT_SECONDS }).end();
       return;
     }
     if (request.url === "/healthz") {
-      const { ok, database } = health === undefined ? { ok: true, database: undefined } : await health();
-      writeJson(response, ok ? 200 : 503, { ok, mode, version: VERSION, ...(database === undefined ? {} : { database }) });
+      const { ok, ...found } = health === undefined ? { ok: true } : await health();
+      await writeJson(response, ok ? 200 : 503, { ok, mode, version: VERSION, ...found, ...(chat.model === undefined ? {} : { model: chat.model() }) });
       return;
     }
     const url = request.url ?? "/";
@@ -176,14 +200,19 @@ export const createMobileHttpServer = (
     const gone = new AbortController();
     response.once("close", () => { if (!response.writableEnded) gone.abort(); });
     const body = pendingBody(request, room);
+    const route = () => `${request.method} ${request.url?.split("?", 1)[0]}`;
     try {
       const result = await api.handle(toBoundaryRequest(request, url, gone.signal, addressOf(request, behindFly), body.read));
-      writeJson(response, result.status, result.body, result.headers);
       if (result.status === 500 || result.status === 503) {
-        onFault?.(`${request.method} ${request.url?.split("?", 1)[0]} ${result.status} ${(result.body as { code?: unknown } | undefined)?.code}`);
+        onFault?.(`${route()} ${result.status} ${(result.body as { code?: unknown } | undefined)?.code}`);
       }
-    } catch {
-      writeTransportProblem(response);
+      await writeJson(response, result.status, result.body, result.headers);
+    } catch (error) {
+      const traceId = randomUUID();
+      logFault(error, { traceId, status: 500, route: route() });
+      onFault?.(`${route()} 500 TRANSPORT_ERROR`);
+      if (response.headersSent) response.destroy();
+      else await writeTransportProblem(response, traceId);
     } finally {
       body.free();
     }

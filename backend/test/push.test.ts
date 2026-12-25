@@ -195,6 +195,22 @@ it("runs one round at a time, on a timer that can be stopped", async () => {
   assert.equal(requests.length, sent, "and stopped");
 });
 
+it("tells the database what went out before it lets the server stop", async () => {
+  let release: () => void = () => undefined;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const { sender, queries, requests } = setup([job("j1", phone("ExponentPushToken[a]"))], async messages => { await gate; return { data: messages.map(() => ({ status: "ok" })) }; });
+  const stop = sender.start(5);
+  while (requests.length === 0) await new Promise(resolve => setTimeout(resolve, 5));
+  await new Promise(resolve => setTimeout(resolve, 15)); // the timer went off again meanwhile
+  let stopped = false;
+  const waited = stop().then(() => { stopped = true; });
+  await new Promise(resolve => setTimeout(resolve, 10));
+  assert.equal(stopped, false, "Expo has not answered yet");
+  release();
+  await waited;
+  assert.deepEqual([requests.length, done(queries)], [1, [[["j1"], []]]]);
+});
+
 /** A sender whose database hands out `ids` to ask about, and whose Expo answers with `answer`. */
 function asking(ids: string[] | { fails: unknown }, answer: (ids: string[]) => unknown, status = 200, accessToken?: string) {
   const told: unknown[] = [], logs: string[] = [], asked: { url: string; headers: Record<string, string>; ids: string[] }[] = [];

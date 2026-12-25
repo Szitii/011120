@@ -11,7 +11,7 @@ const ownerId = "00000000-0000-0000-0000-0000000001a1";
 const target = "00000000-0000-0000-0000-0000000005a1";
 const query = `actorKind=OWNER&actorId=${ownerId}`;
 const reads: CommunityRead[] = []; const commands: CommunityCommand[] = []; const follows: FollowList[] = [];
-const likes: unknown[][] = []; const commentLikes: unknown[][] = []; const pages: unknown[][] = []; const searches: CommunitySearch[] = []; const readAll: unknown[][] = [];
+const likes: unknown[][] = []; const commentLikes: unknown[][] = []; const pages: unknown[][] = []; const searches: CommunitySearch[] = []; const readAll: unknown[][] = []; const decided: unknown[][] = [];
 let agreed = true;
 const community: CommunityPort = {
   covenantOk: async () => agreed,
@@ -36,7 +36,7 @@ const community: CommunityPort = {
   saveAgentSettings: async () => ({}),
   agentCommand: async () => ({}),
   agentDrafts: async () => ({}),
-  decideAgentDraft: async () => ({}),
+  decideAgentDraft: async (...args) => { decided.push(args); return {}; },
 };
 const session: AuthenticatedOwnerSession = { ownerId, owner: {} as OwnerApiPort, community };
 const request = (path: string, method = "GET", body?: unknown): MvpHttpRequest => ({
@@ -430,4 +430,13 @@ it("reads topics: the feed of one topic, and topics by prefix or the hot list", 
   assert.deepEqual([calls[0]!.text, calls[0]!.values[2]], ["select public.community_topic_feed($1,$2,$3,$4,$5,$6,$7,$8) as payload", "AI"]);
   await adapter.topics({ kind: "OWNER", id: ownerId }, "深", 5);
   assert.deepEqual([calls[1]!.text, calls[1]!.values], ["select public.community_topics($1,$2,$3,$4) as payload", ["OWNER", ownerId, "深", 5]]);
+});
+
+it("publishes a draft as it is, or in the Owner's own version", async () => {
+  const decide = async (decision: string, body?: unknown) => (await new MvpApiBoundary({ sessions: { resolve: async () => session } }).handle(request(`agent/drafts/${target}/${decision}`, "POST", body))).status;
+  for (const body of [undefined, {}, { text: " 改过的一句 " }, { text: "🐾".repeat(4000) }]) assert.equal(await decide("publish", body), 200);
+  assert.equal(await decide("discard"), 200);
+  assert.deepEqual(decided.map(args => args.slice(1)), [[target, true, undefined], [target, true, undefined], [target, true, "改过的一句"], [target, true, "🐾".repeat(4000)], [target, false, undefined]]);
+  for (const bad of [{ text: " " }, { text: "长".repeat(4001) }, { text: 1 }, { text: "x", postId: target }, ["x"], null]) assert.equal(await decide("publish", bad), 400, JSON.stringify(bad)?.slice(0, 40));
+  assert.equal(decided.length, 5);
 });
