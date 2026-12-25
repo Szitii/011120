@@ -117,7 +117,7 @@ it("says in the agreement what 0.11.0 began to refuse, to limit and to clear", (
     assert.match(terms, new RegExp(`「${word}」`));
     assert.throws(() => admitName(`小满${word}`), { code: "NAME_NOT_ALLOWED" }, word);
   }
-  assert.match(terms, /每个账号 500 MB/);
+  assert.match(terms, /每个账号 500 MB，满了要删掉带图的动态或整段聊天/);
   assert.match(quota, /stored_bytes bigint not null default 524288000/);
   assert.match(terms, /清空你在社区显示的名字和简介/);
   assert.match(read("backend/supabase/migrations/202612250156_admin_console.sql"), /when 'CLEAR_PROFILE' then '你在社区里显示的名字和简介已被清空/, "and the Owner is told");
