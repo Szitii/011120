@@ -742,7 +742,7 @@ it("shows model switches and the quota, and changes only what the catalog names"
   assert.ok(!page.body.includes("<select"), "no drop-downs left on the page");
   assert.match(page.body, /每天 200 次调用、\$1\.00/);
   assert.ok(!page.body.includes("花费上限</h2>"), "the spend cap lives on the costs page");
-  assert.match(page.body, /aria-label="主人积分钱包" title="点一下打开"><\/button>关\(只按每个家机每天的免费额度限制\)<input type="hidden" name="logSeen" value="41"><\/form><\/div>\s*<p>模型花费每 1 分/);
+  assert.match(page.body, /aria-label="主人积分钱包" title="点一下打开"><\/button>关\(只有每天的免费额度\)<input type="hidden" name="logSeen" value="41"><\/form><\/div>\s*<p>模型花费每 1 分/);
   assert.ok(!page.body.includes("新人赠送") && !page.body.includes("开关的历史"), "the gift is changed in one place; switch history is in the log");
   assert.match(page.body, /<a href="\/costs" class=""[^>]*><svg[^>]*><path[^>]*\/><\/svg>花费<\/a>/);
   assert.ok(!page.body.includes("<script>alert"));
@@ -1014,7 +1014,7 @@ it("shows one month of everything the platform paid for, and changes the fixed b
   assert.ok(!page.body.includes("预警与对账"), "a database before migration 0094 sends no checks");
   const checked = await (await start({ costs, cost_checks: { storage: { files: 120, bytes: 900 * 1024 * 1024 },
     byOwner: [{ ownerId: OWNER, displayName: NASTY, modelCents: 300, modelCalls: 12, hearSeconds: 38, speakPoints: 120000, cents: 1500.4 }],
-    wallets: { checked: 3, mismatched: [{ ownerId: OWNER, freeCredits: 100, paidCredits: 0, ledgerFree: 90, ledgerPaid: 0 }] } } })).send("/costs");
+    wallets: { checked: 3, mismatched: [{ ownerId: OWNER, freeCredits: 100, paidCredits: 0, owedCredits: 0, ledgerFree: 90, ledgerPaid: 0, ledgerOwed: 300 }] } } })).send("/costs");
   assert.match(checked.body, /<div class="card bad"><div class="muted">语音合成\(本月\)<\/div><div class="mid">120%<\/div>/, "voice past its plan");
   assert.match(checked.body, /超出部分按量计费约 \$2\.00/);
   assert.match(checked.body, /<div class="card warn"><div class="muted">图片存储\(现在\)<\/div><div class="mid">900\.0 MB<\/div>/, "storage past 80 %");
@@ -1025,7 +1025,7 @@ it("shows one month of everything the platform paid for, and changes the fixed b
     { databaseLimitMb: 8192, storageLimitMb: 102_400 })).send("/costs")).body;
   assert.match(full, /<div class="card warn"><div class="muted">图片存储\(现在\)<\/div>[^]*上限 102,400 MB · 120 个文件,快满了/, "unless what that plan holds is set");
   assert.match(checked.body, /1 个不一致/);
-  assert.match(checked.body, /<td class="num">100 \/ 90<\/td>/);
+  assert.match(checked.body, /<td class="num">100 \/ 90<\/td>\s*<td class="num">0 \/ 0<\/td><td class="num">0 \/ 300<\/td>/, "gifts, bought, and owed after a refund");
   assert.match(checked.body, /<td class="num">\$15\.00<\/td><\/tr>/);
   assert.ok(!checked.body.includes("<script>alert"));
   const calm = await (await start({ costs: { ...costs, totals: { ...costs.totals, speakPoints: 10 } }, cost_checks: { storage: { files: 0, bytes: 0 }, byOwner: [],
@@ -1665,8 +1665,8 @@ it("keeps the pages within reach when the counts cannot be read, says so, and co
 });
 
 it("shows an Owner's credits and what was really booked, their conversation with the team, and their older posts", async () => {
-  const wallet: OwnerWallet = { enabled: false, wallet: { freeCredits: 0, paidCredits: 1200, state: "FROZEN" }, entries: [
-    { at: AT, kind: "ADJUST", purpose: null, free: -300, paid: 0, note: NASTY, operator: "support_amy" }, { at: AT, kind: "HOLD", purpose: "CHAT", free: -5, paid: 0, note: null, operator: null }] };
+  const wallet: OwnerWallet = { enabled: false, wallet: { freeCredits: 0, paidCredits: 1200, owedCredits: 0, state: "FROZEN" }, entries: [
+    { at: AT, kind: "ADJUST", purpose: null, free: -300, paid: 0, owed: 0, note: NASTY, operator: "support_amy" }, { at: AT, kind: "HOLD", purpose: "CHAT", free: -5, paid: 0, owed: 0, note: null, operator: null }] };
   const limits = { creditsPerAction: 500, creditsPerDay: 2000, chatAccessHours: 24, updatedAt: AT };
   const amy = await start({ whoami: { login: "support_amy", supervisor: false, creditsToday: 0, limits }, owner_wallet: wallet, wallet_adjust: { freeCredits: 0, paidCredits: 1200, credits: -300 },
     owner_detail: { ...fixtures.owner_detail!, supportId: id(91), postsNext: { at: AT, id: POST }, commentsNext: null, posts: [{ ...fixtures.owner_detail!.posts[0]!, body: "", images: 3 }] },
@@ -1688,6 +1688,9 @@ it("shows an Owner's credits and what was really booked, their conversation with
   await amy.send(`/owners/${OWNER}/comments`);
   assert.deepEqual(amy.calls, [["owner_content", OWNER, "POST", AT, POST], ["owner_content", OWNER, "COMMENT", null, null]]);
   assert.match(older, new RegExp(`action="/content/post/${id(41)}/restore">[^]*name="back" value="/owners/${OWNER}/posts"`)); assert.match(older, /更早的/);
+  assert.ok(!page.includes("欠"), "nothing is owed, as for nearly everybody");
+  const owing = (await (await start({ owner_wallet: { ...wallet, wallet: { ...wallet.wallet!, owedCredits: 900 }, entries: [{ at: AT, kind: "REFUND", purpose: null, free: 0, paid: -100, owed: 900, note: null, operator: null }] } })).send(`/owners/${OWNER}`)).body;
+  assert.match(owing, /购买 <b>1,200<\/b> · 欠 <b>900<\/b>/); assert.match(owing, /退款<\/td><td class="num"><\/td><td class="num">-100<\/td><td class="num">\+900<\/td>/);
   assert.match((await (await start()).send(`/owners/${OWNER}`)).body, /还没有钱包/, "a database before migration 0156");
 });
 

@@ -49,7 +49,7 @@ begin
           and f.owner_id::text = (select auth.uid())::text)) then
       raise exception using errcode='22023', message='invalid message';
     end if;
-    if companion_private.chat_images_used() + cardinality(v_paths) > (select q.daily_images from companion_private.chat_quota q) then
+    if companion_private.chat_images_used() + cardinality(v_paths) > (companion_private.owner_quota(c.owner_id)).daily_images then
       raise exception using errcode='55000', message='image limit reached';
     end if;
   end if;

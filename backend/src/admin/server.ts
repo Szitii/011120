@@ -32,6 +32,7 @@ import { withSeen, withAlerts, type Limits, type BackupState, withPending, annou
   type Feature, type CostChecks, type Me, type ChatAccess, type ChatReportQueue, chatReportsPage, type DmReportQueue, dmReportsPage, type DmWindow, dmWindowPage, accessPage, supervisorOnly, forRole, kitPage, type Kit, type ToolServerRow, crisisPage, type CrisisList, type CrisisPeople, crisisWaitingPage, type Waiting, type OwnerWallet, type OwnerContent, ownerContentPage, LOG_ACTIONS, appErrorsPage, type AppErrors, contentPage, type ContentSafety, picturesPage, type PictureList } from "./pages.ts";
 import { checkUrl } from "../connections/guard.ts";
 import type { Reviewer } from "./reviewer.ts";
+import { billingGet, billingPost } from "./billing-pages.ts";
 import { LEGAL_DOCUMENTS } from "../../../contracts/legal.ts";
 import { LEGAL_VERSIONS } from "../legal.ts";
 import { funnelPage, type Funnel, dataOnly, dataPage, deletedCompanionPage, legalPage, type DataLeft, type DeletedCompanion, type LegalCounts, type ImportCount } from "./pages.ts";
@@ -112,7 +113,7 @@ type Form = Readonly<Record<string, string>>;
 /** A file to download instead of a page; `inline` (an image) is shown, not saved. */
 interface Download { readonly name: string; readonly type: string; readonly bytes: Buffer; readonly inline?: boolean }
 /** The pages with forms that set something. */
-const SETTINGS = /^\/(?:(?:models|costs|prompts|kit|covenant|badges|access|data)(?:\/|$)|owners\/)/;
+const SETTINGS = /^\/(?:(?:models|billing|costs|prompts|kit|covenant|badges|access|data)(?:\/|$)|owners\/)/;
 /** What a request gets back: a page, a file, or a redirect. */
 type Answer = { status: number; body: string | Download } | { location: string };
 /** Paths that answer with a file: nobody sees a menu there, so nothing is counted for one. */
@@ -280,6 +281,9 @@ export function createAdminServer(options: AdminServerOptions): Server {
       const [models, features, limits, saved] = await Promise.all([db.call<Models>("models"), db.call<Feature[]>("features"), db.call<Limits>("limits"), savedKeys(db)]);
       return modelsPage(zone, models, catalog, features, done, limits, vendorStatus(keys, saved), saved.box !== null);
     }
+    const billing = await billingGet(db, zone, path, done);
+    if (billing === null) throw new NotFound();
+    if (billing !== undefined) return billing;
     if (path === "/costs/settings") return costSettingsPage(zone, await db.call<Costs>("costs", `${now().toISOString().slice(0, 7)}-01`), done);
     if (path === "/costs/export.xlsx") {
       const year = query.get("year");
@@ -588,7 +592,7 @@ export function createAdminServer(options: AdminServerOptions): Server {
     } else if (path === "/models/away") {
       if (!/^\d{1,4}$/.test(form.days ?? "") || Number(form.days) > 3650) throw new AdminRefusal("天数填 0 到 3650 的整数,0 是不停。");
       await set("CHAT_QUOTA", "away", "away_days_set", Number(form.days));
-    } else {
+    } else if (!await billingPost(db, set, path, form, reason)) {
       throw new NotFound();
     }
     return null;

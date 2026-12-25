@@ -170,7 +170,7 @@ App：`onboarding/BringCompanionScreen.tsx`；服务器：`http/mvp-api.ts`
 | 模型目录、调用厂商、联网搜索 | `chat/models.ts`、`chat/providers.ts`、`backend/config/chat-models.json` | `chat_models_enabled`、`provider_unpaid` |
 | 模型失败的种类（日志、后台计数、`/healthz` 的 `model`） | `chat/fault.ts` | `server_faults_add` |
 | 平台模型的 Key | `chat/model-keys.ts`、`chat/key-box.ts` | `model_keys`、`model_key_report` |
-| 用量、预算、缓存命中 | `chat/platform.ts`；语音在 `chat/http.ts`、`chat/replies.ts` | `chat_reserve`、`chat_settle`、`voice_usage_add` |
+| 用量、预算、缓存命中 | `chat/platform.ts`；语音在 `chat/http.ts`、`chat/replies.ts` | `chat_reserve`、`chat_settle`、`voice_usage_add`；先用额度还是先花积分在 `companion_private.compute_book`，会员的额度在 `companion_private.owner_quota` |
 | 可在后台改的提示词 | `chat/prompt-texts.ts` | `prompt_texts` |
 | 内置工具（八字） | `tools/builtin.ts`、`tools/bazi.ts` | `skill_texts` |
 | 定时任务 | `http/supabase-mobile-server.ts`、`chat/background-scheduler.ts` | 各功能的 `*_due` |
@@ -187,7 +187,7 @@ App：`onboarding/BringCompanionScreen.tsx`；服务器：`http/mvp-api.ts`
 | 处理 | 主管、客服 | 举报、客服对话、公告、用户与聊天、私聊申请、危机提醒、内容安全、新图片（`admin/reviewer.ts`）、App 崩溃 |
 | 处理 | 最高控制人和 TA 授权的人 | 数据处理（删掉的家机、注销的账号） |
 | 数据 | 主管 | 运营数据、留存、漏斗（`funnel`，团队账号在环境变量 `ADMIN_TEAM_OWNERS`）、花费（`admin/ledger.ts`）、系统（`admin/fly.ts`） |
-| 设置 | 主管 | 模型与额度（`admin/vendors.ts`）、提示词、模板与技能、社区约定、协议（只看）、徽章 |
+| 设置 | 主管 | 模型与额度（`admin/vendors.ts`）、购买与会员（`admin/billing-pages.ts`，某个主人的购买和冻结钱包也在里面）、提示词、模板与技能、社区约定、协议（只看）、徽章 |
 | 记录 | 主管 | 操作日志 |
 
 ## 11. 仓库里的其他东西
@@ -215,6 +215,7 @@ App：`onboarding/BringCompanionScreen.tsx`；服务器：`http/mvp-api.ts`
 | 功能 | 服务器 | 数据库 |
 |---|---|---|
 | 结婚、离婚 | `chat/http.ts` 的 `daysRoute` | `marry`、`divorce` |
+| 内购与会员（关着：没有商品，服务器没设苹果的 App 编号时接口一律 404） | `billing/http.ts`、`billing/apple.ts`（验苹果的签名）、`billing/postgres.ts`；约定在 `contracts/billing.ts` | `billing_*`、`companion_private.billing_*` |
 | 克隆自己的声音 | `chat/voices.ts` | `voice_clone_*`、`own_voice*` |
 | 家机用外部工具（MCP） | `tools/mcp.ts`、`tools/box.ts` | `tool_*`、`companion_tool_*` |
 | 用一个请求全部已读（App 现在逐条标） | `community/http.ts`、`http/mvp-api.ts` | `community_read_notifications`、`read_life_event_inbox` |

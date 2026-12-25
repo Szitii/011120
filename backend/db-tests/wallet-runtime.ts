@@ -10,7 +10,7 @@ import type { ModelResult } from "../src/chat/providers.ts";
 import type { ChatClaim } from "../src/chat/port.ts";
 import type { Chat, DailyUse, Wallet, WalletEntryPage } from "../../contracts/chat.ts";
 
-// The platform daily spend cap and the Owner wallet (migration 0051), through the real ledger.
+// The platform daily spend cap and the Owner wallet (migrations 0051 and 0160), through the real ledger.
 const connectionString = process.env.DATABASE_URL;
 if (!connectionString || process.env.COMPANION_SOCIAL_DEV_DATABASE !== "1") throw Error("Disposable seeded development database required.");
 const pool = createPgPool(connectionString);
@@ -23,6 +23,7 @@ const passed = (name: string) => { groups += 1; console.log(`Wallet integration 
 type Enabled = Extract<Wallet, { enabled: true }>;
 
 const policyBefore = (await pool.query("select * from companion_private.wallet_policy")).rows[0];
+const quotaBefore = (await pool.query("select daily_calls, owner_daily_calls from companion_private.chat_quota")).rows[0];
 const capBefore = (await pool.query("select * from companion_private.platform_spend_cap")).rows[0];
 try {
   const base = await new Promise<string>(resolve =>
@@ -71,8 +72,18 @@ try {
   assert.equal((await pool.query("select count(*)::int n from companion_private.wallets where owner_id = $1", [A.owner])).rows[0]!.n, 0);
   passed("while the wallet is off, calls are booked as before and no wallet exists");
 
-  // ---- on: the welcome gift once, a hold, the real cost charged ----
+  // ---- on: the day's quota first, then credits (what follows is about credits, so there is no quota left) ----
   await pool.query("update companion_private.wallet_policy set enabled = true, welcome_credits = 1000, credits_per_cent = 10, background_floor = 200");
+  t = await turn();
+  const first = await book(t, 5);
+  assert.equal(first.decision, "RESERVED");
+  assert.deepEqual([(await wallet() as Enabled).available, (await wallet() as Enabled).reserved], [1000, 0], "a reply within the day's quota takes no credits");
+  if (first.decision === "RESERVED") await port.settle(first.transactionId, 100, 100, 5, true);
+  await finish(t);
+  assert.deepEqual((await entries()).map(e => e.kind), ["GRANT"]);
+  await pool.query("update companion_private.chat_quota set owner_daily_calls = 0");
+
+  // ---- the welcome gift once, a hold, the real cost charged ----
   const opened = await wallet() as Enabled;
   assert.deepEqual([opened.enabled, opened.state, opened.available, opened.freeCredits, opened.paidCredits, opened.reserved, opened.creditsPerCent],
     [true, "ACTIVE", 1000, 1000, 0, 0, 10]);
@@ -196,30 +207,28 @@ try {
   await finish(t);
   passed("the platform cap counts reserved and settled cost over every Owner, and can be turned off");
 
-  // ---- the wallet on: the free daily budget no longer stops the Companion ----
+  // ---- the day's quota, used up: with the wallet on credits pay, turned off it stops the Companion the same day ----
   const today = async () => (await pool.query(`select max_model_calls::int as calls, (reserved_calls + settled_calls)::int as used
     from public.compute_budgets where owner_id = $1 and companion_id = $2 and period_start <= now() and now() < period_end`, [A.owner, A.companion])).rows[0]!;
-  const quotaBefore = (await pool.query("select daily_calls from companion_private.chat_quota")).rows[0]!.daily_calls;
-  assert.equal((await today()).calls, 1000000, "today's budget, made under the free limits while the wallet was off, was raised");
+  const usedFree = (await today()).used - (await entries()).filter(e => e.kind === "HOLD").length;
+  assert.ok(usedFree >= 2, "the calls no credits were held for");
   await setCredits(1000, 0);
-  await pool.query("update companion_private.chat_quota set daily_calls = 1");
-  await pool.query("update public.compute_budgets set max_model_calls = 1 where owner_id = $1 and companion_id = $2 and period_start <= now() and now() < period_end", [A.owner, A.companion]);
+  await pool.query("update companion_private.chat_quota set owner_daily_calls = 1000, daily_calls = $1", [usedFree + 1]);
   t = await turn();
-  const past = await book(t, 1);
-  assert.equal(past.decision, "RESERVED", "past the free calls for today, the wallet pays");
-  if (past.decision === "RESERVED") await port.settle(past.transactionId, 100, 100, 1, true);
+  const within = await book(t, 1), past = await book(t, 1, "DECIDE");
+  assert.deepEqual([within.decision, past.decision, (await wallet() as Enabled).reserved], ["RESERVED", "RESERVED", 10], "one call is left of the day; what credits paid for did not use it up. The next one takes credits");
+  for (const call of [within, past]) if (call.decision === "RESERVED") await port.settle(call.transactionId, 100, 100, 1, true);
   await finish(t);
-  assert.ok((await today()).used > 1);
-  await pool.query("update public.compute_budgets set max_model_calls = 1000000 where owner_id = $1 and companion_id = $2 and period_start <= now() and now() < period_end", [A.owner, A.companion]);
   await pool.query("update companion_private.wallet_policy set enabled = false");
   t = await turn();
   assert.deepEqual(await book(t, 1), { decision: "QUOTA", reason: "BUDGET_EXHAUSTED" }, "with the wallet off, the free daily budget stops it again, the same day");
-  assert.equal((await today()).calls, 1, "today's raised budget is back to the free limits");
+  assert.equal((await today()).calls, usedFree + 1, "today's raised budget is back to the free limits");
   await finish(t);
-  await pool.query("update companion_private.chat_quota set daily_calls = $1", [quotaBefore]);
+  await pool.query("update companion_private.chat_quota set daily_calls = $1", [quotaBefore.daily_calls]);
+  // Raised, as while the wallet is on: the next call without it puts the budget back to the quota.
   await pool.query("update public.compute_budgets set max_model_calls = 1000000 where owner_id = $1 and companion_id = $2 and period_start <= now() and now() < period_end", [A.owner, A.companion]);
   await pool.query("update companion_private.wallet_policy set enabled = true");
-  passed("while the wallet is on, the free daily budget does not stop a Companion; turned off, it does again the same day");
+  passed("while the wallet is on, credits pay for what the day's quota does not cover; turned off, the quota is all there is, the same day");
 
   // ---- operators: cap, policy and credits, each logged ----
   const logged = async (action: string) => (await pool.query(
@@ -239,7 +248,7 @@ try {
   // What the operator sees before and after: the balance and its last movements, the newest first.
   const seen = (await pool.query("select companion_admin.owner_wallet($1) as w", [A.owner])).rows[0]!.w;
   assert.deepEqual([seen.enabled, seen.wallet, seen.entries.length <= 30, seen.entries.slice(0, 2).map((e: { kind: string; free: number; paid: number; note: string }) => [e.kind, e.free, e.paid, e.note])],
-    [true, { freeCredits: 0, paidCredits: 0, state: "ACTIVE" }, true, [["ADJUST", -150, 0, "take back"], ["ADJUST", 50, 0, "beta tester"]]]);
+    [true, { freeCredits: 0, paidCredits: 0, owedCredits: 0, state: "ACTIVE" }, true, [["ADJUST", -150, 0, "take back"], ["ADJUST", 50, 0, "beta tester"]]]);
   // Looking opens no wallet and gives no welcome gift.
   const newcomer = (await pool.query("with u as (insert into auth.users(id, email) values (gen_random_uuid(), 'newcomer@wallet-fixture.test') returning id) insert into public.owners(auth_user_id, display_name) select id, 'Newcomer' from u returning id")).rows[0]!.id;
   assert.deepEqual((await pool.query("select companion_admin.owner_wallet($1) as w", [newcomer])).rows[0]!.w, { enabled: true, wallet: null, entries: [] });
@@ -283,6 +292,7 @@ try {
 } finally {
   await pool.query(`update companion_private.wallet_policy set enabled = $1, welcome_credits = $2, credits_per_cent = $3, background_floor = $4`,
     [policyBefore.enabled, policyBefore.welcome_credits, policyBefore.credits_per_cent, policyBefore.background_floor]).catch(() => undefined);
+  await pool.query("update companion_private.chat_quota set daily_calls = $1, owner_daily_calls = $2", [quotaBefore.daily_calls, quotaBefore.owner_daily_calls]).catch(() => undefined);
   await pool.query("update companion_private.platform_spend_cap set enabled = $1, daily_cost_minor = $2",
     [capBefore.enabled, capBefore.daily_cost_minor]).catch(() => undefined);
   await new Promise(resolve => server.close(resolve));

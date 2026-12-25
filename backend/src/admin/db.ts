@@ -19,6 +19,7 @@ export type AdminFunction = "chat_report_page" | "chat_report_resolve" | "dm_rep
   | "badges" | "badge_set" | "badge_grant"
   | "crisis_page" | "crisis_waiting" | "crisis_handle" | "app_errors" | "owner_wallet" | "owner_content" | "profile_clear" | "backup_state" | "import_counts"
   | "settings_seen" | "push_results"
+  | "billing" | "owner_billing" | "billing_plan_set" | "billing_product_set" | "billing_policy_set" | "wallet_freeze"
   | "content_safety" | "pictures_pending" | "picture_page" | "picture_open" | "picture_review" | "picture_restore" | "pictures_fine";
 
 /**
@@ -62,6 +63,10 @@ const KNOWN: readonly (readonly [RegExp, string])[] = [
   [/^unknown feature$/, "没有这个功能开关。"],
   [/^fixed cost not found$/, "没有这个固定月费项目。"],
   [/^credits must be a non-zero whole number$/, "积分要填不为 0 的整数。"],
+  [/^wallet already in that state$/, "钱包已经是这个状态了,没有重复执行。"],
+  [/^credits were sold at this rate$/, "已经有人买过积分,“1 分钱等于几积分”不能再改,不然他们手里的积分就变了。要调价,就新增一个给得更多或更少的积分包。"],
+  [/^product already sold$/, "这个商品已经卖出去过,不能换种类。请新增一个编号。"],
+  [/^plan not found$/, "没有这一档会员,请先新增。"],
   [/^already the built-in wording$/, "这一段现在用的已经是内置文字。"],
   [/^feedback not found$/, "没有找到这条反馈,可能用户已经删除了账号。"],
   [/^feedback already in that state$/, "这条反馈已经是这个状态了。"],

@@ -3,6 +3,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { promisify } from "node:util";
 import { gzip } from "node:zlib";
 import { CONNECTOR_PACKAGE, CONNECTOR_ROUTE } from "../agent/connector-package.ts";
+import { BillingDoor, STORE_ROUTE } from "../billing/http.ts";
 import type { Connections } from "../connections/model.ts";
 import type { Tools } from "../tools/box.ts";
 import { MAX_IMPORT_BYTES } from "../companion-import/policy.ts";
@@ -55,14 +56,14 @@ const PREFLIGHT_SECONDS = "7200";
 // this much; past it the connection is broken after all.
 const MAX_DISCARDED_BYTES = 32 * 1024 * 1024;
 
-const collectBody = async (request: IncomingMessage, most: number): Promise<unknown> => {
+const collectBody = async (request: IncomingMessage, most: number, discarded = MAX_DISCARDED_BYTES): Promise<unknown> => {
   const chunks: Buffer[] = [];
   let bytes = 0;
   try {
     for await (const chunk of request) {
       const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
       bytes += buffer.length;
-      if (bytes > MAX_DISCARDED_BYTES) break;
+      if (bytes > discarded) break;
       if (bytes > most) chunks.length = 0;
       else chunks.push(buffer);
     }
@@ -84,9 +85,10 @@ const collectBody = async (request: IncomingMessage, most: number): Promise<unkn
  * The body of a request, not read yet: the API asks for it once it knows who is asking. Until then it
  * waits in the connection, and a request that is refused before that never has its body in memory (Node
  * reads what is left of it and drops it, so the refusal still reaches a caller in the middle of
- * sending). `free` gives its room back when the request has been answered.
+ * sending). `free` gives its room back when the request has been answered. `short`: a body over the limit is
+ * refused at its length.
  */
-const pendingBody = (request: IncomingMessage, room: BodyRoom) => {
+const pendingBody = (request: IncomingMessage, room: BodyRoom, short: boolean) => {
   let free = (): void => undefined;
   const read = async (who: string): Promise<unknown> => {
     const length = request.headers["content-length"];
@@ -94,9 +96,10 @@ const pendingBody = (request: IncomingMessage, room: BodyRoom) => {
     const most = mostBytes(request);
     // One that does not say how long it is may be as long as is allowed; one that says too much is not kept at all.
     const bytes = length === undefined ? most : Number(length);
+    if (bytes > most && short) throw new RequestProblem(413, "REQUEST_TOO_LARGE", "Request body is too large.");
     if (bytes > most) return collectBody(request, 0);
     free = room.take(who, bytes);
-    return collectBody(request, most);
+    return collectBody(request, most, short ? most : undefined);
   };
   return { read, free: () => free() };
 };
@@ -170,6 +173,8 @@ export const createMobileHttpServer = (
   behindFly = false,
   /** Told of every answer of 500 and 503: which route, and the code the app got (errors/faults.ts). */
   onFault?: (what: string) => void,
+  /** Buying; closed (404) without a store. */
+  billing = new BillingDoor(),
 ) => {
   const room = new BodyRoom();
   const api = new MvpApiBoundary({
@@ -178,6 +183,7 @@ export const createMobileHttpServer = (
     ...(chat.catalog === undefined ? {} : { catalog: chat.catalog }),
     ...(chat.connections === undefined ? {} : { connections: chat.connections }),
     ...(chat.tools === undefined ? {} : { tools: chat.tools }),
+    billing,
   });
 
   return createServer({ requestTimeout: REQUEST_ARRIVES_MS, headersTimeout: HEADERS_ARRIVE_MS, keepAliveTimeout: KEEP_ALIVE_MS }, async (request, response) => {
@@ -199,10 +205,12 @@ export const createMobileHttpServer = (
     if (MCP_ROUTE.test(url)) request.url = "/mcp";
     const gone = new AbortController();
     response.once("close", () => { if (!response.writableEnded) gone.abort(); });
-    const body = pendingBody(request, room);
+    const store = STORE_ROUTE.test(url), body = pendingBody(request, room, store);
     const route = () => `${request.method} ${request.url?.split("?", 1)[0]}`;
     try {
-      const result = await api.handle(toBoundaryRequest(request, url, gone.signal, addressOf(request, behindFly), body.read));
+      const asked = toBoundaryRequest(request, url, gone.signal, addressOf(request, behindFly), body.read);
+      // A store's own notices are signed, not signed in.
+      const result = await (store ? billing.notice(asked) : api.handle(asked));
       if (result.status === 500 || result.status === 503) {
         onFault?.(`${route()} ${result.status} ${(result.body as { code?: unknown } | undefined)?.code}`);
       }

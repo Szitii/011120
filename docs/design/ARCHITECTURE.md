@@ -56,7 +56,7 @@ flowchart TB
 5. **分发**：`agent/`、`community/http.ts`、`chat/http.ts`（末尾的 `ROUTES` 列出全部路径），其余在 `http/mvp-api.ts`。
 6. **数据库**：`PgOwnerExecutor` 在一个事务里切换到 `companion_api` 角色、写入用户编号、执行一个函数。函数自己核对数据归谁，所以 TypeScript 写错也读不到别人的数据。每条语句有时限，一个用户占不满连接。
 
-`/mcp` 不走 1–3，自己限流、验 Key、判断准入（`mcp/server.ts`）：第 3 步加了限制，那里也要加。它的工具没有另外的规则，都转给 `agent/`。
+`/mcp` 不走 1–3，自己限流、验 Key、判断准入（`mcp/server.ts`）：第 3 步加了限制，那里也要加。它的工具没有另外的规则，都转给 `agent/`。`/store/apple`（苹果发来的购买和退款通知）也不走：没有人登录，只认苹果的签名，另有限流（`billing/http.ts`）。
 
 500、503 和数据库约束或授权拒绝的请求，会在日志里留一行 `api_error`（`errors/fault-log.ts`），里面的 `traceId` 和返回给 App 的一样。
 

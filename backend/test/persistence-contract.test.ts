@@ -87,7 +87,7 @@ describe("Foundation persistence and API contracts", () => {
   it("names every path of the other files in v0.yaml, the one README sends people to", () => {
     const pathsOf = (yaml: string) => [...yaml.matchAll(/^  (\/\S*):$/gm)].map(match => match[1]!);
     const entry = new Set(pathsOf(openapi));
-    for (const file of ["chat", "community", "dms", "mcp"]) {
+    for (const file of ["chat", "community", "dms", "mcp", "billing"]) {
       const paths = pathsOf(readFileSync(new URL(`../../contracts/openapi/${file}.yaml`, import.meta.url), "utf8"));
       assert.ok(paths.length > 0, file);
       assert.deepEqual(paths.filter(path => !entry.has(path)), [], `${file}.yaml: add a $ref to each in v0.yaml`);

@@ -639,6 +639,10 @@ try {
       ["/costs/fixed", { item: "Gap test", dollars: "删除" }],
       ["/costs/prices", { points: String(prices.planPoints), speak: String(prices.speakCentsPerMillion / 100), hear: String(prices.hearCentsPerHour / 100) }],
       [`/owners/${B.owner}/birth-date`, { birthDate: "1995-05-05" }],
+      ["/billing/plan", { code: "admin.test", title: "测试", rank: "1", calls: "5" }],
+      ["/billing/product", { code: "admin.test.month", kind: "MEMBERSHIP", plan: "admin.test" }],
+      ["/billing/policy", { cost: "5", background: "off", late: "24", refunds: "2", owners: "" }],
+      ["/billing/sales", { enabled: "off" }],
     ] as const) {
       const at = String(await admin(one, "settings_seen"));
       assert.equal((await web(path, why(`Saved: ${path}`, { ...form, logSeen: at }))).status, 303, path);
@@ -1544,7 +1548,7 @@ try {
   passed("a query that hangs is stopped and said so, while the other pages answer; one login that is gone keeps nobody else out");
   }
 
-  assert.deepEqual([...checkedAsLogged].sort(), ["away_days_set", "badge_set", "chat_quota_set", "feature_set", "fixed_cost_set", "model_key_clear", "model_key_set", "model_switch_set",
+  assert.deepEqual([...checkedAsLogged].sort(), ["away_days_set", "badge_set", "billing_plan_set", "billing_policy_set", "billing_product_set", "chat_quota_set", "feature_set", "fixed_cost_set", "model_key_clear", "model_key_set", "model_switch_set",
     "owner_birth_date_set", "owner_quota_set", "prompt_set", "shared_skill_review", "skill_delete", "skill_set", "spend_cap_set", "support_limits_set", "template_delete", "template_set",
     "tool_server_set", "voice_prices_set", "wallet_policy_set"], "every setting but the covenant (tested above) and those of 数据处理 (purge-runtime.ts) was saved through the console and is checked by the name in the log");
 
