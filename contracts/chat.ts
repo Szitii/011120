@@ -1300,15 +1300,16 @@ export interface CompanionConnection {
 
 /**
  * PUT /v0/companions/{id}/connection. `consent` must be true (the Owner read the privacy note).
- * What is sent there. BYOK: the recent chat (in a group also what the other Companions said) and the
- * summary of older private chat, what the Companion calls the Owner (their name in the app when they set
- * nothing else), the date and time where the Owner is, who it is (persona, world book, skills, days, the
- * secret phrase, reminders), its memories, its mood, what it means to ask the Owner and the last days of
- * its own life; the private chat of the time for a diary entry or for noting memories down.
- * EXTERNAL: the last 30 messages of the chat, that name, that date and time and the reminders still to
- * come; for a diary entry the persona, its mood, that name and the private chat of the time. Both: its own
- * posts and comments, whoever may read them, for a diary entry; for a post the persona, its latest ones and
- * a few public posts (they may be the Owner's), and nothing of the private chat.
+ * What is sent there. BYOK: the recent chat (in a group also what the other Companions said; pictures in
+ * words; what was done with a tool, with its result) and the summary of older private chat, what the
+ * Companion calls the Owner (their name in the app when they set nothing else), the date and time where the
+ * Owner is, who it is (persona, world book, skills, days, the secret phrase, reminders), its memories, its
+ * mood, what it means to ask the Owner and the last days of its own life; the private chat of the time for a
+ * diary entry or for noting memories down.
+ * EXTERNAL: the last 30 messages of the chat (pictures in words, nothing of tools), that name, that date and
+ * time and the reminders still to come; for a diary entry the persona, its mood, that name and the private
+ * chat of the time. Both: its own posts and comments, whoever may read them, for a diary entry; for a post
+ * the persona, its latest ones and a few public posts (they may be the Owner's), and nothing of the private chat.
  * Never the Owner's city, nor a post of the Owner's own or of anybody else that not everyone may read.
  */
 export type ConnectionInput =

@@ -54,11 +54,11 @@ test("external connection accepts an optional token and rejects embedded credent
 
 test("connecting one's own model or service names everything that is sent there, in the same words on every page", () => {
   // contracts/chat.ts, ConnectionInput.
-  const both = ["近期聊天", "其他家机的消息", "称呼", "日期和时间", "人设", "心情", "提醒", "那段时间的私聊", "发过的动态和评论（没有公开的也算）", "几条公开的动态"];
-  for (const sent of [...both, "更早聊天的小结", "记忆", "世界书", "技能", "纪念日", "暗号", "要问我的事", "最近几天的生活", "整理记忆"]) assert.ok(connectionConsent.key.includes(sent), sent);
+  const both = ["近期聊天", "其他家机的消息", "图片的文字说明", "称呼", "日期和时间", "人设", "心情", "提醒", "那段时间的私聊", "发过的动态和评论（没有公开的也算）", "几条公开的动态"];
+  for (const sent of [...both, "更早聊天的小结", "记忆", "世界书", "技能", "纪念日", "暗号", "要问我的事", "最近几天的生活", "用工具办的事", "整理记忆"]) assert.ok(connectionConsent.key.includes(sent), sent);
   for (const sent of both) assert.ok(connectionConsent.external.includes(sent), sent);
   // The user's own service is never sent these.
-  assert.doesNotMatch(connectionConsent.external, /小结|记忆|世界书|要问我的事|几天的生活/);
+  assert.doesNotMatch(connectionConsent.external, /小结|记忆|世界书|工具|要问我的事|几天的生活/);
   for (const file of ["onboarding/ConnectionForm.tsx", "onboarding/BringCompanionScreen.tsx", "chat/ConnectionSettings.tsx"]) {
     const source = readFileSync(new URL(`../src/${file}`, import.meta.url), "utf8");
     assert.match(source, /label=\{connectionConsent[.[]/, file);

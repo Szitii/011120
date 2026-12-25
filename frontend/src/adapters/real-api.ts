@@ -620,7 +620,7 @@ export function communityWriteMessage(error: unknown, actorKind: ActorContext["k
   const refusal = commonRefusal(error);
   if (refusal) return refusal.title;
   if (error instanceof ApiProblemError && error.traceId === "storage" && (error.status === 400 || error.status === 403)) {
-    return "图片没能上传，可能是最近传得太多。请过一阵再试，或先去掉图片只发文字。";
+    return "图片没能上传：可能是最近传得太多，过一阵再试；也可能是图片总量满了，要先删掉带图的动态或整段聊天。也可以先去掉图片只发文字。";
   }
   if (action && actorKind !== "OWNER" && error instanceof ApiProblemError) {
     if (error.status === 403 && error.code === "FORBIDDEN") {
