@@ -12,8 +12,8 @@
  * answer private chat; the address is never written to a log, an answer or an error; and a key that is
  * unknown, expired or revoked gets one and the same answer.
  */
-import type { MvpHttpRequest, MvpHttpResponse, OwnerSessionResolver } from "../http/types.ts";
-import { ApiAuthenticationError } from "../http/types.ts";
+import { callerOf } from "../http/limits.ts";
+import { ApiAuthenticationError, RequestProblem, type MvpHttpRequest, type MvpHttpResponse, type OwnerSessionResolver } from "../http/types.ts";
 import { VERSION } from "../version.ts";
 import { answerOf, callTool, toolsFor, type McpCaller } from "./tools.ts";
 
@@ -172,18 +172,27 @@ export class McpDoor {
       const origin = header("origin");
       if (origin !== undefined && !ORIGINS.has(origin)) throw new McpProblem(403, "This origin may not call the server.");
       this.#perAddress.take(network(request.address));
-      // What the body says is read first, so that a refused key can be answered in the shape that was asked for;
-      // what is wrong with the body is told only to a key that works.
-      let malformed: unknown;
-      try { message = messageOf(request.body); current = speaksCurrent(message, header); } catch (error) { malformed = error; }
-      let caller: McpCaller;
+      // The key comes before the body: whoever has none keeps nothing waiting. Only a refused key in an address has its
+      // body read all the same, to be answered in the shape that was asked for, and all of those share one caller's
+      // room. What is wrong with the body is told only to a key that works.
+      let caller: McpCaller | undefined, refused: unknown, malformed: unknown;
       try {
         caller = { traceId, session: await this.#session(inAddress ?? header("authorization")?.match(/^Bearer +(\S+)$/i)?.[1], inAddress !== undefined) };
       } catch (error) {
+        if (!(error instanceof McpProblem) || inAddress === undefined) throw error;
+        refused = error;
+      }
+      const body = request.read === undefined ? request.body : await request.read(caller === undefined ? "refused keys" : callerOf(caller.session)).catch((error: unknown) => {
+        // To this door a body that is no JSON is no message: it answers in its own protocol.
+        if (error instanceof RequestProblem && error.code === "INVALID_JSON") return undefined;
+        throw error;
+      });
+      try { message = messageOf(body); current = speaksCurrent(message, header); } catch (error) { malformed = error; }
+      if (caller === undefined) {
         // An AI app shows its model what a tool answers, but turns an HTTP error into a message of its
         // own: a key in an address that dies while in use says so as the tool's answer.
-        if (error instanceof McpProblem && inAddress !== undefined && message?.method === "tools/call" && message.id !== undefined) return said(error.message, false);
-        throw error;
+        if (message?.method === "tools/call" && message.id !== undefined) return said((refused as McpProblem).message, false);
+        throw refused;
       }
       this.#perKey.take(caller.session.agent.keyId);
       if (malformed !== undefined) throw malformed;

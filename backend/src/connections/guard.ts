@@ -7,7 +7,7 @@
  *     an IP written directly in the URL is checked the same way;
  *   - no redirects are followed, the answer is capped in size and the call in time.
  */
-import { lookup as dnsLookup, type LookupAddress } from "node:dns";
+import { Resolver, type lookup, type LookupAddress } from "node:dns";
 import { request } from "node:https";
 import { BlockList, isIP } from "node:net";
 
@@ -56,10 +56,32 @@ export class BlockedAddressError extends Error {
   constructor() { super("The address is not public."); this.name = "BlockedAddressError"; }
 }
 
-type Lookup = typeof dnsLookup;
+type Lookup = typeof lookup;
 
-/** A dns.lookup that fails unless every address is public; answers in whichever form the caller asked for. */
-export function publicLookup(resolve: Lookup = dnsLookup): Lookup {
+/**
+ * What a name an Owner typed in resolves to, asked over the network directly. dns.lookup would ask in one of four
+ * threads that everything else this server looks up shares (sign-in, database, model providers), and holds it for as
+ * long as nobody answers. Only when neither kind of address is found is the name not found.
+ */
+export function resolveWith(resolver: Pick<Resolver, "resolve4" | "resolve6">): Lookup {
+  return ((hostname: string, _options: unknown, done: (error: Error | null, addresses: LookupAddress[]) => void) => {
+    const found: LookupAddress[] = [];
+    let failed: Error | null = null, left = 2;
+    const answer = (family: 4 | 6) => (error: Error | null, addresses: string[]) => {
+      if (error !== null) failed ??= error;
+      else found.push(...addresses.map(address => ({ address, family })));
+      left -= 1;
+      if (left === 0) done(found.length > 0 ? null : failed, found.sort((a, b) => a.family - b.family));
+    };
+    resolver.resolve4(hostname, answer(4));
+    resolver.resolve6(hostname, answer(6));
+  }) as unknown as Lookup;
+}
+/** Two tries, so that one lost packet does not make a good address unreachable: some seven seconds at most. */
+const byNetwork = resolveWith(new Resolver({ timeout: 2_000, tries: 2 }));
+
+/** A lookup that fails unless every address is public; answers in whichever form the caller asked for. */
+export function publicLookup(resolve: Lookup = byNetwork): Lookup {
   return ((hostname: string, options: unknown, callback: unknown) => {
     const done = (typeof options === "function" ? options : callback) as (error: Error | null, address?: unknown, family?: number) => void;
     const wanted = (typeof options === "object" && options !== null ? options : {}) as { all?: boolean };
@@ -99,7 +121,7 @@ export type PostRaw = (url: URL, headers: Record<string, string>, body: unknown,
 const MAX_ANSWER_BYTES = 512 * 1024;
 
 /** POSTs JSON to a checked URL through publicLookup. Rejects on a blocked address, timeout, abort or oversized answer. */
-export function createPostRaw(resolve: Lookup = dnsLookup): PostRaw {
+export function createPostRaw(resolve: Lookup = byNetwork): PostRaw {
   const lookup = publicLookup(resolve);
   return (url, headers, body, { signal, timeoutMs, enough }) => new Promise<RawResult>((resolvePost, reject) => {
     const payload = Buffer.from(JSON.stringify(body));
@@ -132,7 +154,7 @@ export function createPostRaw(resolve: Lookup = dnsLookup): PostRaw {
 }
 
 /** The same call, for an answer that is one JSON document. */
-export function createPostJson(resolve: Lookup = dnsLookup): PostJson {
+export function createPostJson(resolve: Lookup = byNetwork): PostJson {
   const post = createPostRaw(resolve);
   return async (url, headers, body, options) => {
     const answer = await post(url, headers, body, options);

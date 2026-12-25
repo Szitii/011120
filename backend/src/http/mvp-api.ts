@@ -13,9 +13,10 @@ import { parseCharacterCard, parserMetadata } from "../companion-import/parser.t
 import { ImportPolicyError } from "../companion-import/errors.ts";
 import { admit, admitRequest, ContentNotAllowed, contentOf, settingOf, storedItem, textOf } from "../content/guard.ts";
 import { admitImport } from "../content/import.ts";
-import { MAX_CHAT_LOG_BYTES, parseChatLog } from "../chat-log/parse.ts";
-import { CHAT_LOG_PARSER_VERSION, twinOf } from "../chat-log/twin.ts";
-import { AI_CHAT_PARSER_VERSION, aiCompanionOf } from "../companion-import/ai-chat.ts";
+import { MAX_CHAT_LOG_BYTES } from "../chat-log/parse.ts";
+import { readExport } from "../chat-log/reader.ts";
+import { CHAT_LOG_PARSER_VERSION } from "../chat-log/twin.ts";
+import { AI_CHAT_PARSER_VERSION } from "../companion-import/ai-chat.ts";
 import { LETTER_PARSER_VERSION, LETTER_REQUEST, MAX_LETTER_CHARS, readLetter } from "../companion-import/letter.ts";
 import type { AiChatImportInput } from "../../../contracts/chat.ts";
 import { PostgresPersistenceError } from "../persistence/postgres/types.ts";
@@ -435,8 +436,7 @@ const requireChatLogTwin = async (session: AuthenticatedOwnerSession): Promise<v
  */
 const readChatLogSpeakers: Handler = async ({ request, session }) => {
   await requireChatLogTwin(session);
-  const log = parseChatLog(chatLogText(requireObject(request, ["text"]).text));
-  return [200, { format: log.format, messages: log.messages.length, speakers: log.speakers }];
+  return [200, await readExport("SPEAKERS", { text: chatLogText(requireObject(request, ["text"]).text) }, request.gone)];
 };
 
 /**
@@ -453,10 +453,10 @@ const createChatLogImport: Handler = async (context) => {
   await requireChatLogTwin(context.session);
   const body = requireObject(context.request, ["text", "speaker", "name", "consent"]);
   if (body.consent !== true) throw new RequestProblem(400, "CONSENT_REQUIRED", "consent must be true: the person in the chat has agreed.");
-  const log = parseChatLog(chatLogText(body.text));
-  const twin = twinOf(log, requireString(body.speaker, "speaker", 1, 200), body.name === undefined ? undefined : requireString(body.name, "name", 1, 200));
+  const twin = await readExport("TWIN", { text: chatLogText(body.text), speaker: requireString(body.speaker, "speaker", 1, 200),
+    name: body.name === undefined ? undefined : requireString(body.name, "name", 1, 200) }, context.request.gone);
   const review = await importCard(context, twin.card, CHAT_LOG_PARSER_VERSION, idempotencyKeyHash, CHAT_LOG_CONSENT.version);
-  return [201, { ...review, chatLog: { format: log.format, messages: twin.messages, examples: twin.examples } }];
+  return [201, { ...review, chatLog: { format: twin.format, messages: twin.messages, examples: twin.examples } }];
 };
 
 /** The last time a date can hold. */
@@ -478,8 +478,8 @@ const aiChatMessages = (value: unknown): AiChatImportInput["messages"] => {
 const createAiChatImport: Handler = async (context) => {
   const idempotencyKeyHash = idempotencyHash(context, "companion-import");
   const body = requireObject(context.request, ["source", "name", "messages"]);
-  const made = aiCompanionOf({ source: oneOf(body.source, ["CHATGPT", "CLAUDE", "OTHER"] as const, "source"),
-    name: requireString(body.name, "name", 1, 200), messages: aiChatMessages(body.messages) });
+  const made = await readExport("AI_CHAT", { input: { source: oneOf(body.source, ["CHATGPT", "CLAUDE", "OTHER"] as const, "source"),
+    name: requireString(body.name, "name", 1, 200), messages: aiChatMessages(body.messages) } }, context.request.gone);
   const review = await importCard(context, made.card, AI_CHAT_PARSER_VERSION, idempotencyKeyHash);
   return [201, { ...review, aiChat: { messages: made.messages, examples: made.examples } }];
 };
@@ -640,14 +640,7 @@ export class MvpApiBoundary {
     const mcp = MCP_ROUTE.test(sent.url);
     const traceId = mcp ? this.#id() : header(sent, "x-trace-id") ?? this.#id();
     try {
-      if (mcp) {
-        // To the MCP door a body that is no JSON is no message: it answers in its own protocol.
-        const body = sent.read === undefined ? sent.body : await sent.read(sent.address ?? "").catch((error: unknown) => {
-          if (error instanceof RequestProblem && error.code === "INVALID_JSON") return undefined;
-          throw error;
-        });
-        return await this.#mcp.handle({ ...sent, body }, traceId);
-      }
+      if (mcp) return await this.#mcp.handle(sent, traceId);
       // Where an AI app looks for the sign-in page of an MCP server: there is none, the key is all.
       if (sent.url.startsWith("/.well-known/")) return problem(...NOT_FOUND, traceId);
       const url = URL.parse(sent.url, "https://api.companion-social.invalid");

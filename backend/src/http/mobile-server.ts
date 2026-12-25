@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { CONNECTOR_PACKAGE, CONNECTOR_ROUTE } from "../agent/connector-package.ts";
 import type { Connections } from "../connections/model.ts";
@@ -9,10 +10,10 @@ import type { ChatCatalog } from "../chat/models.ts";
 import { ChatReplies, devChatModel } from "../chat/replies.ts";
 import { devCloner, devSpeaker, devTranscriber, VoiceCatalog, Voices } from "../chat/voices.ts";
 import { MCP_ROUTE } from "../mcp/server.ts";
-import { MvpApiBoundary } from "./mvp-api.ts";
+import { mapError, MvpApiBoundary } from "./mvp-api.ts";
 import { VERSION } from "../version.ts";
 import type { databaseHealth } from "./health.ts";
-import { addressOf, BodyRoom } from "./limits.ts";
+import { addressOf, BodyRoom, Leftovers, Line, RequestLimits, type BodyShare } from "./limits.ts";
 import { RequestProblem, type MvpHttpRequest, type OwnerSessionResolver } from "./types.ts";
 
 /**
@@ -22,13 +23,16 @@ import { RequestProblem, type MvpHttpRequest, type OwnerSessionResolver } from "
  * and while they do, everybody else waits.
  */
 const MAX_BODY_BYTES = 64 * 1024;
+/** A chat export is a whole file; there is room for the JSON around the text and for the escapes inside it. */
+const EXPORT_ROUTE = /^\/v0\/(?:chat-logs\/speakers|companion-imports\/(?:chat-log|ai-chat))\/?(?:\?|$)/;
+/** They are read one at a time (Line), and up to this size in a line of their own: nobody with an hour of talk waits for the years of others. */
+const SHORT_EXPORT_BYTES = 512 * 1024;
 const LARGER_BODIES: readonly (readonly [path: RegExp, bytes: number])[] = [
   // A minute of audio, base64 in JSON; a character card, whatever its spacing; a moving letter.
   [/^\/v0\/(?:chats\/[\w-]+\/voice|voices|companion-imports(?:\/letter)?)\/?(?:\?|$)/, Math.max(MAX_IMPORT_BYTES, MAX_VOICE_REQUEST_BYTES)],
   // The Owner's own agent may answer with 24,000 characters: 144 KB when it escapes them.
   [/^\/v0\/agent\/chat\/reply\/?(?:\?|$)/, 160 * 1024],
-  // A chat export is a whole file; there is room for the JSON around the text and for the escapes inside it.
-  [/^\/v0\/(?:chat-logs\/speakers|companion-imports\/(?:chat-log|ai-chat))\/?(?:\?|$)/, MAX_CHAT_LOG_BYTES + 512 * 1024],
+  [EXPORT_ROUTE, MAX_CHAT_LOG_BYTES + 512 * 1024],
 ];
 const mostBytes = (request: IncomingMessage): number =>
   (request.method === "POST" ? LARGER_BODIES.find(([path]) => path.test(request.url ?? ""))?.[1] : undefined) ?? MAX_BODY_BYTES;
@@ -44,27 +48,30 @@ const HEADERS_ARRIVE_MS = 20_000;
 /** How long a browser may remember what OPTIONS said of an address: two hours, the longest Chrome keeps it. Not told, it asks again every few seconds. */
 const PREFLIGHT_SECONDS = "7200";
 
-// A body over its limit is read to its end and thrown away, so the sender gets the 413 (answering in the
-// middle of an upload breaks the connection instead, and an app cannot tell that from no network). Up to
-// this much; past it the connection is broken after all.
-const MAX_DISCARDED_BYTES = 32 * 1024 * 1024;
+const tooLarge = (): RequestProblem => new RequestProblem(413, "REQUEST_TOO_LARGE", "Request body is too large.");
 
-const collectBody = async (request: IncomingMessage, most: number): Promise<unknown> => {
+/** A body as it comes in. One that is refused halfway is left in the connection (Leftovers). */
+const collectBody = async (request: IncomingMessage, most: number, share: BodyShare, arrived: (bytes: number) => Promise<void>): Promise<unknown> => {
   const chunks: Buffer[] = [];
   let bytes = 0;
-  try {
-    for await (const chunk of request) {
-      const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-      bytes += buffer.length;
-      if (bytes > MAX_DISCARDED_BYTES) break;
-      if (bytes > most) chunks.length = 0;
-      else chunks.push(buffer);
-    }
-  } catch {
+  await new Promise<void>((resolve, reject) => {
     // The caller hung up halfway: nobody reads this answer.
-    throw new RequestProblem(400, "INVALID_REQUEST", "The request body did not arrive.");
-  }
-  if (bytes > most) throw new RequestProblem(413, "REQUEST_TOO_LARGE", "Request body is too large.");
+    const left = (): void => { reject(new RequestProblem(400, "INVALID_REQUEST", "The request body did not arrive.")); };
+    const take = (chunk: Buffer): void => {
+      try {
+        bytes += chunk.length;
+        if (bytes > most) throw tooLarge();
+        share.arrived(chunk.length);
+        chunks.push(chunk);
+      } catch (error) {
+        request.off("data", take).pause();
+        reject(error);
+      }
+    };
+    if (request.destroyed) left();
+    else request.on("data", take).once("end", resolve).once("error", left).once("close", left);
+  });
+  await arrived(bytes);
   const raw = Buffer.concat(chunks).toString("utf8");
   if (raw.trim() === "") return undefined;
   try {
@@ -74,25 +81,35 @@ const collectBody = async (request: IncomingMessage, most: number): Promise<unkn
   }
 };
 
+interface Exports { readonly short: Line; readonly long: Line }
+
 /**
  * The body of a request, not read yet: the API asks for it once it knows who is asking. Until then it
- * waits in the connection, and a request that is refused before that never has its body in memory (Node
- * reads what is left of it and drops it, so the refusal still reaches a caller in the middle of
- * sending). `free` gives its room back when the request has been answered.
+ * waits in the connection, and a request that is refused before that never has its body in memory. A chat
+ * export waits for its turn once it is here (`exports`). `free` gives its room back, and its turn to the
+ * next one, when the request has been answered.
  */
-const pendingBody = (request: IncomingMessage, room: BodyRoom) => {
-  let free = (): void => undefined;
+const pendingBody = (request: IncomingMessage, room: BodyRoom, exports: Exports, leftovers: Leftovers, gone: AbortSignal) => {
+  let share: BodyShare | undefined, next: (() => void) | undefined;
   const read = async (who: string): Promise<unknown> => {
     const length = request.headers["content-length"];
     if (length === undefined && request.headers["transfer-encoding"] === undefined) return undefined;
     const most = mostBytes(request);
-    // One that does not say how long it is may be as long as is allowed; one that says too much is not kept at all.
+    // One that does not say how long it is may be as long as is allowed; one that says too much is not begun.
     const bytes = length === undefined ? most : Number(length);
-    if (bytes > most) return collectBody(request, 0);
-    free = room.take(who, bytes);
-    return collectBody(request, most);
+    if (bytes > most) {
+      // Whoever comes to the MCP door may have no key at all, and keeps nothing waiting (mcp/server.ts).
+      if (request.url !== "/mcp") await leftovers.outlast(request);
+      throw tooLarge();
+    }
+    share = room.take(who, bytes);
+    return collectBody(request, most, share, async arrived => {
+      if (!EXPORT_ROUTE.test(request.url ?? "")) return;
+      next = await (arrived <= SHORT_EXPORT_BYTES ? exports.short : exports.long).turn(who, gone);
+      if (gone.aborted) throw new RequestProblem(400, "INVALID_REQUEST", "The caller hung up.");
+    });
   };
-  return { read, free: () => free() };
+  return { read, free: () => { share?.free(); next?.(); } };
 };
 
 const toBoundaryRequest = (request: IncomingMessage, url: string, gone: AbortSignal, address: string, read: (who: string) => Promise<unknown>): MvpHttpRequest => ({
@@ -147,9 +164,10 @@ export const createMobileHttpServer = (
   /** Told of every answer of 500 and 503: which route, and the code the app got (errors/faults.ts). */
   onFault?: (what: string) => void,
 ) => {
-  const room = new BodyRoom();
+  const room = new BodyRoom(), exports: Exports = { short: new Line(), long: new Line() }, leftovers = new Leftovers(), limits = new RequestLimits();
   const api = new MvpApiBoundary({
     sessions,
+    limits,
     replies: chat.replies,
     ...(chat.catalog === undefined ? {} : { catalog: chat.catalog }),
     ...(chat.connections === undefined ? {} : { connections: chat.connections }),
@@ -158,16 +176,27 @@ export const createMobileHttpServer = (
 
   return createServer({ requestTimeout: REQUEST_ARRIVES_MS, headersTimeout: HEADERS_ARRIVE_MS }, async (request, response) => {
     if (request.method === "OPTIONS") {
+      leftovers.drop(request);
       response.writeHead(204, { ...CORS_HEADERS, "access-control-max-age": PREFLIGHT_SECONDS }).end();
       return;
     }
     if (request.url === "/healthz") {
       const { ok, database } = health === undefined ? { ok: true, database: undefined } : await health();
+      leftovers.drop(request);
       writeJson(response, ok ? 200 : 503, { ok, mode, version: VERSION, ...(database === undefined ? {} : { database }) });
       return;
     }
     const url = request.url ?? "/";
     if (request.method === "GET" && CONNECTOR_ROUTE.test(url)) {
+      leftovers.drop(request);
+      try {
+        // Anybody may have it, but not again and again: it is the largest answer to somebody who is not signed in.
+        limits.unsigned(addressOf(request, behindFly));
+      } catch (error) {
+        const { status, body, headers } = mapError(error, randomUUID());
+        writeJson(response, status, body, headers);
+        return;
+      }
       response.writeHead(200, { "content-type": "application/gzip", "cache-control": "no-store" }).end(CONNECTOR_PACKAGE);
       return;
     }
@@ -175,9 +204,10 @@ export const createMobileHttpServer = (
     if (MCP_ROUTE.test(url)) request.url = "/mcp";
     const gone = new AbortController();
     response.once("close", () => { if (!response.writableEnded) gone.abort(); });
-    const body = pendingBody(request, room);
+    const body = pendingBody(request, room, exports, leftovers, gone.signal);
     try {
       const result = await api.handle(toBoundaryRequest(request, url, gone.signal, addressOf(request, behindFly), body.read));
+      leftovers.drop(request);
       writeJson(response, result.status, result.body, result.headers);
       if (result.status === 500 || result.status === 503) {
         onFault?.(`${request.method} ${request.url?.split("?", 1)[0]} ${result.status} ${(result.body as { code?: unknown } | undefined)?.code}`);

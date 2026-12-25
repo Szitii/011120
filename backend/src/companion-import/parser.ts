@@ -24,6 +24,8 @@ import {
   MAX_WORLD_ENTRIES,
   MAX_WORLD_KEY_LENGTH,
   MAX_WORLD_KEYS,
+  MAX_FINDINGS,
+  MAX_KEY_LENGTH,
   MAX_NODES,
   MAX_STRING_LENGTH,
   MAX_TOTAL_STRING_LENGTH,
@@ -91,6 +93,9 @@ function inspectShape(value: unknown, depth: number, budget: ScanBudget): void {
       if (forbiddenObjectKeys.has(key)) {
         throw new ImportPolicyError("IMPORT_FORBIDDEN_OBJECT_KEY", "Import contains a forbidden object key.");
       }
+      if (key.length > MAX_KEY_LENGTH) {
+        throw new ImportPolicyError("IMPORT_STRING_TOO_LONG", "The name of an import field exceeds the parser limit.");
+      }
       inspectShape(nested, depth + 1, budget);
     }
   }
@@ -112,12 +117,13 @@ const lengthOf = (text: string): number => Array.from(text).length;
  * A long text of a card as we keep it: the `<START>` lines that separate example dialogues are blank
  * lines, and the placeholders for the character and the user are the Companion's name and 主人.
  * The name is put in as it is written: a `$` in it means nothing, and it is no longer than a name
- * may be, so the text grows by no more than that for each placeholder.
+ * may be. Once the names alone are longer than what is kept of any text, those further on are left out.
  */
 function filledIn(text: string, name: string): string {
   const shown = cutTo(name, MAX_DISPLAY_NAME_LENGTH);
+  let said = 0;
   return text.replace(/\r\n?/g, "\n").replace(/^[ \t]*<START>[ \t]*$/gim, "")
-    .replace(/\{\{char\}\}|<BOT>|<CHAR>/gi, () => shown).replace(/\{\{user\}\}|<USER>/gi, "主人")
+    .replace(/\{\{char\}\}|<BOT>|<CHAR>/gi, () => (said += shown.length) > 4 * MAX_PERSONA_LENGTH ? "" : shown).replace(/\{\{user\}\}|<USER>/gi, "主人")
     .replace(/\n{3,}/g, "\n\n").trim();
 }
 
@@ -203,6 +209,9 @@ export function parseCharacterCard(payload: Uint8Array): ParseResult {
     preview?: string,
     cut?: { kept: number; total: number },
   ): string => {
+    if (findings.length >= MAX_FINDINGS) {
+      throw new ImportPolicyError("IMPORT_MAX_NODES_EXCEEDED", "Import has more to remark on than the parser limit.");
+    }
     const id = `finding-${++findingSequence}`;
     findings.push(makeFinding({
       id,

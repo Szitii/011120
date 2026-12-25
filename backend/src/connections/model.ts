@@ -51,6 +51,8 @@ const LIFE_TOKENS = 300;
 /** What a model with a small context is told instead of the whole window: this many messages (and memories), about this many characters. */
 const SHORT_MESSAGES = 30;
 const SHORT_CHARS = 3_000;
+/** What an answer may hold, with the thinking some models put into it. */
+const MAX_ANSWER_CHARS = 64_000;
 const TEST_TIMEOUT_MS = 15_000;
 const CALL_TIMEOUT_MS = 90_000;
 const MODEL = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,119}$/;
@@ -103,7 +105,10 @@ async function complete(post: PostJson, connection: Connection, secret: string, 
   });
   if (answer.status < 200 || answer.status > 299) throw new ConnectionFailed(failureOf(answer.status));
   if (answer.body === undefined) throw new ConnectionFailed("BAD_ANSWER");
-  return readCompletion(answer.body);
+  const result = readCompletion(answer.body);
+  // Longer than any model is let write: the other side is whatever the Owner typed in, and reading half a megabyte of its text keeps everybody else waiting.
+  if (result.text.length > MAX_ANSWER_CHARS) throw new ConnectionFailed("BAD_ANSWER");
+  return result;
 }
 
 /** How a test went; `httpStatus` is what the other side answered with, when it answered at all. */
