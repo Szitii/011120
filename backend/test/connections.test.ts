@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
-import type { LookupAddress } from "node:dns";
+import { createHook } from "node:async_hooks";
+import { createSocket } from "node:dgram";
+import { Resolver, type LookupAddress } from "node:dns";
+import { lookup } from "node:dns/promises";
 import { it } from "node:test";
 import { handleChatRequest } from "../src/chat/http.ts";
 import type { ChatClaim, ChatPort, DiaryJob, HistoryShare, MemoryJob } from "../src/chat/port.ts";
 import { ChatReplies, ConnectionFailed, devChatModel } from "../src/chat/replies.ts";
-import { BlockedAddressError, checkUrl, createPostJson, isPublicAddress, publicLookup, type PostJson } from "../src/connections/guard.ts";
+import { BlockedAddressError, checkUrl, createPostJson, isPublicAddress, publicLookup, resolveWith, type PostJson } from "../src/connections/guard.ts";
 import { checkConnection, ConnectedChatModel, Connections, testConnection, type Connection, type ConnectionCheck } from "../src/connections/model.ts";
 import { SecretBox } from "../src/connections/secret-box.ts";
 import { chatFromEnvironment } from "../src/chat/setup.ts";
@@ -67,6 +70,43 @@ it("refuses a name that resolves to any private address, at connection time", as
   // The real HTTPS call never connects to a private address.
   const post = createPostJson(fake([{ address: "127.0.0.1", family: 4 }]));
   await assert.rejects(post(new URL("https://agent.example.com/v1"), {}, {}, { signal: AbortSignal.timeout(2000), timeoutMs: 2000 }), /not public/);
+});
+
+it("asks for both kinds of address, and finds a name that has only one of them", async () => {
+  type Answer = string[] | Error;
+  const ask = (four: Answer, six: Answer) => new Promise<unknown>((resolve, reject) => {
+    const answer = (value: Answer) => (_name: string, done: (error: Error | null, addresses: string[]) => void) => { if (value instanceof Error) done(value, []); else done(null, value); };
+    // IPv6 answers first.
+    const late = (name: string, done: never) => { setImmediate(() => answer(four)(name, done)); };
+    resolveWith({ resolve4: late, resolve6: answer(six) } as never)("agent.example.com", { all: true }, (error, addresses) => { if (error) reject(error); else resolve(addresses); });
+  });
+  const v4 = { address: "8.8.8.8", family: 4 }, v6 = { address: "2606:4700:4700::1111", family: 6 };
+  assert.deepEqual(await ask([v4.address], [v6.address]), [v4, v6], "IPv4 first, whichever came first");
+  assert.deepEqual(await ask([v4.address], new Error("ENODATA")), [v4]);
+  assert.deepEqual(await ask(new Error("ETIMEOUT"), [v6.address]), [v6]);
+  await assert.rejects(ask(new Error("ENOTFOUND"), new Error("ENOTFOUND")), /ENOTFOUND/);
+});
+
+it("does not keep the lookups of the rest of the server waiting for a name nobody answers for", async () => {
+  const silent = createSocket("udp4");
+  await new Promise<void>(resolve => silent.bind(0, "127.0.0.1", resolve));
+  const resolver = new Resolver({ timeout: 200, tries: 1 });
+  resolver.setServers([`127.0.0.1:${silent.address().port}`]);
+  const post = createPostJson(resolveWith(resolver));
+  const call = (ask: PostJson) => ask(new URL("https://nobody-answers.invalid/v1"), {}, {}, { signal: AbortSignal.timeout(5_000), timeoutMs: 5_000 }).then(() => "answered", (error: NodeJS.ErrnoException) => error.code);
+  const waiting = Promise.all(Array.from({ length: 12 }, () => call(post)));
+  let over = false;
+  void waiting.then(() => { over = true; });
+  await lookup("localhost");
+  assert.equal(over, false, "the shared lookup answered first");
+  assert.deepEqual([...new Set(await waiting)], ["ETIMEOUT"]);
+  silent.close();
+  // The same when no resolver is handed over: nothing of it goes through the threads of dns.lookup.
+  const kinds = new Set<string>(), hook = createHook({ init: (_id, type) => { kinds.add(type); } }).enable();
+  const gone = createPostJson()(new URL("https://nobody-answers.invalid/v1"), {}, {}, { signal: AbortSignal.timeout(50), timeoutMs: 50 }).catch(() => undefined);
+  await gone;
+  hook.disable();
+  assert.deepEqual([kinds.has("QUERYWRAP"), kinds.has("GETADDRINFOREQWRAP")], [true, false]);
 });
 
 it("checks what the app sends before anything is called", () => {
@@ -192,6 +232,8 @@ it("answers through the Owner's key or agent, and through the platform without a
     ["AUTH_FAILED", "AUTH_FAILED", "NO_BALANCE", "RATE_LIMITED", "NOT_FOUND", "UNREACHABLE", "UNREACHABLE", "ERROR", "ERROR"]);
   assert.deepEqual([await failing(async () => ({ status: 200, body: undefined })), await failing(async () => { throw new BlockedAddressError(); }),
     await failing(async () => { throw new Error("The call timed out."); })], ["BAD_ANSWER", "BLOCKED_ADDRESS", "UNREACHABLE"]);
+  // Longer than any model is let write: not read at all. (The thinking in front of a short answer may be long.)
+  assert.deepEqual([await failing(post("\n".repeat(500_000) + "好")), await failing(post("好".repeat(64_001))), await failing(post(`<think>${"想".repeat(40_000)}</think>好呀`))], ["BAD_ANSWER", "BAD_ANSWER", "answered"]);
   assert.deepEqual([await failing(async () => ({ status: 200, body: { error: "model overloaded" } })), await failing(post("  "))], ["BAD_ANSWER", "BAD_ANSWER"],
     "JSON without a reply in it");
 

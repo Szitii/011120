@@ -8,6 +8,10 @@ export const MAX_DEPTH = 12;
 export const MAX_NODES = 10_000;
 export const MAX_STRING_LENGTH = 32_000;
 export const MAX_TOTAL_STRING_LENGTH = 128_000;
+/** A name of a field. It is repeated in every remark about what is inside it. */
+export const MAX_KEY_LENGTH = 200;
+/** Remarks about one card. A large card people really have makes a few dozen. */
+export const MAX_FINDINGS = 1_000;
 export const MAX_DISPLAY_NAME_LENGTH = 200;
 /** Memories offered by a card (our `memories` field): at most this many, each at most this many characters. */
 export const MAX_MEMORIES = 50;

@@ -175,10 +175,10 @@ const ENTRIES: readonly (readonly [path: RegExp, surface: Surface | null, fields
 ];
 
 /**
- * As long as a whole request may be (http/mobile-server.ts), so only one that also carries a recording can
- * bring more. Reading a text takes time everybody else waits for, and no field is allowed this much.
+ * Reading a text takes time everybody else waits for. The longest that a route here takes is a post of 4,000
+ * characters, so what is longer than this would be refused by its route in any case.
  */
-const MAX_READ_CHARS = 64 * 1024;
+const MAX_READ_CHARS = 16 * 1024;
 
 /** Every string in a value, in its order, however deep it is. All of them: one left out would go in unread. */
 function strings(value: unknown): string[] {

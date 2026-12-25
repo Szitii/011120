@@ -53,7 +53,7 @@ flowchart TB
 2. **登录**：每个请求都问一次 Supabase“这是谁”，退出登录、改密码后旧令牌立刻失效。Agent 的 Key（`cak_` 开头）查我们自己的表。
 3. **准入**（`http/mvp-api.ts`）：账号停用的，只能用官方对话。后台开关 `LEGAL_REQUIRED`、`ADULTS_ONLY` 打开时，没同意现行协议或不满足年龄要求的，只能办这两件事、用官方对话、导出、注销。用户被拦时，TA 的 Agent Key 也一起被拦。过了这一步才读请求内容。
 4. **内容底线**（`content/`）：违法和涉未成年的内容返回 400。聊天、语音、人设、导入由各自的代码查，不在这一步；反馈和举报故意不查。家机写的内容在存回数据库前也查。
-5. **分发**：`agent/`、`community/http.ts`、`chat/http.ts`（末尾的 `ROUTES` 列出全部路径），其余在 `http/mvp-api.ts`。
+5. **分发**：`agent/`、`community/http.ts`、`chat/http.ts`（末尾的 `ROUTES` 列出全部路径），其余在 `http/mvp-api.ts`。整份的聊天记录交给另一个进程读（`chat-log/reader.ts`），一次一份，出错只影响那一次导入。
 6. **数据库**：`PgOwnerExecutor` 在一个事务里切换到 `companion_api` 角色、写入用户编号、执行一个函数。函数自己核对数据归谁，所以 TypeScript 写错也读不到别人的数据。每条语句有时限，一个用户占不满连接。
 
 `/mcp` 不走 1–3，自己限流、验 Key、判断准入（`mcp/server.ts`）：第 3 步加了限制，那里也要加。它的工具没有另外的规则，都转给 `agent/`。

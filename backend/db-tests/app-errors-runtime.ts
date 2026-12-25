@@ -92,7 +92,8 @@ try {
 
   {
     await pool.query("delete from companion_private.app_errors");
-    const answers = await Promise.all(Array.from({ length: 34 }, (_, i) => report(A, { message: `kind ${"x".repeat(i + 1)}` })));
+    // As many as one caller may have on the way (http/limits.ts).
+    const answers = await Promise.all(Array.from({ length: 32 }, (_, i) => report(A, { message: `kind ${"x".repeat(i + 1)}` })));
     assert.equal(answers.filter(([, answer]) => (answer as { accepted: boolean }).accepted).length, 30, "however many are sent together");
     assert.ok(answers.every(([status]) => status === 202));
     assert.equal((await rows(A.owner)).length, 30);

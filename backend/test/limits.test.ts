@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import type { IncomingMessage } from "node:http";
 import { it } from "node:test";
 import { MvpApiBoundary } from "../src/http/mvp-api.ts";
-import { addressOf, BodyRoom, Buckets, RequestLimits } from "../src/http/limits.ts";
+import { addressOf, BodyRoom, Buckets, Line, RequestLimits } from "../src/http/limits.ts";
 import { ApiAuthenticationError, OwnerSessionError, RequestProblem, type AuthenticatedOwnerSession, type MvpHttpRequest, type OwnerApiPort } from "../src/http/types.ts";
 
 const owner = (id: string): AuthenticatedOwnerSession => ({ ownerId: id, owner: { listOwnerCompanions: async () => [], chatLogTwinOpen: async () => true } as unknown as OwnerApiPort });
@@ -105,23 +105,69 @@ it("answers 429 with the time to wait, before the body is read, and holds costly
   assert.equal((await send("POST", "/v0/chat-logs/speakers", "o2")).status, 400, "per caller");
 });
 
-it("holds only so much of what is being sent, over all and of one caller", () => {
-  const room = new BodyRoom(100, 80 * 1024);
-  const first = room.take("a", 40);
-  assert.throws(() => room.take("a", 80 * 1024), limited());
-  const second = room.take("b", 60);
-  assert.throws(() => room.take("c", 70 * 1024), (error: unknown) => error instanceof RequestProblem && error.status === 503 && error.code === "SERVICE_UNAVAILABLE");
-  assert.equal(room.held, 100);
-  first(); first();
-  assert.equal(room.held, 60, "given back once");
-  room.take("a", 40)(); second();
-  assert.equal(room.held, 0);
-  // A few callers with files that never end do not keep everybody else's messages out.
-  const kilobyte = 1024, full = new BodyRoom(1000 * kilobyte, 1000 * kilobyte);
-  full.take("a", 1000 * kilobyte);
-  full.take("b", 4 * kilobyte)();
-  assert.throws(() => full.take("b", 100 * kilobyte), (error: unknown) => error instanceof RequestProblem && error.status === 503);
-  assert.throws(() => full.take("a", 1), limited(), "but the caller who holds it");
+const busy = (error: unknown): boolean => error instanceof RequestProblem && error.status === 503 && error.code === "SERVICE_UNAVAILABLE";
+
+it("holds only so much of what is being sent, over all as it comes in and of one caller as announced", () => {
+  const kilobyte = 1024, room = new BodyRoom(200 * kilobyte, 80 * kilobyte);
+  const first = room.take("a", 40 * kilobyte);
+  assert.throws(() => room.take("a", 41 * kilobyte), limited(), "one caller's limit is on what was announced");
+  assert.equal(room.held, 0, "nothing has come yet");
+  // Any number of others who announce much and send nothing leave the room to those who send.
+  for (let i = 0; i < 100; i += 1) room.take(`idle ${i}`, 80 * kilobyte).arrived(1);
+  const second = room.take("b", 80 * kilobyte), third = room.take("c", 80 * kilobyte);
+  second.arrived(70 * kilobyte); second.arrived(10 * kilobyte);
+  third.arrived(80 * kilobyte); first.arrived(39 * kilobyte);
+  assert.equal(room.held, 199 * kilobyte + 100);
+  const fourth = room.take("d", 70 * kilobyte);
+  fourth.arrived(60 * kilobyte);
+  assert.throws(() => fourth.arrived(5 * kilobyte), busy, "full: a message still goes through, a file does not");
+  assert.equal(room.held, 259 * kilobyte + 100, "what was refused is not counted");
+  for (const share of [first, first, second, third, fourth]) share.free();
+  assert.equal(room.held, 100, "given back once each");
+  room.take("a", 80 * kilobyte).free();
+  // However small they are: each of them is a request that stays open until its body has come.
+  const small = Array.from({ length: 32 }, () => room.take("a", 1));
+  assert.throws(() => room.take("a", 1), limited());
+  small[0]!.free(); small[0]!.free();
+  room.take("a", 1);
+  assert.throws(() => room.take("a", 1), limited(), "one place was given back, once");
+});
+
+it("lets one in after the other, and nobody who is in the line already", async () => {
+  const line = new Line(), told: string[] = [], here = new AbortController().signal;
+  const work = async (name: string) => {
+    const next = await line.turn(name, here);
+    told.push(`${name} in`);
+    await new Promise(resolve => setTimeout(resolve, 1));
+    told.push(`${name} out`);
+    next(); next();
+  };
+  const all = Promise.all(["a", "b", "c"].map(work));
+  await assert.rejects(line.turn("b", here), limited());
+  await all;
+  assert.deepEqual(told, ["a in", "a out", "b in", "b out", "c in", "c out"]);
+  (await line.turn("b", here))();
+});
+
+it("lets who hangs up out of the line at once, and nobody past those before", async () => {
+  const line = new Line(), here = new AbortController().signal, gone = new AbortController();
+  const first = await line.turn("a", here), left = line.turn("b", gone.signal);
+  let third = false;
+  const last = line.turn("c", here).then(next => { third = true; return next; });
+  await assert.rejects(line.turn("b", here), limited());
+  gone.abort();
+  const over = await left;
+  over();
+  const again = line.turn("b", here);
+  over();
+  await assert.rejects(line.turn("b", here), limited(), "its new place is its own");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(third, false, "the first is still at it");
+  first();
+  (await last)();
+  (await again)();
+  (await line.turn("d", AbortSignal.abort()))();
+  (await line.turn("d", here))();
 });
 
 it("takes the address from the connection, and from Fly's header only behind Fly", () => {

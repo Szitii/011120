@@ -6,7 +6,8 @@ import { createMobileHttpServer } from "../src/http/mobile-server.ts";
 import { ApiAuthenticationError, type AuthenticatedOwnerSession, type OwnerApiPort } from "../src/http/types.ts";
 
 const patches: unknown[] = [];
-const owner = { updateControls: async (input: { patch: unknown }) => { patches.push(input.patch); return { ok: true }; }, listOwnerCompanions: async () => [], chatLogTwinOpen: async () => true } as unknown as OwnerApiPort;
+let reading = async (): Promise<boolean> => true;
+const owner = { updateControls: async (input: { patch: unknown }) => { patches.push(input.patch); return { ok: true }; }, listOwnerCompanions: async () => [], chatLogTwinOpen: () => reading() } as unknown as OwnerApiPort;
 const replied: (readonly string[])[] = [];
 let waiting: (() => void) | undefined;
 const server = createMobileHttpServer({
@@ -16,6 +17,7 @@ const server = createMobileHttpServer({
       return { ownerId: "o1", owner, agent: { keyId: "k1", companionId: "c1", scopes: ["CHAT_REPLY"] }, localAgentChat: {
         ready: async () => undefined, claim: async () => null, reply: async (_id, _claim, _hash, bodies) => { replied.push(bodies); return true; } } };
     }
+    else if (token.startsWith("owner-")) return { ownerId: token, owner };
     else if (token !== "good") throw new ApiAuthenticationError("INVALID_TOKEN");
     return { ownerId: "o1", owner } satisfies AuthenticatedOwnerSession;
   },
@@ -29,8 +31,8 @@ const read = async (response: IncomingMessage) => {
   return { status: response.statusCode!, headers: response.headers, body: text === "" ? undefined : JSON.parse(text) as { code?: string } };
 };
 /** Sends the head and the first `sent` bytes of a body, and answers with the request (to go on sending) and the response. */
-const begin = (token: string | undefined, path: string, length: number | undefined, first: string, method = "POST") => {
-  const request = httpRequest({ port, host: "127.0.0.1", path, method, headers: { "content-type": "application/json",
+const begin = (token: string | undefined, path: string, length: number | undefined, first: string, method = "POST", to = port) => {
+  const request = httpRequest({ port: to, host: "127.0.0.1", path, method, headers: { "content-type": "application/json",
     ...(token === undefined ? {} : { authorization: `Bearer ${token}` }), ...(length === undefined ? {} : { "content-length": length }) } });
   const answered = new Promise<Awaited<ReturnType<typeof read>>>((resolve, reject) => { request.on("response", r => { read(r).then(resolve, reject); }); request.on("error", reject); });
   request.write(first);
@@ -70,7 +72,8 @@ it("takes 64 KB, and more only where a recording, a card, a letter, an export or
     const response = await fetch(`http://127.0.0.1:${port}/v0/${path}`, { method, body, headers: { authorization: `Bearer ${token}`, "content-type": "application/json", "idempotency-key": "0123456789abcdef" } });
     return [response.status, (await response.json() as { code?: string }).code];
   };
-  const sized = (bytes: number) => JSON.stringify({ x: "x".repeat(bytes - 8) });
+  // Blanks: a text as long as this would be too long for the content rules.
+  const sized = (bytes: number) => JSON.stringify({ x: "x" }).padEnd(bytes);
   for (const [path, most] of [["community/posts", 64], [`chats/${id}/messages`, 64], ["agent/likes", 64], ["companion-imports/letter-request", 64], [`companion-imports/${id}/approve`, 64], ["agent/chat/reply", 160],
     [`chats/${id}/voice`, 1024], ["voices", 1024], ["companion-imports", 1024], ["companion-imports/letter", 1024],
     ["companion-imports/chat-log", 4608], ["companion-imports/ai-chat", 4608], ["chat-logs/speakers/?x=1", 4608]] as const) {
@@ -104,6 +107,165 @@ it("keeps one caller from filling the memory with bodies that never end, and giv
   const again = begin("good", "/v0/chat-logs/speakers", 4_500_000, "{");
   again.request.end("}".padStart(4_499_999));
   assert.equal((await again.answered).status, 400, "there is room once they are gone");
+});
+
+it("keeps room for others while many announce a lot and send nothing", async () => {
+  const idle = Array.from({ length: 72 }, (_, n) => begin(`owner-idle-${Math.floor(n / 12)}`, "/v0/voices", 1024 * 1024, "{"));
+  for (const one of idle) { one.request.on("error", () => undefined); one.answered.catch(() => undefined); }
+  await new Promise(resolve => setTimeout(resolve, 100));
+  const other = begin("owner-other", "/v0/chat-logs/speakers", 1024 * 1024, "{");
+  other.request.end("}".padStart(1024 * 1024 - 1));
+  assert.equal((await other.answered).status, 400, "read, and answered by its route");
+  idle.forEach(one => one.request.destroy());
+});
+
+it("waits for only so many bodies of one caller, however short they are said to be", async () => {
+  const idle = Array.from({ length: 32 }, () => begin("owner-many", "/v0/community/posts", 200, "{"));
+  for (const one of idle) { one.request.on("error", () => undefined); one.answered.catch(() => undefined); }
+  await new Promise(resolve => setTimeout(resolve, 100));
+  assert.equal((await begin("owner-many", "/v0/community/posts", 200, "{").answered).status, 429);
+  assert.equal((await fetch(`http://127.0.0.1:${port}/v0/companions`, { headers: { authorization: "Bearer owner-many" } })).status, 200, "what has no body goes on");
+  idle.forEach(one => one.request.destroy());
+});
+
+it("answers strangers who send without end, and stops reading what they send", async () => {
+  // Bare sockets, so that what comes after the answer is seen as well.
+  const send = (path: string, method = "POST") => {
+    const socket = connect(port, "127.0.0.1"), piece = Buffer.alloc(64 * 1024, "a");
+    let got = "", sent = 0;
+    const push = (): void => { while (sent < 30_000_000 && !socket.destroyed) { sent += piece.length; if (!socket.write(piece)) { socket.once("drain", push); return; } } };
+    socket.on("data", chunk => { got += chunk; }).on("error", () => undefined);
+    socket.write(`${method} ${path} HTTP/1.1\r\nhost: x\r\ncontent-type: application/json\r\ncontent-length: 40000000\r\n\r\n`);
+    push();
+    return { answered: async () => { while (!got.includes("\r\n") && !socket.closed) await new Promise(resolve => setTimeout(resolve, 5)); return Number(got.slice(9, 12)); },
+      over: new Promise<number>(resolve => { socket.once("close", () => { resolve(sent); }); }) };
+  };
+  const asked: [string, string, number][] = [["/v0/companions", "POST", 401], ["/mcp", "POST", 401], ["/mcp/k/cak_nobody", "POST", 413], ["/v0/companions", "OPTIONS", 204], ["/healthz", "GET", 200], ["/connector-1.tgz", "GET", 200]];
+  const all = asked.map(([path, method, status]) => ({ path, status, ...send(path, method) }));
+  for (const one of all) assert.equal(await one.answered(), one.status, one.path);
+  for (const one of all) assert.ok(await one.over < 20_000_000, `${one.path}: the connection ended in the middle of it`);
+});
+
+const finish = (request: ReturnType<typeof begin>["request"]) => new Promise<void>((resolve, reject) => {
+  if (request.destroyed) reject(new Error("The connection had ended."));
+  request.once("close", () => { reject(new Error("The connection ended.")); });
+  request.end("x".repeat(2_999_999), resolve);
+});
+
+it("reads a few unread bodies to their end at once, and gives the others a moment to hear their answer", async () => {
+  const own = createMobileHttpServer({ resolve: async () => { throw new ApiAuthenticationError("INVALID_TOKEN"); } }, "supabase-auth");
+  const at = await new Promise<number>(resolve => own.listen(0, "127.0.0.1", () => resolve((own.address() as AddressInfo).port)));
+  const upload = async () => {
+    const one = begin(undefined, "/v0/companions", 3_000_000, "{", "POST", at);
+    assert.equal((await one.answered).status, 401, "it hears its answer in any case");
+    return one.request.on("error", () => undefined);
+  };
+  try {
+    const left = [];
+    for (let n = 0; n < 4; n += 1) left.push(await upload());
+    const late = await upload(), since = Date.now();
+    late.write("x".repeat(2_000_000));
+    while (!late.closed) await new Promise(resolve => setTimeout(resolve, 20));
+    assert.ok(Date.now() - since > 1_500, `ended after ${Date.now() - since} ms`);
+    for (const one of left) await finish(one);
+    // Their places are free again, and so are those of callers who left in the middle.
+    for (let n = 0; n < 5; n += 1) (await upload()).destroy();
+    await new Promise(resolve => setTimeout(resolve, 100));
+    const next = await upload();
+    await new Promise(resolve => setTimeout(resolve, 2_500));
+    await finish(next);
+  } finally { own.closeAllConnections(); own.close(); }
+});
+
+it("lets somebody who is signed in send too much to its end before saying so, a few at once", async () => {
+  const own = createMobileHttpServer({ resolve: async () => ({ ownerId: "o1", owner }) }, "supabase-auth");
+  const at = await new Promise<number>(resolve => own.listen(0, "127.0.0.1", () => resolve((own.address() as AddressInfo).port)));
+  // As the released apps do with a large card. An answer in the middle of it looks like no network to some phones.
+  const upload = async () => {
+    const request = httpRequest({ port: at, host: "127.0.0.1", path: "/v0/companion-imports", method: "POST", headers: { authorization: "Bearer good", "content-type": "application/json", "content-length": 3_000_000, expect: "100-continue" } });
+    let told = false;
+    const answered = new Promise<Awaited<ReturnType<typeof read>>>((resolve, reject) => { request.on("response", r => { told = true; read(r).then(resolve, reject); }).on("error", reject); });
+    answered.catch(() => undefined);
+    // The server has it in hand once it says to go on.
+    await new Promise(resolve => { request.once("continue", resolve); request.flushHeaders(); });
+    request.write("{");
+    return { request, answered, told: () => told };
+  };
+  const pause = () => new Promise(resolve => setTimeout(resolve, 100));
+  try {
+    const few = [await upload(), await upload(), await upload(), await upload()];
+    assert.equal((await (await upload()).answered).status, 413, "no more than that are waited for");
+    assert.deepEqual(few.map(one => one.told()), [false, false, false, false]);
+    // Who leaves in the middle gives the place back.
+    few[0]!.request.destroy();
+    for (;;) {
+      const next = await upload();
+      await pause();
+      if (!next.told()) { few[0] = next; break; }
+    }
+    for (const one of few) {
+      one.request.end("x".repeat(2_999_999));
+      const { status, body } = await one.answered;
+      assert.deepEqual([status, body?.code], [413, "REQUEST_TOO_LARGE"]);
+    }
+  } finally { own.closeAllConnections(); own.close(); }
+});
+
+it("lets nobody pull the connector package again and again", async () => {
+  const own = createMobileHttpServer({ resolve: async () => { throw new ApiAuthenticationError("INVALID_TOKEN"); } }, "supabase-auth");
+  const at = await new Promise<number>(resolve => own.listen(0, "127.0.0.1", () => resolve((own.address() as AddressInfo).port)));
+  try {
+    const pull = async () => { const response = await fetch(`http://127.0.0.1:${at}/connector-0.0.1.tgz`); return [response.status, (await response.arrayBuffer()).byteLength > 10_000]; };
+    for (let n = 0; n < 120; n += 1) assert.deepEqual(await pull(), [200, true]);
+    const refused = await fetch(`http://127.0.0.1:${at}/connector-0.0.1.tgz`);
+    assert.deepEqual([refused.status, (await refused.json() as { code?: string }).code, refused.headers.has("retry-after")], [429, "RATE_LIMITED", true]);
+  } finally { own.closeAllConnections(); own.close(); }
+});
+
+it("reads long exports one at a time, and answers others while they wait", async () => {
+  const began: (() => void)[] = [];
+  reading = () => new Promise(resolve => { began.push(() => { resolve(true); }); });
+  const send = (who: string, bytes: number) => fetch(`http://127.0.0.1:${port}/v0/chat-logs/speakers`, { method: "POST", body: JSON.stringify({ text: "x".repeat(bytes) }),
+    headers: { authorization: `Bearer owner-${who}`, "content-type": "application/json" } }).then(response => response.status);
+  const pause = () => new Promise(resolve => setTimeout(resolve, 60));
+  const until = async (count: number) => { while (began.length < count) await new Promise(resolve => setTimeout(resolve, 5)); };
+  try {
+    const first = send("a", 600 * 1024);
+    await until(1);
+    const second = send("b", 600 * 1024);
+    await pause();
+    const gone = new AbortController();
+    const left = fetch(`http://127.0.0.1:${port}/v0/chat-logs/speakers`, { method: "POST", body: JSON.stringify({ text: "x".repeat(600 * 1024) }),
+      headers: { authorization: "Bearer owner-c", "content-type": "application/json" }, signal: gone.signal }).catch(() => "hung up");
+    await pause();
+    assert.equal((await fetch(`http://127.0.0.1:${port}/v0/companions`, { headers: { authorization: "Bearer good" } })).status, 200);
+    assert.equal(await send("a", 600 * 1024), 429, "nobody is in the line twice");
+    const short = send("d", 1024);
+    await until(2);
+    assert.equal(began.length, 2, "a short one does not wait, the long ones do");
+    began[1]!();
+    await short;
+    gone.abort();
+    assert.equal(await left, "hung up");
+    await pause();
+    const back = send("c", 600 * 1024);
+    assert.equal(await Promise.race([back, pause()]), undefined, "it may come again at once, and waits like the others");
+    began[0]!();
+    await first;
+    await until(3);
+    began[2]!();
+    await second;
+    await until(4);
+    began[3]!();
+    assert.equal(await back, 400);
+    const last = send("e", 600 * 1024);
+    await until(5);
+    began[4]!();
+    await last;
+    assert.equal(began.length, 5, "who hung up was passed over, and the line went on");
+  } finally {
+    reading = async () => true;
+  }
 });
 
 it("lets go of a caller who hangs up before they are known", async () => {

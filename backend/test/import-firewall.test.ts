@@ -286,6 +286,34 @@ describe("Companion Import Firewall", () => {
 });
 
 describe("character card parser hardening", () => {
+  it("turns a card away at once whose remarks would be many or long", () => {
+    const refused = (card: unknown, code: string) => {
+      const payload = JSON.stringify(card), from = performance.now();
+      assert.throws(() => parse(payload), (error: unknown) => error instanceof ImportPolicyError && error.code === code);
+      assert.ok(performance.now() - from < 500, `${payload.length} characters`);
+    };
+    const strings = (count: number) => Array<string>(count).fill("password:a");
+    for (const [length, count] of [[120_000, 6_000], [40_000, 2_000], [20_000, 1_000], [201, 1]] as const) {
+      refused({ name: "a", ["k".repeat(length)]: strings(count) }, "IMPORT_STRING_TOO_LONG");
+      refused({ name: "a", extensions: { nested: { ["k".repeat(length)]: strings(count) } } }, "IMPORT_STRING_TOO_LONG");
+    }
+    refused({ name: "a", ["k".repeat(200)]: strings(9_000) }, "IMPORT_MAX_NODES_EXCEEDED");
+    refused({ name: "a", memories: Array(1_001).fill(7) }, "IMPORT_MAX_NODES_EXCEEDED");
+    // The longest name in 25,000 placeholders: as much as can be kept is filled in, the rest is only counted.
+    const bots = "<BOT>".repeat(6_400), from = performance.now();
+    const filled = parse(JSON.stringify({ name: "n".repeat(200), persona: bots, mes_example: bots, character_book: { entries: Array.from({ length: 50 }, (_, n) => ({ keys: [`w${n}`], content: "<BOT>".repeat(250) })) } }));
+    assert.ok(performance.now() - from < 500);
+    assert.deepEqual(filled.draft.candidates.slice(1, 4).map((c) => [c.field, JSON.stringify(c.value).length > 900]), [["body", true], ["dialogueExamples", true], ["worldEntry", true]]);
+  });
+
+  it("still takes a large card as people have them", () => {
+    // 200 entries of 550 characters: 115,596 characters of text, 50 of them offered; and a link in each of many greetings.
+    const entries = Array.from({ length: 200 }, (_, n) => ({ keys: [`word${n}`, `other${n}`], content: "a".repeat(550), enabled: true, insertion_order: n, extensions: { position: 0, depth: 4, probability: 100 } }));
+    const parsed = parse(v2Card({ character_book: { entries }, extensions: { ["k".repeat(200)]: Array.from({ length: 300 }, (_, n) => `https://example.com/${n}`) } }));
+    assert.equal(parsed.draft.candidates.filter((c) => c.field === "worldEntry").length, 50);
+    assert.ok(parsed.findings.length > 300 && parsed.findings.length < 1_000);
+  });
+
   it("detects e-mail addresses in linear time with unchanged verdicts", () => {
     for (const text of ["mira@example.com", "user.name+tag@sub.example.org", "a-@example.com", "_@a.co"]) {
       assert.equal(hasPii(text), true, text);

@@ -119,9 +119,9 @@ App：`onboarding/BringCompanionScreen.tsx`；服务器：`http/mvp-api.ts`
 |---|---|---|---|
 | 选来源、选模板、新建 | 加 `onboarding/companion-places.ts` | 加 `chat/http.ts`（模板） | `create_companion_import`、`persona_template_list` |
 | 搬家信 | 加 `onboarding/BringAiCompanion.tsx` | 加 `companion-import/letter.ts` | `create_companion_import` |
-| ChatGPT、Claude 的导出 | 加 `onboarding/BringAiCompanion.tsx`、`onboarding/ai-export.ts` | 加 `companion-import/ai-chat.ts` | `create_companion_import` |
+| ChatGPT、Claude 的导出 | 加 `onboarding/BringAiCompanion.tsx`、`onboarding/ai-export.ts` | 加 `companion-import/ai-chat.ts`、`chat-log/reader.ts`、`chat-log/read-process.ts`（在另一个进程里读） | `create_companion_import` |
 | 角色卡 | 加 `onboarding/card-file.ts`、`onboarding/import-card.ts` | 加 `companion-import/parser.ts` | `create_companion_import` |
-| 用聊天记录做分身 | 加 `onboarding/chat-log-import.ts` | 加 `chat-log/parse.ts`、`chat-log/twin.ts` | `create_twin_import` |
+| 用聊天记录做分身 | 加 `onboarding/chat-log-import.ts` | 加 `chat-log/parse.ts`、`chat-log/twin.ts`，也在 `chat-log/reader.ts` 的进程里读 | `create_twin_import` |
 | 核对、确认 | | | `get_companion_import_review`、`approve_companion_import` |
 
 ## 7. 账号
