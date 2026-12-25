@@ -1,11 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { withLocalMessages } from "../src/chat/localMessages.ts";
 import type { ChatClient } from "../src/chat/client.ts";
 import type { LocalStorage } from "../src/chat/offline.ts";
 import type { Chat, ChatMessage } from "../../contracts/chat.ts";
+import { screen } from "./screen-source.ts";
 
 function memoryStorage(): LocalStorage {
   const data = new Map<string, string>();
@@ -80,7 +79,7 @@ test("withLocalMessages persists full browsed chat snapshot across cold restart 
 });
 
 test("ChatScreen positions TopGlassToast below CHAT_HEADER_HEIGHT so it does not overlap header avatar and title", () => {
-  const source = readFileSync(resolve(import.meta.dirname, "../src/chat/ChatScreen.tsx"), "utf8");
+  const source = screen("src/chat/ChatScreen.tsx");
   assert.ok(
     source.includes("<TopGlassToast topOffset={CHAT_HEADER_HEIGHT + SPACING.gridGap}"),
     "TopGlassToast must offset below CHAT_HEADER_HEIGHT",

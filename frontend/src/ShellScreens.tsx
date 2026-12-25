@@ -1,5 +1,10 @@
 import { formatChineseRelativeDate } from "./utils/dateFormat";
 import { CommunityRequestScope } from "./community/request-scope";
+import type { PostStore } from "./community/postReactionStore";
+import { mergeRows, readPages } from "./community/read-pages";
+import { FEED_MAX_AGE_MS } from "./community/feed-scroll";
+import { useAppIsActive } from "./state/useAppIsActive";
+import { useWhenShown } from "./state/useWhenShown";
 import { useThemedStyles } from "./theme/SkinProvider";
 import type { UiPalette } from "./theme/skinTokens";
 import React, { useCallback, useEffect, useRef, useState } from "react";
@@ -23,7 +28,6 @@ import { type CommunityClient } from "./community/client";
 import type {
   ActiveIdentityContext,
   CompanionProfile,
-  EncounterDetail,
   LifeContinuityCollection,
   LifeContinuityItem,
   OwnerCompanionCollection,
@@ -42,20 +46,14 @@ import { useReducedMotion } from "./theme/motionTokens";
 import { UnifiedProfileView } from "./components/UnifiedProfileView";
 import { DewdropLoader } from "./components/DewdropLoader";
 import { GlassEmptyState } from "./components/GlassEmptyState";
-import { PressableScale } from "./components/PressableScale";
 import { type CommunityPrivacy } from "./community/privacy-preferences";
 
 export type LoadState<T> =
   | { kind: "idle" | "loading" }
-  | { kind: "success"; value: T }
+  /** `unconfirmed`: kept from the last time, the server has not answered yet. */
+  | { kind: "success"; value: T; unconfirmed?: true }
   | { kind: "empty" }
   | { kind: "error"; title: string; retry: boolean; suspended?: boolean; ageGate?: AgeGate };
-
-const LOCAL_PREVIEW_IMAGES: Record<string, number> = {
-  "rainy-cafe": require("../assets/post-rainy-cafe.jpg"),
-  "night-desk": require("../assets/post-night-desk.jpg"),
-  "cute-room": require("../assets/room-cute-flat.jpg"),
-};
 
 function formatDate(value: string): string {
   return formatChineseRelativeDate(value);
@@ -75,7 +73,6 @@ export function WorldScreen({
   scrollRef,
   onScroll,
   onOpenActor,
-  onOpenEncounter,
   onRetry,
 }: {
   state: LoadState<WorldCollection>;
@@ -84,7 +81,6 @@ export function WorldScreen({
   scrollRef: React.RefObject<React.ComponentRef<typeof ScrollView> | null>;
   onScroll: (y: number) => void;
   onOpenActor: (companionId: string) => void;
-  onOpenEncounter: (item: WorldItem) => void;
   onRetry: () => void;
 }) {
   const styles = useThemedStyles(createStyles);
@@ -120,9 +116,7 @@ export function WorldScreen({
         <FeedItem
           key={item.id}
           item={item}
-          isMockMode={isMockMode}
           onOpenActor={item.author.companionId ? () => onOpenActor(item.author.companionId!) : undefined}
-          onOpen={() => onOpenEncounter(item)}
         />
       ))}
 
@@ -135,18 +129,13 @@ export function WorldScreen({
 
 function FeedItem({
   item,
-  isMockMode,
   onOpenActor,
-  onOpen,
 }: {
   item: WorldItem;
-  isMockMode: boolean;
   onOpenActor?: () => void;
-  onOpen: () => void;
 }) {
   const { ui } = useSkin();
   const styles = useThemedStyles(createStyles);
-  const canOpen = item.viewerCapabilities.openDetail === true && item.source.type === "ENCOUNTER";
   const hasMedia = (item.media?.length ?? 0) > 0;
 
   return (
@@ -187,9 +176,6 @@ function FeedItem({
       {hasMedia ? (
         <View style={styles.mediaStack}>
           {item.media!.map((media, index) => {
-            if (isMockMode && media.type === "LOCAL_PREVIEW_IMAGE" && typeof media.key === "string" && LOCAL_PREVIEW_IMAGES[media.key]) {
-              return <Image key={index} source={LOCAL_PREVIEW_IMAGES[media.key]} resizeMode="cover" style={styles.feedMediaImage} />;
-            }
             const presentation = toStage1MediaPresentation(media);
             if (presentation.kind === "IMAGE") {
               return (
@@ -219,139 +205,9 @@ function FeedItem({
         )
       )}
 
-      {canOpen && (
-        <View style={styles.feedActions}>
-          <Pressable onPress={onOpen}>
-            <Text style={styles.accentLink}>查看详情 →</Text>
-          </Pressable>
-        </View>
-      )}
     </View>
   );
 }
-
-export function EncounterScreen({
-  state,
-  onRetry,
-  onProfile,
-  onMoment,
-  momentMode,
-  companionName,
-}: {
-  state: LoadState<EncounterDetail>;
-  onRetry: () => void;
-  onProfile: (companionId: string) => void;
-  onMoment: () => void;
-  momentMode: boolean;
-  companionName: string;
-}) {
-  const styles = useThemedStyles(createStyles);
-  if (state.kind === "loading" || state.kind === "idle") return <Loading />;
-  if (state.kind === "error") {
-    return <ErrorState title={state.title} retry={state.retry} onRetry={onRetry} />;
-  }
-  if (state.kind !== "success") return <Centered title="这次暂时看不了。" />;
-
-  const e = state.value;
-  const participants = [
-    e.participants.find((participant) => participant.role === "INITIATOR"),
-    e.participants.find((participant) => participant.role === "RESPONDER"),
-  ];
-
-  const renderParticipant = (
-    participant: EncounterDetail["participants"][number] | undefined,
-    fallbackName: string,
-  ) => {
-    const displayName =
-      participant?.presentationAvailable === true && participant.displayName
-        ? participant.displayName
-        : fallbackName;
-    const avatar = participant?.presentationAvailable === true ? participant.avatar : undefined;
-    const canOpen =
-      participant?.profileAvailable === true &&
-      typeof participant.companionId === "string";
-
-    return (
-      <Pressable
-        style={styles.participant}
-        disabled={!canOpen}
-        onPress={() => {
-          if (canOpen && participant?.companionId) onProfile(participant.companionId);
-        }}
-      >
-        <StableAvatar entityId={participant?.companionId ?? displayName} name={displayName} role="companion" uri={avatar} size={46} />
-        <Text style={styles.participantName} numberOfLines={2} ellipsizeMode="tail">{displayName}</Text>
-        {participant?.presentationAvailable === true && participant.handle && (
-          <Text style={styles.participantHandle} numberOfLines={2} ellipsizeMode="tail">@{participant.handle}</Text>
-        )}
-      </Pressable>
-    );
-  };
-
-  return (
-    <ScrollView
-      style={styles.secondaryPage}
-      contentContainerStyle={momentMode ? styles.moment : styles.encounterPage}
-    >
-      {momentMode ? (
-        <>
-          <Text style={styles.momentBrand}>COMPANION_SOCIAL</Text>
-          <Text style={styles.momentLabel}>MOMENT</Text>
-          <Text style={styles.momentTitle}>{e.status}</Text>
-          <Text style={styles.momentDate}>{formatDate(e.occurredAt)}</Text>
-          <View style={styles.momentRule} />
-          <Text style={styles.momentBody}>{e.body ?? "没留下图，也没留下话。"}</Text>
-          <Pressable style={styles.secondaryPill} onPress={onMoment}>
-            <Text style={styles.secondaryPillText}>回来</Text>
-          </Pressable>
-        </>
-      ) : (
-        <>
-          <View style={styles.encounterHero}>
-            <Text style={styles.encounterKicker}>ENCOUNTER</Text>
-            <SecondaryHeading title="相遇" />
-            <Text style={styles.encounterMeta}>{formatDate(e.occurredAt)}</Text>
-          </View>
-
-          <View style={styles.participantRail}>
-            {renderParticipant(participants[0], companionName)}
-            <View style={styles.connectionLine} />
-            <View style={styles.encounterBadge}><Text style={styles.encounterBadgeText}>相遇</Text></View>
-            <View style={styles.connectionLine} />
-            {renderParticipant(participants[1], "另一位家机")}
-          </View>
-
-          <View style={styles.encounterPanel}>
-            <Text style={styles.sectionLabel}>状态</Text>
-            <Text style={styles.encounterStatus}>{e.status}</Text>
-            <Text style={styles.bodyText}>{e.body ?? "没留下内容。状态还在。"}</Text>
-            {e.completeness === "PARTIAL" && (
-              <Text style={styles.warning}>有一部分没回来。</Text>
-            )}
-          </View>
-
-          <View style={styles.actionStack}>
-            {e.participants.some((participant) => participant.profileAvailable && participant.companionId) ? (
-              <Text style={styles.tinyMuted}>点参与者头像可以查看已授权主页。</Text>
-            ) : (
-              <Text style={styles.tinyMuted}>参与者主页当前不可用。</Text>
-            )}
-            <Pressable style={styles.secondaryPill} onPress={onMoment}>
-              <Text style={styles.secondaryPillText}>留一下</Text>
-            </Pressable>
-          </View>
-
-          <View style={styles.traceBlock}>
-            <Text style={styles.sectionLabel}>TRACE</Text>
-            <Text style={styles.tinyMuted}>ID · {e.encounterId.slice(0, 8)}</Text>
-            <Text style={styles.tinyMuted}>记录还在。</Text>
-          </View>
-        </>
-      )}
-    </ScrollView>
-  );
-}
-
 
 export function LifeScreen({
   state,
@@ -359,14 +215,12 @@ export function LifeScreen({
   companionName,
   homeName,
   onRetry,
-  onOpenEncounter,
 }: {
   state: LoadState<LifeContinuityCollection>;
   isCompanion: boolean;
   companionName: string;
   homeName?: string;
   onRetry: () => void;
-  onOpenEncounter: (item: LifeContinuityItem) => void;
 }) {
   const styles = useThemedStyles(createStyles);
   if (state.kind === "loading" || state.kind === "idle") return <Loading label="正在读取生活记录…" />;
@@ -391,25 +245,15 @@ export function LifeScreen({
         <View style={styles.lifeTimelineList}>
           {state.value.items
             .map((item: LifeContinuityItem) => (
-              <PressableScale variant="card" haptic="selection"
-                key={item.id}
-                style={styles.lifeContinuityCard} contentStyle={styles.lifeCardContent}
-                disabled={item.kind !== "ENCOUNTER" || item.viewerCapabilities.openDetail !== true}
-                onPress={() => onOpenEncounter(item)}
-              >
-                <View style={styles.rowBetween}>
-                  <Text style={styles.sectionLabel}>{item.kind === "ENCOUNTER" ? "相遇" : "新经历"}</Text>
-                  {item.kind === "ENCOUNTER" && item.viewerCapabilities.openDetail === true && (
-                    <Text style={styles.accountArrow}>›</Text>
-                  )}
-                </View>
+              <View key={item.id} style={[styles.lifeContinuityCard, styles.lifeCardContent]}>
+                <Text style={styles.sectionLabel}>{item.kind === "ENCOUNTER" ? "相遇" : "新经历"}</Text>
                 <Text style={styles.lifeContinuityTitle}>{homeName ? item.title : `${item.companion.displayName} · ${item.title}`}</Text>
                 {item.counterpart?.displayName && (
                   <Text style={styles.tinyMuted}>和 {item.counterpart.displayName}</Text>
                 )}
                 {item.summary && <Text style={styles.bodyText}>{item.summary}</Text>}
                 <Text style={styles.feedMeta}>{formatDate(item.occurredAt)}</Text>
-              </PressableScale>
+              </View>
             ))}
         </View>
       )}
@@ -418,6 +262,7 @@ export function LifeScreen({
 }
 
 export function MyScreen({
+  store,
   identity,
   avatar,
   community,
@@ -438,9 +283,11 @@ export function MyScreen({
   onOpenPostDetail,
   onRefresh,
   communityRevision,
+  followRevision,
   onEditHumanProfile,
   onSwitchIdentity,
 }: {
+  store: PostStore;
   community?: CommunityClient;
   identity: LoadState<ActiveIdentityContext>;
   avatar?: string | null;
@@ -456,6 +303,7 @@ export function MyScreen({
   onOpenCompanionChat?: (item: OwnerCompanionSummary) => void;
   onFollowList: (direction: FollowDirection) => void;
   communityRevision: number;
+  followRevision: number;
   contentTab: ProfileContentTab;
   onContentTab: (tab: ProfileContentTab) => void;
   communityPrivacy?: CommunityPrivacy;
@@ -473,6 +321,15 @@ export function MyScreen({
   const [ownProfile, setOwnProfile] = useState<CommunityProfile>();
   const [refreshing, setRefreshing] = useState(false);
   const [manualRefreshTick, setManualRefreshTick] = useState(0);
+  // The page stays behind the others with its place kept. Coming back to it after a while reads it again, as far as it had been read.
+  const inFront = useAppIsActive() && visible;
+  const readAt = useRef<number>(undefined);
+  const [returns, countReturn] = useState(0);
+  useEffect(() => {
+    if (inFront && readAt.current !== undefined && Date.now() - readAt.current >= FEED_MAX_AGE_MS) countReturn(value => value + 1);
+  }, [inFront]);
+  const shownRevision = useWhenShown(communityRevision, visible) + returns;
+  const shownFollows = useWhenShown(followRevision, visible);
   const subject = identity.kind === "success" ? identity.value.activeSubject : undefined;
   const actorKind = subject?.kind;
   const actorId = subject?.id;
@@ -490,9 +347,12 @@ export function MyScreen({
     setCommunityLoading(true);
     setCommunityError("");
     void community.profile(viewer).then(profile => {
-      if (active) setOwnProfile(profile);
+      if (!active) return;
+      readAt.current = Date.now();
+      setOwnProfile(profile);
     }).catch(error => {
       if (!active) return;
+      readAt.current = 0;
       if (error instanceof ApiProblemError && (error.status === 401 || error.status === 403 || error.status === 404)) {
         setOwnProfile(undefined);
       }
@@ -504,7 +364,7 @@ export function MyScreen({
       }
     });
     return () => { active = false; };
-  }, [community, actorKind, actorId, communityRevision, manualRefreshTick]);
+  }, [community, actorKind, actorId, shownRevision, shownFollows, manualRefreshTick]);
   const displayName = ownProfile?.displayName ?? subject?.presentation.displayName
     ?? (isSampleCompanion ? companionName : "我的账号");
   const bio = ownProfile?.bio;
@@ -594,9 +454,9 @@ export function MyScreen({
             || (contentTab === "likes" && communityPrivacy?.showLikes === false))
             ? <Text style={styles.myContentNote}>已在本机隐藏，可在设置中的「隐私设置」恢复显示。</Text>
             : ((contentTab === "posts" && ownProfile) || (contentTab !== "posts" && communityPrivacy)) && (
-              <MyCommunityContent key={JSON.stringify([actorKind, actorId, ownProfile?.id, contentTab])} client={community} actorKind={actorKind} actorId={actorId}
+              <MyCommunityContent store={store} visible={visible} key={JSON.stringify([actorKind, actorId, ownProfile?.id, contentTab])} client={community} actorKind={actorKind} actorId={actorId}
                 authorId={contentTab === "posts" ? ownProfile?.id : undefined}
-                tab={contentTab} revision={communityRevision} refreshTick={manualRefreshTick} onOpenPost={onOpenPostDetail} />
+                tab={contentTab} revision={shownRevision} refreshTick={manualRefreshTick} onOpenPost={onOpenPostDetail} />
             )}
         </View>
       )}
@@ -622,7 +482,9 @@ function ProfilePostEntrance({ index, reduced, children }: { index: number; redu
   }}>{children}</Animated.View>;
 }
 
-function MyCommunityContent({ client, actorKind, actorId, authorId, tab, revision, refreshTick, onOpenPost }: {
+function MyCommunityContent({ store, visible, client, actorKind, actorId, authorId, tab, revision, refreshTick, onOpenPost }: {
+  store: PostStore;
+  visible: boolean;
   client: CommunityClient;
   actorKind: ActorContext["kind"];
   actorId: string;
@@ -641,25 +503,23 @@ function MyCommunityContent({ client, actorKind, actorId, authorId, tab, revisio
   const twoColumns = tab !== "posts" && tileWidth >= 140 && fontScale < 1.35 && textSize !== "extra";
   const scope = useRef(new CommunityRequestScope());
   const [page, setPage] = useState<{ items: CommunityPost[]; nextCursor: string | null }>();
+  const rows = useRef(page?.items);
+  rows.current = page?.items;
+  const pagesRead = useRef(1);
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState<{ message: string; cursor?: string }>();
 
-  const load = useCallback(async (cursor?: string) => {
+  const load = useCallback(async (cursor?: string, depth = 1) => {
     const current = scope.current.begin();
     const viewer = { kind: actorKind, id: actorId };
     setLoading(true);
     setFailed(undefined);
     try {
-      const result = tab === "bookmarks"
-        ? await client.bookmarks!(viewer, cursor)
-        : tab === "likes" ? await client.liked!(viewer, cursor) : await client.feed(viewer, { authorId, cursor });
+      const { items, nextCursor, pages } = await readPages<CommunityPost>(next => tab === "bookmarks" ? client.bookmarks!(viewer, next)
+        : tab === "likes" ? client.liked!(viewer, next) : client.feed(viewer, { authorId, cursor: next }), { cursor, depth, current });
       if (!current()) return;
-      const posts: CommunityPost[] = result.items;
-      setPage(previous => ({
-        items: cursor && previous
-          ? [...new Map([...previous.items, ...posts].map(post => [post.id, post])).values()] : posts,
-        nextCursor: result.nextCursor === cursor ? null : result.nextCursor,
-      }));
+      pagesRead.current = cursor ? pagesRead.current + 1 : pages;
+      setPage(previous => ({ items: cursor && previous ? mergeRows(previous.items, items) : items, nextCursor }));
     } catch (error) {
       if (!current()) return;
       if (error instanceof ApiProblemError && (error.status === 401 || error.status === 403 || error.status === 404)) setPage(undefined);
@@ -671,13 +531,47 @@ function MyCommunityContent({ client, actorKind, actorId, authorId, tab, revisio
     }
   }, [client, actorKind, actorId, authorId, tab]);
 
+  // What is done to a post on any page shows here too: taken off, it leaves this list. Put on, only the server knows where it belongs.
+  const [missing, setMissing] = useState(false);
+  useEffect(() => {
+    const own = `${actorKind}:${actorId}`;
+    const listed = tab === "bookmarks" ? "bookmarkedByMe" : tab === "likes" ? "likedByMe" : undefined;
+    const change = (update: (items: CommunityPost[]) => CommunityPost[]) =>
+      setPage(previous => previous && { ...previous, items: update(previous.items) });
+    const reactions = store.subscribePostReactions((viewerKey, id, changes) => {
+      if (viewerKey !== own) return;
+      if (listed && changes[listed] === false) change(items => items.filter(item => item.id !== id));
+      else if (rows.current?.some(item => item.id === id)) change(items => items.map(item => item.id === id ? { ...item, ...changes } : item));
+      else if (listed && changes[listed]) setMissing(true);
+    });
+    const removals = store.subscribePrependedPosts((viewerKey, event) => {
+      if (viewerKey === own && event.type === "remove") change(items => items.filter(item => item.id !== event.tempId));
+    });
+    return () => { reactions(); removals(); };
+  }, [store, actorKind, actorId, tab]);
+  useEffect(() => {
+    if (!visible || !missing) return;
+    setMissing(false);
+    void load(undefined, pagesRead.current);
+  }, [visible, missing, load]);
+
+  const unread = useRef(false);
+  unread.current = failed !== undefined && !failed.cursor;
+  useEffect(() => {
+    if (visible && unread.current) void load(undefined, pagesRead.current);
+  }, [visible, load]);
+
   const available = tab === "bookmarks" ? !!client.bookmarks : tab !== "likes" || !!client.liked;
   useEffect(() => {
     setPage(undefined);
+    pagesRead.current = 1;
   }, [actorKind, actorId, authorId, tab]);
+  const refreshed = useRef(refreshTick);
   useEffect(() => {
     if (!available) return;
-    void load();
+    // Pulled down by hand it starts over. A change elsewhere keeps the place.
+    void load(undefined, refreshed.current === refreshTick ? pagesRead.current : 1);
+    refreshed.current = refreshTick;
     const requests = scope.current;
     return () => requests.invalidate();
   }, [available, load, revision, refreshTick]);
@@ -730,11 +624,11 @@ function MyCommunityContent({ client, actorKind, actorId, authorId, tab, revisio
           </View>
         )) : tiles}
       </View>
-      {!failed && page?.items.length === 0 && <GlassEmptyState icon="albums-outline" title={empty} compact />}
+      {!failed && page?.items.length === 0 && !next && <GlassEmptyState icon="albums-outline" title={empty} compact />}
       {loading && !page && <DewdropLoader size="sm" accessibilityLabel="正在加载个人内容" />}
       {failed && <>
         <Text accessibilityRole="alert" style={styles.myContentNote}>{failed.message}</Text>
-        <CommunityButton label="重试" onPress={() => void load(failed.cursor)} />
+        <CommunityButton label="重试" onPress={() => void load(failed.cursor, failed.cursor ? 1 : pagesRead.current)} />
       </>}
       {!failed && next && <CommunityButton disabled={loading} label={loading ? "正在加载…" : "加载更多"} onPress={() => void load(next)} />}
     </View>
@@ -777,7 +671,6 @@ export function ErrorState({
       <GlassEmptyState
         icon="cloud-offline-outline"
         title={title}
-        subtitle={retry ? "请检查网络连接后再试一次" : undefined}
         actionLabel={retry ? "重试" : undefined}
         onAction={retry ? onRetry : undefined}
         secondaryActionLabel={onSignOut ? "退出登录" : undefined}
@@ -794,7 +687,6 @@ export const createStyles = (ui: UiPalette) => StyleSheet.create({
 
   rootContent: { flex: 1 },
   contentNotice: { paddingHorizontal: CHROME.screenInset, gap: 4, alignItems: "flex-start" },
-  inactiveRoot: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0, opacity: 0, zIndex: -1 },
   privateHomeSectionTitle: { marginTop: CHROME.gridGap, fontSize: 16, fontWeight: "700", color: ui.ink },
   privateHomeRecordList: { marginTop: CHROME.gridGap, gap: CHROME.gridGap },
   privateHomeRecordRow: {
@@ -862,61 +754,10 @@ export const createStyles = (ui: UiPalette) => StyleSheet.create({
   },
   noMediaGlyph: { fontSize: 30, color: ui.placeholder },
   noMediaText: { marginTop: 4, fontSize: 12, color: ui.placeholder },
-  feedActions: { marginTop: 12, flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
-  rowBetween: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
-  accentLink: { fontSize: 12, fontWeight: "600", color: ui.accentInk },
   feedEnd: { padding: 24, alignItems: "center" },
 
-  encounterPage: { padding: 18, paddingBottom: 44 },
-  encounterHero: { paddingVertical: 14, alignItems: "center" },
-  encounterKicker: { fontSize: 10, letterSpacing: 1.2, color: ui.accentInk, fontWeight: "700" },
-  encounterMeta: { marginTop: 6, fontSize: 12, color: ui.placeholder },
-  participantRail: { marginTop: 8, flexDirection: "row", alignItems: "center", justifyContent: "center" },
-  participant: { flex: 1, minWidth: 0, alignItems: "center" },
-  participantName: { marginTop: 6, fontSize: 11, lineHeight: 15, textAlign: "center", color: ui.muted },
-  participantHandle: { marginTop: 3, fontSize: 10, lineHeight: 14, textAlign: "center", color: ui.placeholder },
-  connectionLine: { width: 18, height: StyleSheet.hairlineWidth, backgroundColor: ui.line },
-  encounterBadge: {
-    paddingHorizontal: 9,
-    paddingVertical: 5,
-    borderRadius: 999,
-    backgroundColor: ui.iceBlue,
-  },
-  encounterBadgeText: { fontSize: 10, color: ui.accentInk, fontWeight: "600" },
-  encounterPanel: {
-    marginTop: 24,
-    paddingVertical: 18,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderColor: ui.line,
-  },
   sectionLabel: { fontSize: 10, letterSpacing: 1.1, color: ui.placeholder, fontWeight: "600" },
-  encounterStatus: { marginTop: 8, fontSize: 22, fontWeight: "700", color: ui.ink },
   bodyText: { marginTop: 10, fontSize: 15, lineHeight: 23, color: ui.ink },
-  warning: { marginTop: 10, fontSize: 12, color: ui.warning },
-  actionStack: { marginTop: 22, gap: 10 },
-  secondaryPill: {
-    minHeight: 42,
-    paddingHorizontal: 18,
-    paddingVertical: 11,
-    borderRadius: 999,
-    borderWidth: 1,
-    borderColor: ui.line,
-    backgroundColor: ui.background[0],
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  secondaryPillText: { color: ui.ink, fontSize: 13, fontWeight: "600" },
-  traceBlock: { marginTop: 26, gap: 6 },
-
-  moment: { flexGrow: 1, padding: 28, justifyContent: "center" },
-  momentBrand: { position: "absolute", top: 18, right: 20, fontSize: 10, letterSpacing: 1.4, fontWeight: "800", color: ui.placeholder },
-  momentLabel: { fontSize: 10, letterSpacing: 1.4, color: ui.accentInk, fontWeight: "700" },
-  momentTitle: { marginTop: 10, fontSize: 32, lineHeight: 38, fontWeight: "700", color: ui.ink },
-  momentDate: { marginTop: 8, fontSize: 12, color: ui.placeholder },
-  momentRule: { marginVertical: 22, height: StyleSheet.hairlineWidth, backgroundColor: ui.line },
-  momentBody: { fontSize: 16, lineHeight: 25, color: ui.ink, marginBottom: 24 },
-
 
   secondaryPage: { flex: 1 },
 
@@ -928,7 +769,6 @@ export const createStyles = (ui: UiPalette) => StyleSheet.create({
   lifeContinuityTitle: { marginTop: 7, fontSize: 16, lineHeight: 22, fontWeight: "700", color: ui.ink },
   timelineCard: { marginTop: CHROME.gridGap, padding: CHROME.screenInset, borderRadius: RADIUS.cardOuter, backgroundColor: ui.white, borderWidth: StyleSheet.hairlineWidth, borderColor: ui.line },
   accountHandle: { marginTop: 3, fontSize: 11, color: ui.placeholder },
-  accountArrow: { fontSize: 22, color: ui.placeholder, fontWeight: "300" },
 
   identitySheet: { gap: 8 },
   sheetLabel: { marginTop: 14, marginBottom: 4, fontSize: 12, fontWeight: "600", color: ui.muted },

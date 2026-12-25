@@ -57,11 +57,11 @@ import { chatActivityFeedback } from "./chat-activity";
 import { chatReminderLabel, remindersChanged } from "./reminders";
 import { connectionFailureMessage } from "./connection-failure";
 import { formatChatAction } from "./actions";
-import { chatTimeDivider } from "./message-time";
+import { chatDay, chatTimeDivider } from "./message-time";
 import { compareChatMessages, firstUnreadMessageId, incomingChatMessages, visibleUnreadMessageId } from "./unread";
 import type { HistorySelection } from "./history-search";
 import { prepareBatch } from "./photoBatch";
-import { RequestTimeoutError, withRequestDeadline } from "../state/request-deadline";
+import { withRequestDeadline } from "../state/request-deadline";
 import { makeIdempotencyKey } from "./client";
 import type { ReadReceiptStore } from "./readReceiptCompensation";
 import { chatDraftKey, type ChatDraftStore } from "./draftStore";
@@ -96,7 +96,7 @@ import { ChatEmojiPanel } from "./ChatEmojiPanel";
 import { insertChatEmoji, type ComposerSelection } from "./emoji";
 import { quotaMessage } from "../wallet/wallet";
 import { useVoicePlayback } from "./useVoicePlayback";
-import { hasConnectionIssue } from "../state/connection-status";
+import { hasConnectionIssue, isConnectionError } from "../state/connection-status";
 import { useAppIsActive } from "../state/useAppIsActive";
 import {
   loadChatTheme,
@@ -107,7 +107,7 @@ import {
 
 const replyFailureMessages = {
   UNAVAILABLE: "当前没有可用模型，家机暂时无法回复。",
-  DISABLED: "平台模型暂时关闭",
+  DISABLED: "平台今天的用量满了，或者模型暂停了，请稍后再来。",
   ERROR: "这条回复没发出来，可以重试",
 };
 
@@ -130,8 +130,9 @@ const favoritePath = (message: ChatMessage) => isFavoriteSticker(message) ? mess
 const timelineKey = (message: ChatMessage) => favoritePath(message) ?? message.id;
 export function ChatScreen({
   client, forwardTargets, voiceFeature, albumCompanionId, onLocalDelete,
+  visible = true,
   initialChatId,
-  initialHistorySelection,
+  historySelection,
   onHistoryApplied,
   companionId, companionModes,
   companionName,
@@ -164,8 +165,11 @@ export function ChatScreen({
   readReceipts?: ReadReceiptStore;
   /** The phone will not ring for a reminder while the app is closed. */
   remindersSilent?: boolean;
+  /** False behind a page that was opened from here: nothing is read, played or marked as read then. */
+  visible?: boolean;
   initialChatId?: string;
-  initialHistorySelection?: HistorySelection;
+  /** A search result to show: with the page, or later while it is open. */
+  historySelection?: HistorySelection;
   onHistoryApplied?: () => void;
   companionId?: string;
   companionModes?: CompanionModes;
@@ -201,7 +205,7 @@ export function ChatScreen({
   const sendPlaneAnim = useRef(new Animated.Value(0)).current;
   const sendBtnScale = useRef(new Animated.Value(0)).current;
   const plusRotateAnim = useRef(new Animated.Value(0)).current;
-  const { playback, toggle, stop: stopPlayback } = useVoicePlayback();
+  const { playback, toggle, stop: stopPlayback } = useVoicePlayback(visible);
   const [floatingDate, setFloatingDate] = useState<string>();
   const dateUntil = useRef(0);
   const scrollMotion = useRef<"idle" | "drag" | "momentum">("idle");
@@ -210,7 +214,7 @@ export function ChatScreen({
   const topVisibleSentAtRef = useRef<string | undefined>(undefined);
   const avatarTilt = useRef(new Animated.Value(0)).current;
   const avatarRipple = useRef(new Animated.Value(0)).current;
-  const appActive = useAppIsActive();
+  const appActive = useAppIsActive() && visible;
   const wasActive = useRef(appActive);
   const summary = useCallback(() => client.summary(initialChatId, companionId) ??
     (initialChatId ? client.cachedChat(initialChatId) : undefined), [client, initialChatId, companionId]);
@@ -283,11 +287,11 @@ export function ChatScreen({
   const [olderError, setOlderError] = useState("");
   const [showReturnToLatest, setShowReturnToLatest] = useState(false);
   const messageList = useRef<FlatList<ChatMessage>>(null);
-  const historySelectionRef = useRef(initialHistorySelection);
+  const historySelectionRef = useRef(historySelection);
   const onHistoryAppliedRef = useRef(onHistoryApplied);
   onHistoryAppliedRef.current = onHistoryApplied;
   const [highlightedMessage, setHighlightedMessage] = useState<string>();
-  const jump = useRef<{ id: string; attempts: number; kind: "search" | "unread" } | undefined>(undefined);
+  const jump = useRef<{ id: string; attempts: number; stuck: number; measured: number; kind: "search" | "unread" } | undefined>(undefined);
   const jumpTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const textQueue = draftStore.outbox;
   const textRows = useSyncExternalStore(textQueue.subscribe, () => textQueue.read(chat?.id ?? ""), () => textQueue.read(""));
@@ -296,7 +300,7 @@ export function ChatScreen({
     if (!chat?.id) return rows;
     const confirmed = new Set(messages.map(item => item.id));
     for (const row of textRows) {
-      if (!confirmed.has(row.key)) rows.set(row.key, { kind: "text", row });
+      if (!confirmed.has(row.key) && !textQueue.arrived(row, messages)) rows.set(row.key, { kind: "text", row });
     }
     for (const row of mediaRows) {
       if (row.request.kind !== "favorite" && !confirmed.has(row.request.key)) {
@@ -304,7 +308,7 @@ export function ChatScreen({
       }
     }
     return rows;
-  }, [chat?.id, messages, textRows, mediaRows]);
+  }, [chat?.id, messages, textQueue, textRows, mediaRows]);
   const visibleMessages = useMemo(() => {
     const visible = messages.filter((item, index) => {
       if (!item.action || item.companionId !== null) return true;
@@ -326,8 +330,10 @@ export function ChatScreen({
     return mergePendingTimeline(visible, pending);
   }, [favorites, messages, localDeliveries]);
   useEffect(() => {
-    if (chat && mediaRows.some(row => row.state === "failed")) mediaQueue.reconcile(chat.id, messages);
-  }, [chat, mediaQueue, mediaRows, messages]);
+    if (!chat) return;
+    if (textRows.some(row => row.state === "failed")) textQueue.reconcile(chat.id, messages);
+    if (mediaRows.some(row => row.state === "failed")) mediaQueue.reconcile(chat.id, messages);
+  }, [chat, mediaQueue, mediaRows, messages, textQueue, textRows]);
 
   const renderedMessages = useRef(visibleMessages);
   renderedMessages.current = visibleMessages;
@@ -340,6 +346,11 @@ export function ChatScreen({
     messageList.current.scrollToIndex({ index, viewPosition: target.kind === "unread" ? 1 : 0.5, animated: false });
     if (jump.current === target && target.attempts === attempts) jump.current = undefined;
   }, []);
+  function stopJump() {
+    clearTimeout(jumpTimer.current);
+    jump.current = undefined;
+    waitingForUnread.current = undefined;
+  }
   const jumpId = jump.current?.id;
   const jumpIndex = jumpId ? visibleMessages.findIndex(message => message.id === jumpId) : -1;
   useEffect(() => {
@@ -373,6 +384,11 @@ export function ChatScreen({
     ]).start();
   }, [avatarRipple, avatarTilt, reducedMotion]);
 
+  // Which rows are on screen only matters here while something is unread; the page is not drawn again for it otherwise.
+  const viewed = useRef<ReadonlySet<string>>(new Set());
+  const unread = useRef(false);
+  unread.current = !!chat?.unreadCount;
+  useEffect(() => { if (chat?.unreadCount) setViewedIds(viewed.current); }, [chat?.unreadCount]);
   const onViewableMessages = useCallback<ViewableMessages>(({ viewableItems }) => {
     const visible = viewableItems.filter(row => row.isViewable);
     const ids = new Set<string>(visible.map(row => row.item.id));
@@ -381,7 +397,8 @@ export function ChatScreen({
     if (waitingForUnread.current && !ids.has(waitingForUnread.current)) return;
     waitingForUnread.current = undefined;
     visibleAnchor.current = ids.values().next().value;
-    setViewedIds(ids);
+    viewed.current = ids;
+    if (unread.current) setViewedIds(ids);
   }, []);
 
   useLayoutEffect(() => {
@@ -435,18 +452,19 @@ export function ChatScreen({
     void client.listVoices?.().then(result => {
       if (current) { offline.current = false; setVoiceStatus(result.input); }
     }).catch(error => {
-      if (current && (error instanceof TypeError || error instanceof RequestTimeoutError)) offline.current = true;
+      if (current && isConnectionError(error)) offline.current = true;
     });
     return () => { current = false; };
   }, [appActive, client, voiceInput]);
 
   useEffect(() => {
     const id = chat?.id ?? initialChatId;
-    if (!id) return;
+    // Its look may have been changed on the settings page above.
+    if (!id || !visible) return;
     let current = true;
     void loadChatTheme(ownerId, id).then(pref => { if (current) setThemePref(pref); });
     return () => { current = false; };
-  }, [chat?.id, initialChatId, ownerId]);
+  }, [chat?.id, initialChatId, ownerId, visible]);
 
   const initialDraftKey = initialChatId
     ? chatDraftKey(ownerId, { chatId: initialChatId })
@@ -502,6 +520,7 @@ export function ChatScreen({
   const screenRef = useRef<React.ComponentRef<typeof View>>(null);
   const anchorKeyboard = useCallback(() => messageList.current?.scrollToOffset({ offset: 0, animated: false }), []);
   const keyboard = useChatKeyboard(screenRef, inputRef, latestOffset, jump, anchorKeyboard, reducedMotion);
+  useEffect(() => keyboard.setVisible(visible), [keyboard.setVisible, visible]);
   const inputFocused = useRef(false);
   const draftSelection = useRef<ComposerSelection | undefined>(undefined);
   const [emojiCaret, setEmojiCaret] = useState<ComposerSelection>();
@@ -532,29 +551,43 @@ export function ChatScreen({
   }, [emojiCaret, tray, voiceMode]);
 
   useEffect(() => {
-    if (tray === "none") return;
+    if (tray === "none" || !visible) return;
     const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
       setTray("none");
       return true;
     });
     return () => subscription.remove();
-  }, [tray]);
+  }, [tray, visible]);
   useEffect(() => {
-    if (!selecting || reportFormOpen || previewIds || confirmDelete) return;
+    if (!visible || !selecting || reportFormOpen || previewIds || confirmDelete) return;
     const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
       endSelection();
       return true;
     });
     return () => subscription.remove();
-  }, [selecting, reportFormOpen, previewIds, confirmDelete]);
+  }, [visible, selecting, reportFormOpen, previewIds, confirmDelete]);
+  useEffect(() => {
+    if (visible) return;
+    // The keyboard and whatever lies over this page belong to it, not to the page that is now in front.
+    inputRef.current?.blur();
+    endSelection();
+    setReportFormOpen(false);
+    setFocusedMessage(undefined);
+    setFailureKey(undefined);
+    setLightboxPhoto(undefined);
+  }, [visible]);
 
+  const focusFirst = useRef(autoFocus);
   const chatIdRef = useRef<string | undefined>(initialChatId);
   const sessionRef = useRef(0);
   const loadingOlderRef = useRef(false);
+  const inFront = useRef(visible);
+  inFront.current = visible;
   const retryingRef = useRef(new Set<string>());
   const [retrying, setRetrying] = useState<ReadonlySet<string>>(new Set());
   const pollInFlightRef = useRef(false);
   const reqVersionRef = useRef(0);
+  const openingRef = useRef(0);
   const cursorExhaustedRef = useRef(false);
   const [photos, setPhotos] = useState<ChatImageDraft[]>([]);
   const photoDraft = useRef<ChatImageDraft[]>([]);
@@ -605,6 +638,14 @@ export function ChatScreen({
     mentionsRef.current = restored.mentions;
     setMentions(restored.mentions);
   }, [draftStore, draftText, ownerId]);
+
+  // The drafts of the last time are read from the phone when the app starts. They never replace words typed since.
+  useEffect(() => draftStore.subscribe?.(() => {
+    if (draftText.get() || mentionsRef.current.length) return;
+    const restored = draftStore.read(draftKeyRef.current);
+    draftText.set(restored.text);
+    if (restored.mentions.length) setMentions(mentionsRef.current = restored.mentions);
+  }), [draftStore, draftText]);
 
   // A reminder set or cancelled in this chat has to reach the phone's own schedule.
   const reminderMarks = messages.flatMap(item => item.reminder ? `${item.reminder.id}:${item.reminder.status}` : []).join();
@@ -661,10 +702,14 @@ export function ChatScreen({
     });
   }, [client, appActive, loading, chat, messageToRead, messages, onRead, readReceipts]);
 
-  const loadLatest = useCallback(async (targetChatId: string, silent = false, selection?: HistorySelection) => {
+  const loadLatest = useCallback(async (targetChatId: string, silent = false, selection?: HistorySelection): Promise<boolean | undefined> => {
     if (silent && pollInFlightRef.current) return;
     const reqVersion = silent ? reqVersionRef.current : ++reqVersionRef.current;
     const current = () => chatIdRef.current === targetChatId && reqVersion === reqVersionRef.current;
+    const opening = silent ? 0 : ++openingRef.current;
+    const stillOpening = () => !silent && chatIdRef.current === targetChatId && opening === openingRef.current;
+    // Something sent or recalled meanwhile makes this answer old. A search result still has to be found: read again.
+    const overtaken = () => selection && stillOpening() ? loadLatest(targetChatId, false, selection) : undefined;
     if (silent) pollInFlightRef.current = true;
     else {
       cursorExhaustedRef.current = false;
@@ -673,7 +718,7 @@ export function ChatScreen({
 
     try {
       const page = await client.getChat(targetChatId);
-      if (!current()) return;
+      if (!current()) return overtaken();
       offline.current = false;
       setReadFailed(false);
       const previousHead = silent ? latestFetched.current : undefined;
@@ -692,7 +737,7 @@ export function ChatScreen({
           : page.chat.unreadCount && !firstUnread)) {
         cursors.add(cursor);
         const older = await client.getChat(targetChatId, cursor);
-        if (!current()) return;
+        if (!current()) return overtaken();
         items = mergeChatMessages(items, older.items);
         cursor = older.nextCursor;
         if (!silent) firstUnread = firstUnreadMessageId(items, page.chat);
@@ -708,14 +753,14 @@ export function ChatScreen({
           firstUnread = firstUnreadMessageId(items, page.chat);
           if (items.some(item => item.id === selection.id)) {
             waitingForUnread.current = selection.id;
-            jump.current = { id: selection.id, attempts: 0, kind: "search" };
+            jump.current = { id: selection.id, attempts: 0, stuck: 0, measured: -1, kind: "search" };
             setHighlightedMessage(selection.id);
           } else {
             setToast("这条消息暂不可查看。");
           }
         } else if (firstUnread) {
           waitingForUnread.current = firstUnread;
-          jump.current = { id: firstUnread, attempts: 0, kind: "unread" };
+          jump.current = { id: firstUnread, attempts: 0, stuck: 0, measured: -1, kind: "unread" };
         }
         setUnreadDivider(firstUnread);
         setNextCursor(cursor);
@@ -749,7 +794,7 @@ export function ChatScreen({
       return true;
     } catch (e) {
       if (current()) setReadFailed(true);
-      if (current() && (e instanceof TypeError || e instanceof RequestTimeoutError)) offline.current = true;
+      if (current() && isConnectionError(e)) offline.current = true;
       if (current() && e instanceof ApiProblemError && [401, 403, 404].includes(e.status)) {
         endSelection();
         setFailureKey(undefined);
@@ -770,7 +815,8 @@ export function ChatScreen({
       return false;
     } finally {
       if (silent) pollInFlightRef.current = false;
-      else if (current()) setLoading(false);
+      // The page is open even when its first answer was too old to draw: the repeated reads go on from here.
+      else if (stillOpening()) setLoading(false);
     }
   }, [client]);
 
@@ -785,7 +831,7 @@ export function ChatScreen({
       setShowReturnToLatest(false);
       setUnreadDivider(undefined);
       setNewMessageCount(0);
-      setViewedIds(new Set());
+      setViewedIds(viewed.current = new Set());
       setChat(summary() ?? null);
       setMessages(readSnapshot());
       setReportFormOpen(false);
@@ -843,7 +889,7 @@ export function ChatScreen({
           historySelectionRef.current = undefined;
           onHistoryAppliedRef.current?.();
         }
-        if (active && autoFocus && !selection) {
+        if (active && focusFirst.current && !selection) {
           focusTimer = setTimeout(() => inputRef.current?.focus(), 220);
         }
       } catch (e) {
@@ -872,7 +918,19 @@ export function ChatScreen({
         quoteFocusTimerRef.current = null;
       }
     };
-  }, [client, initialChatId, companionId, autoFocus, loadLatest, bootstrapRevision, adoptDraftKey]);
+  }, [client, initialChatId, companionId, loadLatest, bootstrapRevision, adoptDraftKey]);
+
+  useEffect(() => {
+    // The one the page opened with is read by the first load, which also needs to find the chat.
+    if (!historySelection || historySelection === historySelectionRef.current) return;
+    historySelectionRef.current = historySelection;
+    const id = chatIdRef.current;
+    if (id) void loadLatest(id, false, historySelection).then(loaded => {
+      if (!loaded || historySelectionRef.current !== historySelection) return;
+      historySelectionRef.current = undefined;
+      onHistoryAppliedRef.current?.();
+    });
+  }, [historySelection, loadLatest]);
 
   useEffect(() => {
     if (!chat || chat.direct !== false) return;
@@ -1199,7 +1257,7 @@ export function ChatScreen({
       } else setToast("语音输入暂未开放。");
     } catch (error) {
       if (session !== sessionRef.current) return;
-      offline.current = error instanceof TypeError || error instanceof RequestTimeoutError;
+      offline.current = isConnectionError(error);
       setToast(offline.current ? "当前无网络，联网后可发送语音。" : "语音输入暂不可用。");
     } finally { checkingVoice.current = false; }
   }
@@ -1238,8 +1296,8 @@ export function ChatScreen({
 
   function jumpToMessage(id: string) {
     clearTimeout(jumpTimer.current);
-    waitingForUnread.current = viewedIds.has(id) ? undefined : id;
-    jump.current = { id, attempts: 0, kind: "search" };
+    waitingForUnread.current = viewed.current.has(id) ? undefined : id;
+    jump.current = { id, attempts: 0, stuck: 0, measured: -1, kind: "search" };
     setHighlightedMessage(id);
     requestAnimationFrame(scrollToMessage);
   }
@@ -1261,6 +1319,7 @@ export function ChatScreen({
     try {
       let cursor: string | null = nextCursor;
       const seen = new Set<string>();
+      if (quotedId) setToast("正在找这条消息…");
       while (cursor && !seen.has(cursor)) {
         seen.add(cursor);
         const older = await client.getChat(targetId, cursor);
@@ -1270,10 +1329,18 @@ export function ChatScreen({
         setNextCursor(cursor);
         if (cursor === null) cursorExhaustedRef.current = true;
         if (!quotedId) return;
+        // Gone to another page: whoever comes back looks for it again, from here on.
+        if (!inFront.current) {
+          setToast("");
+          return;
+        }
         if (older.items.some(message => message.id === quotedId)) {
+          setToast("");
           jumpToMessage(quotedId);
           return;
         }
+        const oldest = older.items.at(-1);
+        if (oldest) setToast(`正在找这条消息，已翻到${chatDay(new Date(oldest.sentAt))}…`);
       }
       if (quotedId) setToast("这条原消息暂不可查看。");
     } catch (error) {
@@ -1353,6 +1420,8 @@ export function ChatScreen({
   const suppressLocalPresence = localReplyState === "offline" || localReplyState === "timed-out"
     || Boolean(localStatus && pendingTurnId && timedOutId === pendingTurnId);
   const hasPresence = !suppressLocalPresence && (speakingIds.length > 0 || !!chat?.typing.length);
+  // Not for a server that says it takes no voice; one that has not answered yet is asked when it is pressed.
+  const voiceButton = voiceInput && voiceEnabled !== false && !photos.length && !pickingPhotos;
   const showVoiceComposer = !photos.length && voiceMode && voiceInput && voiceEnabled === true && !!chat && mentions.length === 0;
   const canAddPhoto = !voiceBusy && !pickingPhotos && !!chat && photos.length < MAX_CHAT_IMAGES;
   const hasDraft = Boolean(draftFilled || photos.length) && !showVoiceComposer;
@@ -1557,7 +1626,11 @@ export function ChatScreen({
           maintainVisibleContentPosition={KEEP_VISIBLE_MESSAGE}
           viewabilityConfig={CHAT_VIEWABILITY}
           onViewableItemsChanged={onViewableMessages}
-          onScrollBeginDrag={() => { scrollMotion.current = "drag"; }}
+          onScrollBeginDrag={() => {
+            scrollMotion.current = "drag";
+            // A long way back takes seconds: the finger wins over it.
+            stopJump();
+          }}
           onScrollEndDrag={() => { if (scrollMotion.current === "drag") scrollMotion.current = "idle"; }}
           onMomentumScrollBegin={() => { scrollMotion.current = "momentum"; }}
           onMomentumScrollEnd={() => { scrollMotion.current = "idle"; }}
@@ -1587,14 +1660,18 @@ export function ChatScreen({
             }, nextDate.expiresAt - now);
           }}
           scrollEventThrottle={100}
-          onScrollToIndexFailed={({ index, averageItemLength }) => {
+          onScrollToIndexFailed={({ index, averageItemLength, highestMeasuredFrameIndex }) => {
             const target = jump.current;
             if (!target) return;
-            if (target.attempts >= 5) {
-              jump.current = undefined;
-              waitingForUnread.current = undefined;
+            // Rows are measured only as the list reaches them: go on as long as it gets further.
+            target.stuck = highestMeasuredFrameIndex > target.measured ? 0 : target.stuck + 1;
+            target.measured = Math.max(target.measured, highestMeasuredFrameIndex);
+            if (target.stuck >= 5) {
+              stopJump();
+              if (target.kind === "search") setToast("没能翻到这条消息，请往上滑继续找。");
               return;
             }
+            if (!target.attempts && target.kind === "search") setToast("正在翻到那一句…");
             target.attempts++;
             messageList.current?.scrollToOffset({ offset: averageItemLength * index, animated: false });
             clearTimeout(jumpTimer.current);
@@ -1844,13 +1921,13 @@ export function ChatScreen({
                     {item.status === "BLOCKED" ? (
                       <Text style={styles.failedText}>这条回复没有通过安全检查</Text>
                     ) : item.status === "FAILED" ? (
-                      <View style={connectionProblem ? styles.connectionFailureWrap : styles.failedWrap}>
+                      <View style={connectionProblem || item.failure === "QUOTA" ? styles.failedStack : styles.failedWrap}>
                         <Text style={styles.failedText}>
                           {item.failure === "QUOTA"
-                            ? quotaMessage(quotaId === item.id && quotaWallet?.messageId === item.id ? quotaWallet.wallet : undefined)
+                            ? quotaMessage(quotaId === item.id && quotaWallet?.messageId === item.id ? quotaWallet.wallet : undefined, item, Date.now())
                             : connectionProblem ?? replyFailureMessages[item.failure ?? "ERROR"]}
                         </Text>
-                        {item.failure === "ERROR" && item.retryable && !groupReadOnly && (
+                        {item.retryable && !groupReadOnly && (
                           <Pressable accessibilityRole="button" disabled={retrying.has(item.id)}
                             accessibilityState={{ busy: retrying.has(item.id) }}
                             onPress={() => void handleRetry(item.id)} style={styles.retryBtn}>
@@ -2030,9 +2107,7 @@ export function ChatScreen({
           reducedMotion={reducedMotion}
           onPress={() => {
             hapticImpactLight();
-            clearTimeout(jumpTimer.current);
-            jump.current = undefined;
-            waitingForUnread.current = undefined;
+            stopJump();
             setHighlightedMessage(undefined);
             messageList.current?.scrollToOffset({ offset: 0, animated: !reducedMotion });
             setShowReturnToLatest(false);
@@ -2204,7 +2279,7 @@ export function ChatScreen({
             </ScrollView>
           )}
           <View style={[styles.composerRow, expandedComposer && styles.composerRowExpanded]}>
-            {voiceInput && !photos.length && !pickingPhotos && (
+            {voiceButton && (
               <PressableScale
                 haptic="impactLight"
                 accessibilityRole="button"
@@ -2240,7 +2315,7 @@ export function ChatScreen({
                 accessibilityState={{ expanded: attachmentsOpen }}
                 disabled={voiceBusy || pickingPhotos || !chat}
                 style={[styles.composerButtonWrap, expandedComposer && styles.expandedToolLeft,
-                  expandedComposer && voiceInput && !photos.length && !pickingPhotos && { left: COMPOSER_TOOL_STEP }]}
+                  expandedComposer && voiceButton && { left: COMPOSER_TOOL_STEP }]}
                 contentStyle={[styles.composerButtonInner, attachmentsOpen && styles.composerButtonActive]}
                 onPress={() => {
                   setVoiceMode(false);
@@ -2263,7 +2338,7 @@ export function ChatScreen({
 
             {showVoiceComposer ? (
               <View style={{ flex: 1 }}>
-                <VoiceComposer disabled={!chat} onRecord={stopPlayback} onChange={setVoiceBusy} onSend={sendVoice} />
+                <VoiceComposer active={appActive} disabled={!chat} onRecord={stopPlayback} onChange={setVoiceBusy} onSend={sendVoice} />
               </View>
             ) : (
               <ChatInputPill focused={inputFocusedState} expanded={expandedComposer}>
@@ -2618,7 +2693,7 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   reportButtons: { flexDirection: "row", gap: 8, justifyContent: "space-between" },
   activityLabel: { color: ui.muted, fontSize: 11, marginBottom: 3 },
   failedWrap: { flexDirection: "row", alignItems: "center", gap: 8 },
-  connectionFailureWrap: { alignItems: "flex-start", gap: 8 },
+  failedStack: { alignItems: "flex-start", gap: 8 },
   failedText: { fontSize: 13, color: ui.danger },
   retryBtn: {
     paddingHorizontal: 10,
@@ -2946,13 +3021,16 @@ function HeaderTitleSwap({
       </Animated.View>
       <Animated.View
         pointerEvents="none"
+        aria-hidden={!replying}
+        accessibilityElementsHidden={!replying}
+        importantForAccessibility={replying ? "auto" : "no-hide-descendants"}
         style={[
           headerSwapStyles.layer,
           headerSwapStyles.typingLayer,
           { opacity: typingOpacity, transform: [{ translateY: typingY }] },
         ]}
       >
-        <DewdropLoader size="sm" />
+        {replying ? <DewdropLoader size="sm" /> : <View style={headerSwapStyles.loaderMeasure} />}
         <Text style={[headerSwapStyles.typingLabel, { color: typingColor }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>
           {displayStatus}
         </Text>

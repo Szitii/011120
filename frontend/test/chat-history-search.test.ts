@@ -52,7 +52,8 @@ test("selecting a search result returns directly to the same chat and keeps the 
   const selection = { id: base.id, items: [base], nextCursor: "page-2" };
   const result = openHistoryResult(state, search, selection);
   assert.equal(result.rootTab, "home");
-  assert.deepEqual(result.stack.at(-1), { type: "chat", chatId: "chat-a", companionId: "companion", fromTab: "home", autoFocus: false, historySelection: selection });
+  // Its route stays the same but for the message to show: the page is kept, with the pictures chosen in it.
+  assert.deepEqual(result.stack.at(-1), { type: "chat", companionId: "companion", fromTab: "home", autoFocus: false, historySelection: selection });
   assert.deepEqual(popRoute(result).stack, [{ type: "root", tab: "home" }]);
   assert.equal(openHistoryResult(popRoute(state), search, selection).stack.at(-1)?.type, "chat-settings");
 });

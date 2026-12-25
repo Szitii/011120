@@ -18,8 +18,10 @@ import type { DmClient } from "../dms/client";
 import { effectiveConversationTime, mergeMixedInboxRows, splitPendingDmRequests, type MixedMessageRow } from "./mixed-inbox";
 import { officialConversationIndex } from "../feedback/support";
 import { chatReadTarget, type ChatClient } from "../chat/client";
+import { remindersChanged } from "../chat/reminders";
+import { deleteChatMessage } from "../chat/settings-notes";
 import { applyPendingReadToDms, type PendingReadReceipt, type ReadReceiptStore } from "../chat/readReceiptCompensation";
-import type { ChatDraftStore } from "../chat/draftStore";
+import { chatDraftKey, type ChatDraftStore } from "../chat/draftStore";
 import { CommunityButton as Button } from "../community/components";
 import { StableAvatar } from "../components/StableAvatar";
 import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
@@ -33,8 +35,9 @@ import { TopGlassToast } from "../components/TopGlassToast";
 import { StartChatSheet } from "./StartChatSheet";
 import { UnifiedNotices } from "./UnifiedNotices";
 import { conversationSummary, dmConversationSummary } from "./conversation-summary";
-import { useChatPreferences, type ChatLocalPreference, type ChatPreferenceMap } from "./chat-preferences";
+import { saveChatPreference, useChatPreferences, type ChatLocalPreference, type ChatPreferenceMap } from "./chat-preferences";
 import { dmPreferenceKey, SUPPORT_PREFERENCE_KEY } from "./chat-preference-model";
+import { hideDm } from "./hide-dm";
 import type { useConversationInbox } from "./useConversationInbox";
 import { GlassEmptyState } from "../components/GlassEmptyState";
 import type { ClientApi, LifeEventInboxItem, OwnerCompanionSummary } from "../contracts";
@@ -95,7 +98,7 @@ export function MessagesHeaderActions({ onSearch, onStart, onOpenNotices, notice
 }
 
 export function MessagesScreen({
-  api, viewer, chatClient, dmClient, dmsEnabled = false, ownerId, draftStore, readReceipts, pendingDmReads, inbox, unread, companions, visible, onChat, onDmThread, onStartChat,
+  api, viewer, chatClient, dmClient, dmsEnabled = false, ownerId, draftStore, readReceipts, pendingDmReads, inbox, unread, companions, visible, onChat, onDmThread, onStartChat, onBringCompanion,
   onOpenCompanionProfile, onCreateGroup, onCommunityTarget, onLife, onRead, supportUnread = 0, onOpenSupport,
   headerMode, onCloseHeaderMode, onPreferences, onOptimisticRead,
 }: {
@@ -115,6 +118,8 @@ export function MessagesScreen({
   onChat: (chat: Chat, selection?: HistorySelection) => void;
   onDmThread?: (conversationId: string) => void;
   onStartChat: (companion: OwnerCompanionSummary) => void;
+  /** Only while the user has no companion. */
+  onBringCompanion?: () => void;
   onOpenCompanionProfile?: (companionId: string, chatId?: string) => void;
   onCommunityTarget: (target: CommunityTarget) => void;
   onLife: (item: LifeEventInboxItem, grouped?: boolean) => void;
@@ -130,7 +135,8 @@ export function MessagesScreen({
   const { ui } = useSkin();
   const styles = useThemedStyles(createStyles);
   const [query, setQuery] = useState("");
-  const active = useAppIsActive() && visible;
+  const appActive = useAppIsActive();
+  const active = appActive && visible;
   const searching = headerMode === "search";
   const inboxPage = useDmPages(dmsEnabled && chatClient ? dmClient : undefined, ownerId, active, "inbox");
   const searchChats = Boolean(chatClient) && searching && Boolean(query.trim());
@@ -160,7 +166,7 @@ export function MessagesScreen({
               <ConversationList inboxPage={inboxPage} client={chatClient} dmClient={dmClient} dmsEnabled={dmsEnabled} ownerId={ownerId} draftStore={draftStore}
                 readReceipts={readReceipts} pendingDmReads={pendingDmReads}
                 active={active && !searchChats} onChat={onChat} onDmThread={onDmThread} onOpenSupport={onOpenSupport}
-                supportUnread={supportUnread} onOpenCompanionProfile={onOpenCompanionProfile}
+                supportUnread={supportUnread} onOpenCompanionProfile={onOpenCompanionProfile} onBringCompanion={onBringCompanion}
                 inbox={inbox} onPreferences={onPreferences} onRead={onRead} />
             </View>
             {searchChats && <GlobalChatSearch chats={inbox.items} dms={inboxPage.items} onDmThread={onDmThread}
@@ -170,7 +176,7 @@ export function MessagesScreen({
               client={chatClient} query={query} onChat={onChat} onOpenSupport={onOpenSupport} />}
           </>
         ) : (
-          <UnifiedNotices api={api} viewer={viewer} active={active} query={query}
+          <UnifiedNotices api={api} viewer={viewer} active={appActive} visible={visible} query={query}
             companions={companions} onCommunity={onCommunityTarget} onLife={onLife} onRead={onRead} onOptimisticRead={onOptimisticRead} />
         )}
         <ProgressiveBlurEdge edge="top" height={22} />
@@ -185,7 +191,7 @@ export function MessagesScreen({
 
 type OpenSwipeRow = { id: string; close: () => void };
 
-function ConversationList({ client, inboxPage, dmClient, dmsEnabled, ownerId, draftStore, readReceipts, pendingDmReads, active, onChat, onDmThread, onOpenCompanionProfile, onOpenSupport, supportUnread,
+function ConversationList({ client, inboxPage, dmClient, dmsEnabled, ownerId, draftStore, readReceipts, pendingDmReads, active, onChat, onDmThread, onOpenCompanionProfile, onBringCompanion, onOpenSupport, supportUnread,
   inbox, onPreferences, onRead }: {
   client: ChatClient;
   inboxPage: ReturnType<typeof useDmPages>;
@@ -199,6 +205,7 @@ function ConversationList({ client, inboxPage, dmClient, dmsEnabled, ownerId, dr
   onChat: (chat: Chat) => void;
   onDmThread?: (conversationId: string) => void;
   onOpenCompanionProfile?: (companionId: string, chatId?: string) => void;
+  onBringCompanion?: () => void;
   onOpenSupport?: () => void;
   supportUnread: number;
   inbox: ConversationInbox;
@@ -230,7 +237,7 @@ function ConversationList({ client, inboxPage, dmClient, dmsEnabled, ownerId, dr
   const [menuDm, setMenuDm] = useState<DmConversation | null>(null);
   const [menuSupport, setMenuSupport] = useState(false);
   const [deleteChat, setDeleteChat] = useState<Chat | null>(null);
-  const [deleteDm, setDeleteDm] = useState<{ dm: DmConversation; latestAt?: string } | null>(null);
+  const [deleteDm, setDeleteDm] = useState<DmConversation | null>(null);
   const [hideSupportConfirm, setHideSupportConfirm] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const deletionPending = useRef(false);
@@ -240,7 +247,8 @@ function ConversationList({ client, inboxPage, dmClient, dmsEnabled, ownerId, dr
   const [listScrollEnabled, setListScrollEnabled] = useState(true);
   const [draftRevision, bumpDraftRevision] = useState(0);
   const setSwipeLock = useCallback((locked: boolean) => {
-    listRef.current?.setNativeProps({ scrollEnabled: !locked });
+    // Locks without waiting for a render; react-native-web's list has no such method.
+    if (Platform.OS !== "web") listRef.current?.setNativeProps({ scrollEnabled: !locked });
     setListScrollEnabled(!locked);
   }, []);
   const closeSwipe = useCallback((except?: string) => {
@@ -261,28 +269,40 @@ function ConversationList({ client, inboxPage, dmClient, dmsEnabled, ownerId, dr
   }, []);
 
   useEffect(() => { if (!active) closeSwipe(); }, [active, closeSwipe]);
-  useEffect(() => { onPreferences(prefs); }, [onPreferences, prefs]);
+  useEffect(() => { if (prefsReady) onPreferences(prefs); }, [onPreferences, prefs, prefsReady]);
 
   async function confirmDelete() {
     if (deletionPending.current) return;
     if (deleteDm) {
-      const target = deleteDm;
-      const key = dmPreferenceKey(target.dm.id);
-      const hiddenAt = target.latestAt ?? target.dm.updatedAt ?? new Date().toISOString();
-      updateChatPref(key, { hiddenAt, pinned: false, unreadReminder: false });
-      void readReceipts?.remove("dm", target.dm.id);
+      const dm = deleteDm;
       setDeleteDm(null);
+      if (!ownerId || !dmClient || !readReceipts) return;
+      await hideDm(dm, { client: dmClient, readReceipts,
+        hide: (key, patch) => saveChatPreference(ownerId, key, patch).then(() => draftStore?.dmOutbox.clear(dm.id)) })
+        .catch(() => setToast("会话设置未保存，请重试。"));
       onRead();
       return;
     }
     if (hideSupportConfirm) {
-      const hiddenAt = supportLatest?.createdAt ?? new Date().toISOString();
-      updateChatPref(SUPPORT_PREFERENCE_KEY, { hiddenAt, pinned: false, unreadReminder: false });
-      setHideSupportConfirm(false);
+      deletionPending.current = true;
+      setDeleting(true);
+      try {
+        // A row with something unread is always shown.
+        if (supportUnread > 0) await client.readSupport?.(supportLatest?.id);
+        updateChatPref(SUPPORT_PREFERENCE_KEY, { hiddenAt: supportLatest?.createdAt ?? new Date().toISOString(), pinned: false, unreadReminder: false });
+        onRead();
+      } catch {
+        setToast("未能隐藏，联网后请重试。");
+      } finally {
+        deletionPending.current = false;
+        setDeleting(false);
+        setHideSupportConfirm(false);
+      }
       return;
     }
     if (!deleteChat) return;
     const id = deleteChat.id;
+    const companionId = deleteChat.direct ? deleteChat.members[0]?.companionId : undefined;
     deletionPending.current = true;
     setDeleting(true);
     try {
@@ -290,6 +310,8 @@ function ConversationList({ client, inboxPage, dmClient, dmsEnabled, ownerId, dr
       draftStore?.outbox.clear(id);
       void readReceipts?.remove("chat", id);
       forget(id);
+      // Its reminders went with it: the phone must not ring for them.
+      if (companionId) remindersChanged(companionId);
       setDeleteChat(null);
       onRead();
     } catch (error) {
@@ -623,11 +645,12 @@ function ConversationList({ client, inboxPage, dmClient, dmsEnabled, ownerId, dr
                 const effectiveDmTime = effectiveConversationTime(dm.lastMessage?.sentAt, dmLatestAt);
                 const dmTimeStr = formatShortTime(effectiveDmTime);
                 const lastText = dmConversationSummary(dm.lastMessage);
+                const dmDraft = draftStore?.read(chatDraftKey(ownerId, { dmId: dm.id })).text.replace(/\s+/g, " ").trim();
                 const dmUnread = dm.unread ?? 0;
                 const dmHasUnread = dmUnread > 0;
                 const dmReadLabel = dmHasUnread || dmManualUnread ? "标为已读" : "标为未读";
                 const openDmMenu = () => { closeSwipe(); Keyboard.dismiss(); setMenuDm(dm); };
-                const requestDeleteDm = () => { closeSwipe(); Keyboard.dismiss(); setDeleteDm({ dm, latestAt: effectiveDmTime }); };
+                const requestDeleteDm = () => { closeSwipe(); Keyboard.dismiss(); setDeleteDm(dm); };
                 return (
                   <ConversationSwipeRow
                     key={"dm:" + dm.id}
@@ -680,7 +703,12 @@ function ConversationList({ client, inboxPage, dmClient, dmsEnabled, ownerId, dr
                             {dmFailed || dmSending ? (
                               <Text style={styles.chatPreview} numberOfLines={1}>
                                 <Text style={styles.draftTag}>[{dmFailed ? "发送失败" : "发送中"}] </Text>
-                                {dmFailed ? "打开会话重试" : ""}
+                                {dmDraft ? "另有草稿" : dmFailed ? "打开会话重试" : ""}
+                              </Text>
+                            ) : dmDraft ? (
+                              <Text style={styles.chatPreview} numberOfLines={1}>
+                                <Text style={styles.draftTag}>[草稿] </Text>
+                                {dmDraft}
                               </Text>
                             ) : (
                               <Text style={styles.chatPreview} numberOfLines={1}>{lastText}</Text>
@@ -839,17 +867,16 @@ function ConversationList({ client, inboxPage, dmClient, dmsEnabled, ownerId, dr
                 </ConversationSwipeRow>
               );
         }}
-        ListEmptyComponent={!initializing && items?.length === 0 && !error && !dmRequests.length && !inboxPage.failed && !requestsPage.failed ? (
-          <GlassEmptyState
-            icon="chatbubbles-outline"
-            title="还没有会话"
-            compact
-          />
-        ) : undefined}
         ListFooterComponent={<>
+          <View style={styles.footerActions}>
+          {!initializing && !error && !dmRequests.length && !inboxPage.failed && !requestsPage.failed && rows.every(row => row.kind === "support") && <>
+            <GlassEmptyState icon="chatbubbles-outline" title="还没有会话" subtitle={onBringCompanion && "把 TA 带过来，就能在这里聊天。"} compact />
+            {onBringCompanion && <Button label="带 TA 过来" primary onPress={onBringCompanion} />}
+          </>}
           {!connectionIssue && (inboxPage.failed || requestsPage.failed) && (!!items?.length || dmInbox.length > 0 || dmRequests.length > 0) &&
             <Button label="重试更新私信" onPress={() => { void inboxPage.refresh(); void requestsPage.refresh(); }} />}
           {!!inboxPage.next && <Button label="更早的私信" disabled={inboxPage.busy} onPress={() => void inboxPage.more()} />}
+          </View>
           <Pressable accessible={false} style={styles.listSpacer} onPress={() => closeSwipe()} />
         </>}
         ListFooterComponentStyle={{ flexGrow: 1 }}
@@ -859,6 +886,7 @@ function ConversationList({ client, inboxPage, dmClient, dmsEnabled, ownerId, dr
         title={menuTitle}
         onClose={() => setMenuChat(null)}
       >
+        {dismiss => <>
         {menuChat && !prefsReady && (
           prefsReadFailed
             ? <Button label="重新加载会话偏好" onPress={retryPrefs} />
@@ -883,10 +911,11 @@ function ConversationList({ client, inboxPage, dmClient, dmsEnabled, ownerId, dr
                   updateChatPref(menuChat.id, { muted: !menuPref?.muted });
                   setMenuChat(null);
                 } },
-            ]} />
+            ]} danger={[{ key: "delete", label: "删除会话", icon: "trash-outline", onPress: () => dismiss(() => setDeleteChat(menuChat)) }]} />
             <Text style={styles.menuFootnote}>设置仅保存在当前设备。免打扰会收起新消息横幅并淡化未读提示。</Text>
           </View>
         )}
+        </>}
       </BottomSheet>
 
       <BottomSheet
@@ -894,6 +923,7 @@ function ConversationList({ client, inboxPage, dmClient, dmsEnabled, ownerId, dr
         title={menuDm?.other.displayName ?? ""}
         onClose={() => setMenuDm(null)}
       >
+        {dismiss => <>
         {menuDm && !prefsReady && (
           prefsReadFailed
             ? <Button label="重新加载会话偏好" onPress={retryPrefs} />
@@ -923,11 +953,12 @@ function ConversationList({ client, inboxPage, dmClient, dmsEnabled, ownerId, dr
                     updateChatPref(dmPrefKey, { muted: !dmMenuPref?.muted });
                     setMenuDm(null);
                   } },
-              ]} />
+              ]} danger={[{ key: "delete", label: "删除会话", icon: "trash-outline", onPress: () => dismiss(() => setDeleteDm(currentDm)) }]} />
               <Text style={styles.menuFootnote}>设置仅保存在当前设备。免打扰会淡化未读提示，标为未读会在打开私信后自动清除。</Text>
             </View>
           );
         })()}
+        </>}
       </BottomSheet>
 
       <BottomSheet
@@ -935,6 +966,7 @@ function ConversationList({ client, inboxPage, dmClient, dmsEnabled, ownerId, dr
         title="官方"
         onClose={() => setMenuSupport(false)}
       >
+        {dismiss => <>
         {menuSupport && !prefsReady && (
           prefsReadFailed
             ? <Button label="重新加载会话偏好" onPress={retryPrefs} />
@@ -962,11 +994,12 @@ function ConversationList({ client, inboxPage, dmClient, dmsEnabled, ownerId, dr
                     updateChatPref(SUPPORT_PREFERENCE_KEY, { muted: !supportMenuPref?.muted });
                     setMenuSupport(false);
                   } },
-              ]} />
+              ]} danger={[{ key: "hide", label: "隐藏会话", icon: "eye-off-outline", onPress: () => dismiss(() => setHideSupportConfirm(true)) }]} />
               <Text style={styles.menuFootnote}>设置仅保存在当前设备。免打扰会淡化未读提示。</Text>
             </View>
           );
         })()}
+        </>}
       </BottomSheet>
 
       <GlassConfirmSheet
@@ -975,10 +1008,10 @@ function ConversationList({ client, inboxPage, dmClient, dmsEnabled, ownerId, dr
         danger
         title={hideSupportConfirm ? "隐藏官方对话" : "删除会话"}
         message={deleteDm
-          ? "将从本机消息列表移除这段私信；对方发来新消息后会重新显示。"
+          ? `将从本机消息列表移除这段私信；对方发来新消息后会重新显示。${draftStore?.dmOutbox.list(deleteDm.id).length ? "没发出去的消息会一起删掉。" : ""}`
           : hideSupportConfirm
             ? "将暂时从本机消息列表隐藏官方对话；收到新通知或从设置打开后会重新显示。"
-            : "删除后无法恢复这段聊天记录。"}
+            : deleteChatMessage(deleteChat?.direct === true)}
         confirmLabel={hideSupportConfirm ? "隐藏" : "删除"}
         onClose={() => { setDeleteChat(null); setDeleteDm(null); setHideSupportConfirm(false); }}
         onConfirm={() => void confirmDelete()}
@@ -1126,6 +1159,7 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   underline: { position: "absolute", bottom: 3, height: 2, width: 22, borderRadius: RADIUS.pill, backgroundColor: ui.ink },
   tabUnreadDot: { position: "absolute", right: -9, top: 1, width: 6, height: 6, borderRadius: RADIUS.pill, backgroundColor: ui.danger },
   content: { flexGrow: 1, paddingTop: 4 },
+  footerActions: { paddingHorizontal: CHROME.screenInset },
   listSpacer: { flexGrow: 1, minHeight: CHROME.scrollBottomClearance + 16 },
   searchBar: {
     marginHorizontal: CHROME.screenInset,

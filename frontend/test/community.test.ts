@@ -167,6 +167,16 @@ it("loads and decides AI drafts without requiring a client retry key or POST bod
   }
 });
 
+it("an edited draft goes out as the companion's own draft, with the user's words", async () => {
+  const calls: unknown[][] = [];
+  const client = createCommunityClient(async <T>(...args: unknown[]) => { calls.push(args); return { published: { id: "published" } } as T; });
+  const viewer = { kind: "COMPANION", id: "companion" } as const;
+  await client.publishAgentDraft(viewer, "draft", "改过一个字");
+  await client.publishAgentDraft(viewer, "draft");
+  const path = "/v0/community/agent/drafts/draft/publish?actorKind=COMPANION&actorId=companion";
+  assert.deepEqual(calls, [["POST", path, { text: "改过一个字" }], ["POST", path, undefined]]);
+});
+
 it("uses the viewer's own lists and round-trips opaque cursors unchanged", async t => {
   const calls: URL[] = [];
   const cursor = "2026-11-22T12:00:00+08:00|target";

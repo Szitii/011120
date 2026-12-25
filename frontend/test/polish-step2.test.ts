@@ -25,7 +25,7 @@ test("nextDayScale and formatAnniversaryScale cycle days -> hours -> monthsDays"
 
   assert.deepEqual(formatAnniversaryScale(128, "2026-08-07", "days"), { primary: "128", unit: "天" });
   assert.deepEqual(formatAnniversaryScale(128, "2026-08-07", "hours"), { primary: "3072", unit: "小时" });
-  assert.deepEqual(formatAnniversaryScale(128, "2026-08-07", "monthsDays"), { primary: "4 个月 8", unit: "天" });
+  assert.deepEqual(formatAnniversaryScale(128, "2026-08-07", "monthsDays"), { primary: "4 个月 5", unit: "天" });
 });
 
 test("findNearestUpcomingKey picks only the closest upcoming milestone", () => {

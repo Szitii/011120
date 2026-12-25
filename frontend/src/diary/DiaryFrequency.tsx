@@ -16,7 +16,11 @@ const usage = "写日记会使用当前连接的额度。平台托管使用平�
 
 const options = [["OFF", "不写"], ["RARE", "偶尔"], ["DAILY", "每天"], ["OFTEN", "常写"]] as const;
 
-export function DiaryFrequency({ client, companionId }: { client: DiaryClient; companionId: string }) {
+export function DiaryFrequency({ client, companionId, evenings }: {
+  client: DiaryClient; companionId: string;
+  /** The server writes 偶尔 and 每天 in the evening (from 0.11.0; before, at any hour). */
+  evenings: boolean;
+}) {
   const s = useCommunityStyles();
   const [settings, setSettings] = useState<DiarySettings>();
   const [busy, setBusy] = useState(true);
@@ -84,7 +88,8 @@ export function DiaryFrequency({ client, companionId }: { client: DiaryClient; c
           onPress={() => void update({ frequency: value })} />)}
       </View>
       {!noDiary && <>
-        <Text style={s.meta}>{autoWriteEnabled ? "打开日记本时会检查，后台也会检查。" : "打开日记本时才会检查。"}</Text>
+        <Text style={s.meta}>{!autoWriteEnabled ? "打开日记本时才会检查。"
+          : frequency === "OFTEN" || !evenings ? "打开日记本时会检查，后台也会检查。" : "打开日记本时会检查；不打开的话，会在晚上 9 点以后写。"}</Text>
         {!confirming && <Text style={s.meta}>{usage}</Text>}
       </>}
       {autoWriteSupported && <>

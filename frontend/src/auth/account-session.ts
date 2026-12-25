@@ -1,5 +1,5 @@
 import { ADULTS_ONLY, checkBirthDate, INVALID_BIRTH_DATE } from "./birth-date.ts";
-import { RequestTimeoutError, withRequestDeadline } from "../state/request-deadline.ts";
+import { RequestTimeoutError, UnreachableError, withRequestDeadline } from "../state/request-deadline.ts";
 import { ACCOUNT_CLOSED, type AccountDeletion } from "./account-deletion.ts";
 import type { LocalDataChoice } from "./account-data.ts";
 import { agreesToAll, type LegalVersion } from "./legal-consent.ts";
@@ -24,6 +24,8 @@ export interface AuthDriver {
     data: { subscription: { unsubscribe(): void } };
   };
   getSession(): Promise<SessionResult>;
+  /** What this device keeps of the sign-in, read without asking the service. */
+  storedSession?(): Promise<Session | null>;
   refreshSession(): Promise<SessionResult>;
   signInWithPassword(credentials: { email: string; password: string }): Promise<SessionResult>;
   signUp?(credentials: { email: string; password: string } & SignUpDetails): Promise<SignUpResult>;
@@ -31,7 +33,7 @@ export interface AuthDriver {
   resendSignUpCode?(email: string): Promise<{ error: unknown }>;
   resetPasswordForEmail?(email: string): Promise<{ data: unknown; error: unknown }>;
   verifyRecoveryOtp?(email: string, token: string): Promise<SessionResult>;
-  updateUser?(attributes: { password: string }, accessToken: string, signal: AbortSignal): Promise<UpdateUserResult>;
+  updateUser?(attributes: { password: string; current_password?: string }, accessToken: string, signal: AbortSignal): Promise<UpdateUserResult>;
   reauthenticate?(credentials: { email: string; password: string }): Promise<SessionResult>;
   closeAccount?(accessToken: string, signal: AbortSignal): Promise<AccountDeletion>;
   /** The account's id in our own database. What it keeps on the phone is stored under it. */
@@ -56,7 +58,7 @@ export type AccountBinding = {
   readonly rememberOwner?: (ownerId: string) => Promise<void>;
   readonly pendingBirthDate?: () => Promise<string | null>;
   readonly clearPendingBirthDate?: () => Promise<void>;
-  readonly updatePassword: (password: string) => Promise<SelfServiceResult>;
+  readonly updatePassword?: (currentPassword: string, password: string) => Promise<SelfServiceResult>;
   readonly closeAccount?: (password: string) => Promise<SelfServiceResult>;
   /** The server says the account was closed, on another phone: this one lets go of it as well. */
   readonly closedElsewhere: () => void;
@@ -70,6 +72,10 @@ export type AccountView =
   | { kind: "signed-in"; account: AccountBinding };
 
 const EXPIRED = "登录已过期，请重新登录。";
+/** The service's own word that a sign-in is over. Whatever else goes wrong may pass. */
+const ENDED = new Set(["refresh_token_not_found", "refresh_token_already_used", "session_not_found", "session_expired", "user_banned", "user_not_found"]);
+/** How long a start waits for a new token before it opens with the stored sign-in. */
+const RESTORE_WAIT_MS = 3_000;
 /** For a password being chosen. Signing in takes whatever the account already has. */
 export const MIN_PASSWORD_LENGTH = 8;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -88,9 +94,18 @@ function authErrorInfo(error: unknown): { status?: number; code?: string; messag
   };
 }
 
+function isEnded(error: unknown): boolean {
+  return ENDED.has(authErrorInfo(error).code ?? "") || (error instanceof Error && error.name === "AuthSessionMissingError");
+}
+
 function isUnconfirmed(error: unknown): boolean {
   const { code, message } = authErrorInfo(error);
   return code === "email_not_confirmed" || message.includes("email not confirmed");
+}
+
+/** Somebody who is signed in typed their password again: the address is not in question. */
+function readableProofError(error: unknown, isRetryable: (err: unknown) => boolean): string {
+  return authErrorInfo(error).status === 400 ? "当前密码不对。" : readableSignInError(error, isRetryable);
 }
 
 function readableSignInError(error: unknown, isRetryable: (err: unknown) => boolean): string {
@@ -141,7 +156,7 @@ function readableCodeError(error: unknown, isRetryable: (err: unknown) => boolea
   return "验证码不对或已过期，请核对后重试，或者重新获取。";
 }
 
-function readableResetError(error: unknown, isRetryable: (err: unknown) => boolean): string {
+function readableMailError(error: unknown, isRetryable: (err: unknown) => boolean): string {
   if (isRetryable(error)) return "暂时无法连接认证服务，请检查网络后重试。";
   const { status, code, message } = authErrorInfo(error);
   if (code === "email_address_invalid" || code === "validation_failed" || message.includes("invalid email")) {
@@ -151,9 +166,9 @@ function readableResetError(error: unknown, isRetryable: (err: unknown) => boole
     return "邮件发送过于频繁，请稍后再试。";
   }
   if (status === 400 || status === 422) {
-    return "未能发送重置邮件，请检查邮箱地址后重试。";
+    return "验证码没有发出去，请检查邮箱地址后重试。";
   }
-  return "找回密码请求未完成，请稍后重试。";
+  return "验证码没有发出去，请稍后重试。";
 }
 
 function readableUpdatePasswordError(error: unknown, isRetryable: (err: unknown) => boolean): string {
@@ -189,6 +204,8 @@ export class AccountSession {
   #restoring?: Promise<void>;
   #passwordUpdatePending = false;
   #accountClosurePending = false;
+  /** A code from the mail works once. What it opened stays until a new password is accepted. */
+  #recovery?: { email: string; token: string; accessToken: string };
   readonly #auth: AuthDriver;
   readonly #isRetryable: (error: unknown) => boolean;
 
@@ -220,25 +237,28 @@ export class AccountSession {
     if (this.#view.kind !== "restoring" && this.#view.kind !== "restore-error") return Promise.resolve();
     if (this.#restoring) return this.#restoring;
     this.#set({ kind: "restoring" });
+    // An old token is renewed first, which can take for ever without a network. Requests renew it themselves later.
+    const early = setTimeout(() => void this.#openStored(), RESTORE_WAIT_MS);
     this.#restoring = withRequestDeadline(() => this.#auth.getSession()).then(({ data, error }) => {
       if (this.#view.kind !== "restoring") return;
-      if (error) {
-        const { code } = authErrorInfo(error);
-        if (!data.session && ["refresh_token_not_found", "refresh_token_already_used", "session_not_found"].includes(code ?? "")) {
-          this.#release(EXPIRED);
-          return;
-        }
-        throw error;
-      }
+      if (error && !data.session && isEnded(error)) return this.#release(EXPIRED);
+      if (error) throw error;
       if (data.session) this.#accept(data.session);
       else this.#release();
-    }).catch(error => {
-      if (this.#view.kind !== "restoring") return;
+    }).catch(async error => {
+      if (await this.#openStored() || this.#view.kind !== "restoring") return;
       this.#set({ kind: "restore-error", message: error instanceof RequestTimeoutError
         ? "恢复登录超时，请重试。" : "暂时无法恢复登录，请检查网络后重试。" });
-    }).finally(() => { this.#restoring = undefined; });
+    }).finally(() => { clearTimeout(early); this.#restoring = undefined; });
     return this.#restoring;
   };
+
+  async #openStored(): Promise<boolean> {
+    const session = await this.#auth.storedSession?.().catch(() => null);
+    if (!session || this.#view.kind !== "restoring") return false;
+    this.#accept(session);
+    return true;
+  }
 
   async signIn(email: string, password: string) {
     if (this.#view.kind !== "signed-out" || this.#selfServicePending) return;
@@ -332,7 +352,7 @@ export class AccountSession {
       if (error) throw error;
       return { ok: true, message: RESEND_NOTICE };
     } catch (error) {
-      return { ok: false, message: readableResetError(error, this.#isRetryable) };
+      return { ok: false, message: readableMailError(error, this.#isRetryable) };
     } finally {
       this.#selfServicePending = false;
     }
@@ -351,6 +371,7 @@ export class AccountSession {
     }
 
     this.#selfServicePending = true;
+    this.#recovery = undefined;
     try {
       const { error } = await this.#auth.resetPasswordForEmail(normalizedEmail);
       if (error) throw error;
@@ -359,7 +380,7 @@ export class AccountSession {
       const { code, message } = authErrorInfo(error);
       return code === "user_not_found" || message.includes("user not found")
         ? { ok: true, message: RECOVERY_NOTICE }
-        : { ok: false, message: readableResetError(error, this.#isRetryable) };
+        : { ok: false, message: readableMailError(error, this.#isRetryable) };
     } finally {
       this.#selfServicePending = false;
     }
@@ -387,18 +408,24 @@ export class AccountSession {
     this.#selfServicePending = true;
     const controller = new AbortController();
     try {
-      const verified = await this.#auth.verifyRecoveryOtp(normalizedEmail, normalizedToken);
-      if (verified.error) throw verified.error;
-      const accessToken = verified.data.session?.access_token;
-      if (!accessToken) {
-        return { ok: false, message: "验证码已失效，请重新获取。" };
+      if (this.#recovery?.email !== normalizedEmail || this.#recovery.token !== normalizedToken) {
+        this.#recovery = undefined;
+        const { data, error } = await this.#auth.verifyRecoveryOtp(normalizedEmail, normalizedToken)
+          .catch((error: unknown) => ({ data: { session: null }, error }));
+        if (error) return { ok: false, message: readableCodeError(error, this.#isRetryable) };
+        if (!data.session) return { ok: false, message: "验证码已失效，请重新获取。" };
+        this.#recovery = { email: normalizedEmail, token: normalizedToken, accessToken: data.session.access_token };
       }
-      const { error } = await this.#auth.updateUser({ password: newPassword }, accessToken, controller.signal);
+      const { error } = await this.#auth.updateUser({ password: newPassword }, this.#recovery.accessToken, controller.signal);
       if (error) throw error;
+      this.#recovery = undefined;
       await this.#auth.signOut({ scope: "local" }).catch(() => undefined);
       return { ok: true, message: "密码已重置，请使用新密码登录。" };
     } catch (error) {
-      return { ok: false, message: readableResetError(error, this.#isRetryable) };
+      const message = readableUpdatePasswordError(error, this.#isRetryable);
+      if (message !== EXPIRED) return { ok: false, message };
+      this.#recovery = undefined;
+      return { ok: false, message: "验证码已失效，请重新获取。" };
     } finally {
       controller.abort();
       this.#selfServicePending = false;
@@ -467,7 +494,7 @@ export class AccountSession {
     try {
       const fresh = await withRequestDeadline(() => reauthenticate({ email, password }), undefined, binding.abort.signal);
       if (!current()) return { ok: false, message: EXPIRED };
-      if (fresh.error) return { ok: false, message: readableSignInError(fresh.error, this.#isRetryable) };
+      if (fresh.error) return { ok: false, message: readableProofError(fresh.error, this.#isRetryable) };
       const session = fresh.data.session;
       if (session?.user.id !== binding.userId || !session.access_token) {
         return { ok: false, message: "无法验证当前账号，注销请求未提交。" };
@@ -490,15 +517,11 @@ export class AccountSession {
     }
   }
 
-  async updatePassword(password: string): Promise<SelfServiceResult> {
-    if (this.#view.kind !== "signed-in" || !this.#binding) {
-      return { ok: false, message: EXPIRED };
-    }
-    return this.#updatePasswordForBinding(this.#binding, password);
-  }
-
+  /** Whoever holds an unlocked phone must not be able to do this: the password in use is typed again. */
   async #updatePasswordForBinding(
     binding: SessionBinding,
+    email: string,
+    currentPassword: string,
     password: string,
   ): Promise<SelfServiceResult> {
     if (this.#view.kind !== "signed-in" || this.#binding !== binding || binding.abort.signal.aborted) {
@@ -510,12 +533,19 @@ export class AccountSession {
     if (password.length < MIN_PASSWORD_LENGTH) {
       return { ok: false, message: `密码至少需要 ${MIN_PASSWORD_LENGTH} 位字符。` };
     }
-    if (!this.#auth.updateUser) {
+    if (!currentPassword) return { ok: false, message: "请输入当前密码。" };
+    const { reauthenticate, updateUser } = this.#auth;
+    if (!reauthenticate || !updateUser) {
       return { ok: false, message: "当前环境暂不支持修改密码。" };
     }
 
     this.#passwordUpdatePending = true;
     try {
+      const proof = await withRequestDeadline(() => reauthenticate({ email, password: currentPassword }), undefined, binding.abort.signal);
+      if (proof.error) {
+        return { ok: false, message: readableProofError(proof.error, this.#isRetryable) };
+      }
+      if (proof.data.session?.user.id !== binding.userId) return { ok: false, message: "无法验证当前账号，密码没有修改。" };
       const current = await this.#auth.getSession();
       if (binding.abort.signal.aborted || this.#binding !== binding) {
         return { ok: false, message: EXPIRED };
@@ -534,7 +564,8 @@ export class AccountSession {
       const { access_token: accessToken } = current.data.session;
       binding.accessToken = accessToken;
 
-      const { data, error } = await this.#auth.updateUser({ password }, accessToken, binding.abort.signal);
+      // The sign-in this phone goes on with, not the one just made for the check.
+      const { data, error } = await updateUser({ password, current_password: currentPassword }, accessToken, binding.abort.signal);
       if (binding.abort.signal.aborted || this.#binding !== binding) {
         return { ok: false, message: EXPIRED };
       }
@@ -585,7 +616,8 @@ export class AccountSession {
     const read = async (result: Promise<SessionResult>) => {
       const { data, error } = await result;
       ensureCurrent();
-      if (error && this.#isRetryable(error)) throw error;
+      // Without a status nobody answered, and the page can say so.
+      if (error && this.#isRetryable(error)) throw authErrorInfo(error).status ? error : new UnreachableError(error);
       if (!data.session || error) {
         void this.signOut(EXPIRED);
         throw new Error("Account session expired.");
@@ -625,7 +657,9 @@ export class AccountSession {
       rememberOwner: this.#auth.rememberOwner ? ownerId => this.#auth.rememberOwner!(binding.userId, ownerId) : undefined,
       pendingBirthDate: this.#auth.pendingBirthDate ? () => this.#auth.pendingBirthDate!(binding.userId) : undefined,
       clearPendingBirthDate: this.#auth.clearPendingBirthDate ? () => this.#auth.clearPendingBirthDate!(binding.userId) : undefined,
-      updatePassword: password => this.#updatePasswordForBinding(binding, password),
+      updatePassword: email && this.#auth.reauthenticate && this.#auth.updateUser
+        ? (currentPassword, password) => this.#updatePasswordForBinding(binding, email, currentPassword, password)
+        : undefined,
       closeAccount: email && this.#auth.reauthenticate && this.#auth.closeAccount
         ? password => this.#closeAccountForBinding(binding, email, password)
         : undefined,

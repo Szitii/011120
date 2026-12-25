@@ -1,8 +1,9 @@
-import { homeChangeLabel, relationshipChanges } from "./recap";
+import { homeChangeLabel, relationshipChanges, withoutReadDiary } from "./recap";
+import { diaryMarks } from "../diary/diary-read";
 import { useThemedStyles, useSkin } from "../theme/SkinProvider";
 import type { UiPalette } from "../theme/skinTokens";
 import { useEffect, useMemo, useRef, useState, type ComponentRef } from "react";
-import { Animated, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Animated, BackHandler, Platform, ScrollView, StyleSheet, Text, View } from "react-native";
 import { Image } from "expo-image";
 import { TopGlassToast } from "../components/TopGlassToast";
 import { Pressable } from "../components/TouchTarget";
@@ -119,6 +120,7 @@ export function PrivateHomeScreen({
     onCompanionAction: action => setExternalAction(prev => ({ key: (prev?.key ?? 0) + 1, action })),
     onCompanionSpeech: setCompanionSpeech,
     onReplyComplete: () => setHomeRevision(value => value + 1),
+    onActionFailed: () => roomPhoto.setNotice("刚才的互动没送到，稍后再试。"),
   });
   const [mood, setMood] = useState<CompanionMood | null>(null);
   const foreground = useAppIsActive();
@@ -201,6 +203,18 @@ export function PrivateHomeScreen({
     return decorChanged || winChanged || rugChanged;
   }, [draftArtwork.slot_rug, draftArtwork.slot_window, draftDecor, editingRoom, localArtwork.installedUris?.slot_rug, localArtwork.installedUris?.slot_window, roomLayout.value]);
 
+  useEffect(() => {
+    // On an iPhone Back is a drag from the left edge, and here that drags the furniture.
+    if (!editingRoom || Platform.OS === "ios") return;
+    const back = BackHandler.addEventListener("hardwareBackPress", () => {
+      if (savingEditor || pickingArtwork || roomLayout.saving) return true;
+      if (hasUnsavedEditorChanges) setConfirmDiscard(true);
+      else setLayoutMode("closed");
+      return true;
+    });
+    return () => back.remove();
+  }, [editingRoom, savingEditor, pickingArtwork, roomLayout.saving, hasUnsavedEditorChanges]);
+
   const resolvedEditingArtwork = useMemo(() => {
     const base = localArtwork.installedUris ?? {};
     if (!editingRoom || holdingCompare) return base;
@@ -249,6 +263,7 @@ export function PrivateHomeScreen({
     }
   }
   const companionId = scope?.companionId;
+  const ownerId = scope?.ownerId;
   const companion = companions.find(item => item.companionId === companionId);
   const [viewport, setViewport] = useState({ offset: 0, height: 0 });
 
@@ -270,11 +285,11 @@ export function PrivateHomeScreen({
       return;
     }
     let current = true;
-    void chatClient.homeChanges(companionId).then(data => {
-      if (current) setRecap({ client: chatClient, id: companionId, data });
+    void Promise.all([chatClient.homeChanges(companionId), ownerId ? diaryMarks({ ownerId, companionId }) : []]).then(([data, marks]) => {
+      if (current) setRecap({ client: chatClient, id: companionId, data: withoutReadDiary(data, marks) });
     }).catch(() => { if (current) setRecap(undefined); });
     return () => { current = false; };
-  }, [chatClient, companionId, foreground, isActive, homeRevision]);
+  }, [chatClient, companionId, foreground, isActive, homeRevision, ownerId]);
   const [recapId, setRecapId] = useState<string>();
   useEffect(() => {
     if (!isActive || switcherOpen || !foreground || recapId !== companionId) setRecapId(undefined);
@@ -585,7 +600,8 @@ export function PrivateHomeScreen({
             <Text style={styles.immersiveHudText}>退出</Text>
           </PressableScale>
         </View>
-        {immersiveHudVisible && !immersiveChatOpen && (
+        {/* In a browser the room never hears a single tap (its gesture waits for a pinch to end), so there the bar always stands. */}
+        {(immersiveHudVisible || Platform.OS === "web") && !immersiveChatOpen && (
           <View style={[styles.immersiveBarWrap, { bottom: (immersiveInsets?.bottom ?? 12) + 14 }]} pointerEvents="box-none">
             <LiquidGlassSurface glass borderRadius={RADIUS.chip} style={styles.immersiveBarGlass}>
               <View style={styles.immersiveBarRow}>

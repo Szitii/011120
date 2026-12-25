@@ -11,7 +11,6 @@ import {
 } from "react-native";
 import { Pressable } from "../components/TouchTarget";
 import type { ActorContext, CommunityPost, PostVisibility } from "../../../contracts/community";
-import type { Chat } from "../../../contracts/chat";
 import type { OwnerCompanionSummary } from "../contracts";
 import { ApiProblemError, communityWriteMessage } from "../adapters/real-api";
 import { BottomSheet } from "../components/BottomSheet";
@@ -28,6 +27,7 @@ import {
   draftRepository,
   partitionRestorablePhotos,
   sanitizeDraftPhotos,
+  takenByEarlierPost,
   type DraftPhoto,
   type SavedPostDraft,
   DraftCapacityError,
@@ -45,6 +45,7 @@ import { MAX_MENTIONS, MentionChips, MentionPicker, type Mention } from "./Menti
 import { useInlineComposer } from "./InlineComposerSuggestions";
 import type { PostStore } from "./postReactionStore";
 import { TopicPicker } from "./TopicPicker";
+import { poll } from "../state/polling";
 import {
   extractTopics,
   loadRecentTopics,
@@ -287,7 +288,7 @@ function DraftPhotoPreview({
 
 export function ComposePostScreen({
   store, client, viewer, initialTopic, initialAuthor, avatar, avatarIdentityKey, ownerId, defaultVisibility,
-  ownedCompanions, listChats, onBack, onDraftSaved, onPublished, onOptimisticPublish,
+  ownedCompanions, onBack, onDraftSaved, onPublished, onOptimisticPublish,
 }: {
   store: PostStore;
   client: CommunityClient;
@@ -299,7 +300,6 @@ export function ComposePostScreen({
   initialTopic?: string;
   defaultVisibility: PostVisibility;
   ownedCompanions?: OwnerCompanionSummary[];
-  listChats?: () => Promise<{ items: Chat[] }>;
   onBack: () => void;
   onDraftSaved: () => void;
   onPublished: (post: CommunityPost) => void;
@@ -334,6 +334,18 @@ export function ComposePostScreen({
     }).catch(() => { if (current) setPermission("failed"); });
     return () => { current = false; };
   }, [client, viewer.kind, viewer.id, profileAttempt, initialAuthor]);
+  // Without an answer nothing can be published: it is asked again by itself, and at once when the network is back.
+  useEffect(() => {
+    if (permission !== "failed") return;
+    let current = true;
+    const stop = poll(async () => {
+      const value = await client.profile({ kind: viewer.kind, id: viewer.id });
+      if (!current) return;
+      setAuthor(value);
+      setPermission("ready");
+    }, 5_000, false);
+    return () => { current = false; stop(); };
+  }, [client, viewer.kind, viewer.id, permission]);
   const [isUploadingMedia, setIsUploadingMedia] = useState(false);
   const [uploadingPaths, setUploadingPaths] = useState<string[]>([]);
   const [isPublishing, setIsPublishing] = useState(false);
@@ -347,7 +359,7 @@ export function ComposePostScreen({
   const [toastMessage, setToastMessage] = useState("");
   const pending = useRef(false);
   const alive = useRef(false);
-  const repo = draftRepository(AsyncStorage, ownerId, boxKey, storageKey);
+  const repo = draftRepository(AsyncStorage, ownerId, boxKey, storageKey, client.deletePostMedia);
   const [loadFailed, setLoadFailed] = useState(false);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const textInputRef = useRef<ComponentRef<typeof TextInput>>(null);
@@ -462,14 +474,6 @@ export function ComposePostScreen({
     return repo.persist(next && hasDraftContent(next, defaultVisibility) ? next : undefined);
   }
 
-  async function discardPhotos(items: DraftPhoto[]) {
-    await repo.cleanup(items, async path => {
-      await removeMedia(path);
-      const remote = items.find(item => item.localPath === path)?.storagePath;
-      if (remote) await client.deletePostMedia?.(remote);
-    });
-  }
-
   function edit(options: Partial<Pick<Draft, "text" | "visibility" | "mentions">>) {
     if (!draft || pending.current || picking.current) return;
     const next = { ...draft, ...options, key: communityRequestKey() };
@@ -487,10 +491,6 @@ export function ComposePostScreen({
     try {
       if (camera && Platform.OS !== "web" && !(await ImagePicker.requestCameraPermissionsAsync()).granted) {
         if (alive.current) setToastMessage("请允许相机权限，或从相册选择。");
-        return;
-      }
-      if (!camera && Platform.OS !== "web" && !(await ImagePicker.requestMediaLibraryPermissionsAsync()).granted) {
-        if (alive.current) setToastMessage("请在系统设置中允许访问相册权限。");
         return;
       }
       const available = MAX_PHOTOS - photos.length;
@@ -559,7 +559,7 @@ export function ComposePostScreen({
         setDraft(next);
         setDirty(true);
       }
-      if (target) await discardPhotos([target]).catch(() => undefined);
+      if (target) await repo.cleanup([target], removeMedia).catch(() => undefined);
     } catch { if (alive.current) setError("照片未移除，请重试。"); }
     finally { pending.current = false; if (alive.current) setIsExiting(false); }
   }
@@ -584,7 +584,7 @@ export function ComposePostScreen({
     setExitError("");
     try {
       if (keep && draft && hasContent) {
-        const savedList = await repo.saveDraftToBox(toSavedDraft(draft), true);
+        const savedList = await repo.saveDraftToBox(toSavedDraft(draft), true, { remove: removeMedia });
         if (alive.current) setDraftBox(savedList);
         if (alive.current) {
           setClosing(false);
@@ -594,7 +594,7 @@ export function ComposePostScreen({
         }
       } else {
         await persist(undefined);
-        await discardPhotos(photos).catch(() => undefined);
+        await repo.cleanup(photos, removeMedia).catch(() => undefined);
         if (alive.current) {
           setClosing(false);
           onBack();
@@ -641,7 +641,7 @@ export function ComposePostScreen({
     setDraftSheetOpen(false);
     setPendingSwitchDraft(undefined);
     if (missingCount > 0) {
-      const updated = await repo.saveDraftToBox({ ...entry, key: nextDraft.key, photos: sanitizeDraftPhotos(validPhotos) }).catch(() => undefined);
+      const updated = await repo.saveDraftToBox({ ...entry, key: nextDraft.key, photos: sanitizeDraftPhotos(validPhotos) }, false, { remove: removeMedia }).catch(() => undefined);
       if (!alive.current || !current()) return false;
       if (!updated) {
         setDirty(true);
@@ -677,7 +677,7 @@ export function ComposePostScreen({
     setIsExiting(true);
     try {
       if (saveCurrent && draft && hasContent) {
-        const savedList = await repo.saveDraftToBox(toSavedDraft(draft), true);
+        const savedList = await repo.saveDraftToBox(toSavedDraft(draft), true, { remove: removeMedia });
         if (alive.current) setDraftBox(savedList);
       } else {
         await persist(undefined);
@@ -721,6 +721,8 @@ export function ComposePostScreen({
       if (!alive.current || !current()) return;
       setDraftBox(result.rows);
       if (!result.deleted) setToastMessage("草稿已变更，未执行删除。");
+      // What is still open here is kept nowhere now: leaving asks about it, and clears its pictures.
+      else if (deleteTarget.id === draft?.id) setDirty(true);
     } catch {
       if (alive.current && current()) setToastMessage("草稿删除失败，请重试");
     } finally {
@@ -799,6 +801,15 @@ export function ComposePostScreen({
       visibility: currentDraft.visibility,
       mentions: currentDraft.mentions.map(mention => mention.id),
       ...(mediaInputs.length > 0 ? { media: mediaInputs } : {}),
+    }).catch(async problem => {
+      if (!takenByEarlierPost(problem, snapshotDraft.photos)) throw problem;
+      const used = currentDraft.photos;
+      currentDraft = { ...currentDraft, photos: used.map(({ storagePath: _used, ...photo }) => photo) };
+      await repo.checkpoint(currentDraft).catch(() => undefined);
+      // If no post has them after all, they would stay for good.
+      await repo.cleanup(used, removeMedia).catch(() => undefined);
+      if (alive.current) setDraft(currentDraft);
+      throw new Error("上次可能已经发出去了，请先看看主页。还要再发一篇的话，请再点一次发布。");
     });
     if (currentDraft.visibility !== "PUBLIC" && post.visibility !== currentDraft.visibility) {
       throw new Error("服务端返回的可见范围与你选择的不一致。请先核对动态。");
@@ -821,7 +832,7 @@ export function ComposePostScreen({
     setIsPublishing(true);
     const current = store.ticket();
     try {
-      await repo.saveDraftToBox(toSavedDraft(draft), true);
+      await repo.saveDraftToBox(toSavedDraft(draft), true, { publishing: true, remove: removeMedia });
     } catch (error) {
       pending.current = false;
       if (alive.current) {
@@ -981,7 +992,7 @@ export function ComposePostScreen({
                     accessibilityLabel="动态正文"
                     multiline
                     scrollEnabled={false}
-                    editable={!busy && !closing}
+                    editable={!busy && !closing && !isUploadingMedia}
                     value={draft.text}
                     onChangeText={composer.onChangeText}
                     onSelectionChange={composer.onSelectionChange}
@@ -997,7 +1008,7 @@ export function ComposePostScreen({
                     : <DewdropLoader size="sm" accessibilityLabel="正在读取草稿" style={{ marginVertical: 20 }} />
                 )}
                 {placement && <Text style={s.noticeText}>{placement}</Text>}
-                {!!outline && <CommunityButton disabled={busy}
+                {!!outline && <CommunityButton disabled={busy || isUploadingMedia}
                   label={initialTopic === "小家求助" ? "插入求助提纲" : "插入分享提纲"}
                   onPress={() => {
                     edit({ text: outline });
@@ -1024,7 +1035,7 @@ export function ComposePostScreen({
                   </View>
                   {mediaUnsupported && <Text style={s.noticeText}>当前连接不支持发布图片。草稿照片仍可保留，也可以移除后发布文字。</Text>}
                 </>}
-                {draft && <MentionChips mentions={draft.mentions} disabled={busy || closing}
+                {draft && <MentionChips mentions={draft.mentions} disabled={busy || closing || isUploadingMedia}
                   onRemove={id => edit({ mentions: draft.mentions.filter(mention => mention.id !== id) })} />}
 
               </View>
@@ -1048,7 +1059,7 @@ export function ComposePostScreen({
               }} />}
             {draft && author && !busy && !closing && composer.token?.marker === "@" && <MentionPicker
               client={client} viewer={viewer} selfId={author.id} input={composer.token.query}
-              ownedCompanions={ownedCompanions} listChats={listChats} selected={draft.mentions}
+              ownedCompanions={ownedCompanions} selected={draft.mentions}
               onChange={(mentions, inserted) => edit({
                 mentions, ...(inserted && { text: composer.insert(`@${inserted.displayName}`, true) }),
               })} />}
@@ -1089,14 +1100,14 @@ export function ComposePostScreen({
                 </Pressable>
                 </>}
                 <Pressable accessibilityRole="button" accessibilityLabel="添加话题"
-                  disabled={busy || closing || !draft} onPress={() => edit({ text: composer.insert("#") })}
+                  disabled={busy || closing || isUploadingMedia || !draft} onPress={() => edit({ text: composer.insert("#") })}
                   style={s.toolBtn}>
                   <Text style={s.toolGlyph}>#</Text>
                 </Pressable>
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel="提及"
-                  disabled={busy || closing || !draft || !author}
+                  disabled={busy || closing || isUploadingMedia || !draft || !author}
                   onPress={() => edit({ text: composer.insert("@") })}
                   style={s.toolBtn}
                 >
@@ -1106,7 +1117,7 @@ export function ComposePostScreen({
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={`可见范围：${POST_VISIBILITY_LABELS[draft?.visibility ?? defaultVisibility]}`}
-                disabled={busy || closing || !draft}
+                disabled={busy || closing || isUploadingMedia || !draft}
                 onPress={() => { Keyboard.dismiss(); setVisibilityOpen(true); }}
                 style={s.visibilityDockRow}
               >

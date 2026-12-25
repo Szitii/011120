@@ -1,4 +1,6 @@
-import { FollowActorRow, useListFollows } from "./useListFollows";
+import { FollowActorRow, useListFollows, type FollowState } from "./useListFollows";
+import { relationships } from "./detailSnapshot";
+import type { PostStore } from "./postReactionStore";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentRef } from "react";
@@ -47,22 +49,26 @@ type Results = {
 };
 
 export function CommunitySearchScreen({
+  store,
   ownerId,
   viewer,
   client,
   onChanged,
   revision,
+  followRevision,
   visible = true,
   initialQuery,
   initialCategory,
   onBack,
   onNavigate,
 }: {
+  store: PostStore;
   ownerId: string;
   viewer: ActorContext;
   client: CommunityClient;
   onChanged: () => void;
   revision: number;
+  followRevision: number;
   visible?: boolean;
   initialQuery?: string;
   initialCategory?: CommunitySearchCategory;
@@ -103,8 +109,11 @@ export function CommunitySearchScreen({
     }
   }, [initialQuery, initialCategory]);
 
+  // Not on the way back from a result: the keyboard would cover the list.
+  const typed = useRef(hasInput);
+  typed.current = hasInput;
   useEffect(() => {
-    if (!visible || initialQuery) return;
+    if (!visible || initialQuery || typed.current) return;
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const raf = requestAnimationFrame(() => {
@@ -173,6 +182,8 @@ export function CommunitySearchScreen({
     try {
       const page = await search({ kind: viewerKind, id: viewerId }, { query, category, cursor }, controller.signal);
       if (controller.signal.aborted) return;
+      const social = relationships(client, { kind: viewerKind, id: viewerId });
+      for (const item of page.items) if (item.type === "ACTOR") social.heard({ ...item, id: item.actor.id });
       setResults(previous => {
         if (previous?.key !== key) return previous;
         const requestedCursors = cursor ? [...previous.requestedCursors, cursor] : [];
@@ -191,17 +202,34 @@ export function CommunitySearchScreen({
       clearTimeout(timeout);
       if (request.current === controller) request.current = undefined;
     }
-  }, [search, query, viewerKind, viewerId, category, key]);
+  }, [client, search, query, viewerKind, viewerId, category, key]);
 
+  const found = useRef<string>(undefined);
+  found.current = results && !results.loading && !results.error ? results.key : undefined;
+  const foundAt = useRef(revision);
   useLayoutEffect(() => {
     if (!visible || !query) return;
-    const timer = setTimeout(() => void run(), SEARCH_DEBOUNCE_MS);
+    // Back from a result: the list is still here, and so is the place in it, unless somebody was blocked or a post went meanwhile.
+    const timer = found.current === key && foundAt.current === revision ? undefined : setTimeout(() => {
+      foundAt.current = revision;
+      void run();
+    }, SEARCH_DEBOUNCE_MS);
     return () => {
       clearTimeout(timer);
       request.current?.abort();
       request.current = undefined;
     };
-  }, [search, query, run, visible]);
+  }, [search, query, key, run, visible]);
+
+  useEffect(() => {
+    const { following } = relationships(client, { kind: viewerKind, id: viewerId });
+    setResults(previous => previous && { ...previous, items: previous.items.map(item =>
+      item.type === "ACTOR" ? { ...item, following: following.get(item.actor.id) ?? item.following } : item) });
+  }, [client, followRevision, viewerKind, viewerId]);
+  useEffect(() => store.subscribePrependedPosts((_, event) => {
+    if (event.type === "remove") setResults(previous => previous && { ...previous,
+      items: previous.items.filter(item => item.type !== "POST" || item.id !== event.tempId) });
+  }), [store]);
 
   function changeInput(value: string, nextCategory?: CommunitySearchCategory) {
     if (searchQuery(value) !== query) setResults(undefined);
@@ -229,10 +257,10 @@ export function CommunitySearchScreen({
     onNavigate(searchResultTarget(result));
   }
 
-  const known = new Map<string, boolean>();
+  const known = new Map<string, FollowState>();
   if (visible) {
     for (const item of visibleResult?.items ?? []) {
-      if (item.type === "ACTOR") known.set(item.actor.id, item.following);
+      if (item.type === "ACTOR") known.set(item.actor.id, item);
     }
   }
   const follows = useListFollows(client, viewer, [...known.keys()], revision, (id, following) => {

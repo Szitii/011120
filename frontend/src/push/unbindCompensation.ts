@@ -13,6 +13,8 @@ type CompensationState = {
     installationId: string;
     boundAt: string;
   };
+  /** Signed out unheard by the server: the phone itself has yet to stop taking notifications. */
+  stillListening?: true;
 };
 
 export type CompensationStorage = {
@@ -83,14 +85,14 @@ export function createPushUnbindCompensation(storage: CompensationStorage) {
         typeof parsed.activeBinding.boundAt === "string"
           ? parsed.activeBinding
           : undefined;
-      return { items, activeBinding };
+      return { items, activeBinding, ...(parsed.stillListening === true ? { stillListening: true } : {}) };
     } catch {
       return emptyState();
     }
   }
 
   async function writeState(state: CompensationState): Promise<void> {
-    if (state.items.length === 0 && !state.activeBinding) {
+    if (state.items.length === 0 && !state.activeBinding && !state.stillListening) {
       await storage.removeItem(PUSH_UNBIND_COMPENSATION_KEY);
       return;
     }
@@ -121,8 +123,19 @@ export function createPushUnbindCompensation(storage: CompensationStorage) {
         // Clear stale activeBinding if this device just logged out and failed to unbind.
         const activeBinding =
           state.activeBinding?.installationId === input.installationId ? undefined : state.activeBinding;
-        await writeState({ items, activeBinding });
+        await writeState({ items, activeBinding, stillListening: true });
         return entry;
+      });
+    },
+
+    /** Runs `silence` when the phone has yet to stop by itself. Needs no account. False when it has to be tried again. */
+    silencePhone(silence: () => Promise<void>): Promise<boolean> {
+      return serialized(async () => {
+        const { stillListening, ...state } = await readState();
+        if (!stillListening) return true;
+        try { await silence(); } catch { return false; }
+        await writeState(state);
+        return true;
       });
     },
 
@@ -190,7 +203,7 @@ export function createPushUnbindCompensation(storage: CompensationStorage) {
         // Re-read activeBinding in case a concurrent login bound the device while execute() ran.
         const latest = await readState();
         const filteredRemaining = remaining.filter(entry => !isUnbindSuperseded(entry, latest.activeBinding));
-        await writeState({ items: filteredRemaining, activeBinding: latest.activeBinding });
+        await writeState({ ...latest, items: filteredRemaining });
         return { completed, dropped, remaining: filteredRemaining.length };
       });
     },

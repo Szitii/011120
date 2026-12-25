@@ -16,9 +16,20 @@ export function relativeMessageTime(value?: string | null, now = new Date()): st
   return date.getFullYear() === now.getFullYear() ? day : `${date.getFullYear()}年${day}`;
 }
 
-export function groupReviewNotices<T extends { reviewSender?: string; readAt?: string | null }>(items: readonly T[]): T[][] {
+/** One row for the drafts of one companion that wait next to each other, and one for all likes of a post, where the latest stands. */
+export function groupNotices<T extends { reviewSender?: string; likedPost?: string; readAt?: string | null }>(items: readonly T[]): T[][] {
   const groups: T[][] = [];
+  const likes = new Map<string, T[]>();
   for (const item of items) {
+    if (item.likedPost) {
+      const group = likes.get(item.likedPost);
+      if (group) group.push(item);
+      else {
+        likes.set(item.likedPost, [item]);
+        groups.push(likes.get(item.likedPost)!);
+      }
+      continue;
+    }
     const previous = groups.at(-1);
     const first = previous?.[0];
     if (previous && first && item.reviewSender && item.reviewSender === first.reviewSender && !item.readAt && !first.readAt) {

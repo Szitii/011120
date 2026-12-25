@@ -9,13 +9,18 @@ import type { ChatClient } from "../chat/client";
 import { aiIdentity } from "../chat/ai-identity";
 import { DewdropLoader } from "../components/DewdropLoader";
 import { ChatHistoryImage } from "../chat/ChatHistoryImage";
+import { mergeChatMessages, retainUnchangedTimeline } from "../chat/chat-recall";
 import { displayChatContent, FAVORITE_STICKER_BODY, isFavoriteSticker } from "../chat/chat-content";
 import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
 import { WellTextInput } from "../components/NeumorphicWell";
 import { Pressable } from "../components/TouchTarget";
+import { poll } from "../state/polling";
+import { useAppIsActive } from "../state/useAppIsActive";
 import { RADIUS, SPACING } from "../theme/layoutTokens";
 import { useSkin } from "../theme/SkinProvider";
-import { sliceImmersiveMessages } from "./immersiveChat";
+import { immersiveReplyProblem, sliceImmersiveMessages } from "./immersiveChat";
+
+const REPLY_POLL_MS = 1_500;
 
 export function ImmersiveChatOverlay({
   visible,
@@ -35,6 +40,7 @@ export function ImmersiveChatOverlay({
   onOpenFullChat?: () => void;
 }) {
   const { ui } = useSkin();
+  const appActive = useAppIsActive();
   const [expanded, setExpanded] = useState(false);
   const [chatId, setChatId] = useState<string>();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -48,6 +54,8 @@ export function ImmersiveChatOverlay({
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const activeScopeRef = useRef("");
   const lastAttempt = useRef<{ text: string; key: string; openKey: string } | undefined>(undefined);
+  const lastRead = useRef<string | undefined>(undefined);
+  const turn = useRef(0);
 
   useEffect(() => {
     const showEvent = Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow";
@@ -56,6 +64,18 @@ export function ImmersiveChatOverlay({
     const s2 = Keyboard.addListener(hideEvent, () => setKeyboardHeight(0));
     return () => { s1.remove(); s2.remove(); };
   }, []);
+
+  /** `asked`: the turn in which `items` were asked for. Something sent since then is not among them yet. */
+  const show = useCallback((id: string, items: readonly ChatMessage[], asked: number) => {
+    if (!chatClient) return;
+    const whole = asked === turn.current;
+    setMessages(previous => retainUnchangedTimeline(previous,
+      mergeChatMessages(whole ? [] : previous, items, chatClient.isMessageRecalled, chatClient.isShareUnavailable)));
+    const latest = items[0]?.id;
+    if (!latest || latest === lastRead.current || !chatClient.markRead) return;
+    lastRead.current = latest;
+    void chatClient.markRead(id, latest).catch(() => { if (lastRead.current === latest) lastRead.current = undefined; });
+  }, [chatClient]);
 
   const loadThread = useCallback(async () => {
     if (!visible || !chatClient || !companionId) return;
@@ -93,13 +113,12 @@ export function ImmersiveChatOverlay({
       setChatId(targetChat.id);
       const cached = chatClient.localHistory?.()?.get(targetChat.id);
       if (cached?.length && !hydratedFromCache) setMessages([...cached]);
+      const asked = turn.current;
       const page = await chatClient.getChat(targetChat.id);
       if (activeScopeRef.current !== scopeToken) return;
-      setMessages(page.items);
-      const last = page.items.at(-1);
-      if (last && chatClient.markRead) {
-        void chatClient.markRead(targetChat.id, last.id).catch(() => undefined);
-      }
+      show(targetChat.id, page.items, asked);
+      // Something sent meanwhile may already wait for its answer: only the repeated read below turns this off.
+      if (page.chat.replying) setReplying(true);
     } catch (err) {
       if (activeScopeRef.current === scopeToken) {
         setError(safeClientMessage(err).title);
@@ -107,17 +126,31 @@ export function ImmersiveChatOverlay({
     } finally {
       if (activeScopeRef.current === scopeToken) setLoading(false);
     }
-  }, [chatClient, companionId, visible]);
+  }, [chatClient, companionId, show, visible]);
 
   useEffect(() => {
     if (!visible) {
       activeScopeRef.current = "";
+      setReplying(false);
       setExpanded(false);
       setKeyboardHeight(0);
       return;
     }
     void loadThread();
   }, [loadThread, visible]);
+
+  // Until the answer is there, however long the model takes.
+  useEffect(() => {
+    if (!visible || !appActive || !replying || !chatClient || !chatId) return;
+    return poll(async () => {
+      const scope = activeScopeRef.current;
+      const asked = turn.current;
+      const page = await chatClient.getChat(chatId);
+      if (activeScopeRef.current !== scope) return;
+      show(chatId, page.items, asked);
+      if (asked === turn.current) setReplying(page.chat.replying);
+    }, REPLY_POLL_MS, false);
+  }, [visible, appActive, replying, chatClient, chatId, show]);
 
   async function send() {
     const text = draft.trim();
@@ -138,29 +171,8 @@ export function ImmersiveChatOverlay({
       const res = await chatClient.sendMessage(targetId, text, undefined, attempt.key);
       lastAttempt.current = undefined;
       setDraft("");
-      setMessages(prev => (prev.some(item => item.id === res.message.id) ? prev : [...prev, res.message]));
-      if (chatClient.markRead) {
-        void chatClient.markRead(targetId, res.message.id).catch(() => undefined);
-      }
-      requestAnimationFrame(() => scrollRef.current?.scrollToEnd({ animated: true }));
-      if (res.replying) {
-        setReplying(true);
-        const scopeSnap = activeScopeRef.current;
-        setTimeout(() => {
-          if (activeScopeRef.current !== scopeSnap) return;
-          void chatClient.getChat(targetId!).then(page => {
-            if (activeScopeRef.current !== scopeSnap) return;
-            setMessages(page.items);
-            const latest = page.items.at(-1);
-            if (latest && chatClient.markRead) {
-              void chatClient.markRead(targetId!, latest.id).catch(() => undefined);
-            }
-            requestAnimationFrame(() => scrollRef.current?.scrollToEnd({ animated: true }));
-          }).catch(() => undefined).finally(() => {
-            if (activeScopeRef.current === scopeSnap) setReplying(false);
-          });
-        }, 1600);
-      }
+      show(targetId, [res.message], turn.current++);
+      setReplying(res.replying);
     } catch (err) {
       setError(safeClientMessage(err).title);
     } finally {
@@ -171,11 +183,16 @@ export function ImmersiveChatOverlay({
   if (!visible) return null;
 
   const shown = sliceImmersiveMessages(messages, expanded);
-  const bottomOffset = keyboardHeight > 0 ? keyboardHeight + 8 : bottomInset + 12;
+  const problem = replying ? undefined : immersiveReplyProblem(messages);
+  // Android measures the keyboard from the top of the navigation bar, iOS from the edge of the screen.
+  const keyboardTop = Platform.OS === "android" ? keyboardHeight + bottomInset : keyboardHeight;
+  const bottomOffset = keyboardHeight > 0 ? keyboardTop + 8 : bottomInset + 12;
 
   return (
     <View style={[styles.wrap, { bottom: bottomOffset }]} pointerEvents="box-none">
-      <LiquidGlassSurface glass borderRadius={RADIUS.cardInner} style={[styles.card, expanded && styles.cardExpanded]}>
+      {/* The panel's own tint: on the bare glass the small print (that this is an AI, the notes) is lost in the room behind it. */}
+      <LiquidGlassSurface glass variant="popover" borderRadius={RADIUS.cardInner} style={[styles.card, expanded && styles.cardExpanded]}>
+        <View style={styles.cardBody}>
         <View style={styles.header}>
           <View style={styles.heading}>
             <Text style={[styles.title, { color: ui.ink }]} numberOfLines={1}>{companionName}</Text>
@@ -203,8 +220,9 @@ export function ImmersiveChatOverlay({
         ) : (
           <ScrollView ref={scrollRef} style={[styles.list, expanded && styles.listExpanded]}
             contentContainerStyle={styles.listContent} showsVerticalScrollIndicator={false}
+            onContentSizeChange={() => scrollRef.current?.scrollToEnd({ animated: false })}
             keyboardShouldPersistTaps="handled">
-            {shown.length === 0 ? (
+            {shown.length === 0 && !problem ? (
               <Text style={[styles.empty, { color: ui.muted }]}>说句话吧，房间里的时光会一直留在这里。</Text>
             ) : shown.map(item => {
               const isUser = item.companionId === null;
@@ -241,12 +259,13 @@ export function ImmersiveChatOverlay({
               );
             })}
             {replying && <Text style={[styles.empty, { color: ui.muted }]}>{companionName}正在输入…</Text>}
+            {problem && <Text style={[styles.empty, { color: ui.muted }]}>{problem}</Text>}
           </ScrollView>
         )}
         {!!error && <Text accessibilityRole="alert" style={[styles.error, { color: ui.danger }]}>{error}</Text>}
         <View style={styles.inputRow}>
           <View style={styles.inputBox}>
-            <WellTextInput value={draft} onChangeText={setDraft} editable={!sending}
+            <WellTextInput accessibilityLabel={`和${companionName}聊天`} value={draft} onChangeText={setDraft} editable={!sending}
               placeholder={`和${companionName}聊点什么…`}
               returnKeyType="send" onSubmitEditing={() => void send()} />
           </View>
@@ -255,6 +274,7 @@ export function ImmersiveChatOverlay({
             style={[styles.sendBtn, { backgroundColor: draft.trim() ? ui.accent : ui.accentWash }]}>
             <Ionicons name="arrow-up" size={18} color={draft.trim() ? ui.onDark : ui.muted} />
           </Pressable>
+        </View>
         </View>
       </LiquidGlassSurface>
       <Modal visible={!!previewUri} transparent animationType="fade" onRequestClose={() => setPreviewUri(undefined)}>
@@ -269,7 +289,8 @@ export function ImmersiveChatOverlay({
 
 const styles = StyleSheet.create({
   wrap: { position: "absolute", left: 12, right: 12, zIndex: 1350 },
-  card: { padding: SPACING.concentricPadding, gap: 8 },
+  card: { padding: SPACING.concentricPadding },
+  cardBody: { gap: SPACING.concentricPadding },
   cardExpanded: { maxHeight: 420 },
   header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   heading: { flex: 1, minWidth: 0 },

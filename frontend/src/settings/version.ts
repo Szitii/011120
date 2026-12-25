@@ -8,3 +8,8 @@ export function needsAppUpdate(current?: string, minimum?: string): boolean {
   }
   return false;
 }
+
+/** Whether the server (`version` of GET /v0/features) knows what came with `minimum`. While that is not known it counts as an older one, which refuses a new field or, worse, ignores it. */
+export function serverAtLeast(version: string | undefined, minimum: string): boolean {
+  return !!version && /^\d+(\.\d+)*$/.test(version) && !needsAppUpdate(version, minimum);
+}

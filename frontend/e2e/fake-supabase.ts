@@ -21,6 +21,7 @@ export async function fakeSupabase(page: Page) {
       return json(200, { access_token: ACCESS_TOKEN, refresh_token: "e2e", token_type: "bearer", expires_in: 3600,
         expires_at: Math.floor(Date.now() / 1000) + 3600, user });
     }
+    if (url.pathname === "/auth/v1/user" && request.method() === "PUT") return json(200, user);
     if (url.pathname === "/auth/v1/logout") return route.fulfill({ status: 204, headers: { "access-control-allow-origin": "*" } });
     const stored = /^\/storage\/v1\/object\/(?:authenticated\/)?media\/(.+)$/.exec(url.pathname)?.[1];
     if (stored && request.method() === "POST") {

@@ -1,6 +1,6 @@
 import { useRecentChats } from "../messages/ConversationPreview";
 import { GlassActionGroups } from "../components/GlassActionGroups";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { LayoutAnimation, Platform, ScrollView, Share, StyleSheet, Text, TextInput, UIManager, View } from "react-native";
 import { Pressable } from "../components/TouchTarget";
 import Ionicons from "@expo/vector-icons/Ionicons";
@@ -11,6 +11,7 @@ import { useDmDirectory } from "../dms/useDmDirectory";
 import type { ActorContext } from "../../../contracts/community";
 import { dmErrorMessage, dmPermission } from "../dms/permission";
 import { useDmPages } from "../messages/useDmPages";
+import { PageInFront } from "../state/KeptPage";
 import { useAppIsActive } from "../state/useAppIsActive";
 import type { DmConversation } from "../../../contracts/dms";
 import type { ChatClient } from "../chat/client";
@@ -74,7 +75,8 @@ export function CommunityShareSheet({ target, permalink, inAppOnly, client, dms,
 }) {
   const { ui } = useSkin();
   const reducedMotion = useReducedMotion();
-  const dmInbox = useDmPages(dms, undefined, useAppIsActive(), "inbox");
+  const inFront = useContext(PageInFront);
+  const dmInbox = useDmPages(dms, undefined, useAppIsActive() && inFront, "inbox");
   const people = dmRecipients(dmInbox.items);
   const { items, error: chatError } = useRecentChats(client?.listChats);
   const loading = Boolean(client && !items && !chatError);

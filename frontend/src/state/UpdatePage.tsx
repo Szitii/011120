@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { Platform, StyleSheet, View } from "react-native";
+import { useEffect, useState } from "react";
+import { BackHandler, Platform, StyleSheet, View } from "react-native";
 import { APP_VERSION } from "../app-version";
 import { AmbientBackdrop } from "../components/AmbientBackdrop";
 import { GlassEmptyState } from "../components/GlassEmptyState";
@@ -12,7 +12,15 @@ import { needsAppUpdate } from "../settings/version";
  */
 export function UpdatePage({ minimum }: { minimum?: string }) {
   const [aside, setAside] = useState(false);
-  if (aside || !needsAppUpdate(APP_VERSION, minimum)) return null;
+  const shown = !aside && needsAppUpdate(APP_VERSION, minimum);
+  // Back puts it aside. Without this it would go back on the page underneath, unseen. Said anew each time the app is
+  // drawn: a notice that was tapped changes that page, and with it who is asked first.
+  useEffect(() => {
+    if (!shown) return;
+    const back = BackHandler.addEventListener("hardwareBackPress", () => { setAside(true); return true; });
+    return () => back.remove();
+  });
+  if (!shown) return null;
   const web = Platform.OS === "web";
   return <View accessibilityViewIsModal style={styles.page}>
     <AmbientBackdrop />

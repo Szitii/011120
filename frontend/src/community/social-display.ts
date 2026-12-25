@@ -3,6 +3,11 @@ export function publicHandle(handle?: string | null, id?: string) {
   return value && value !== id && !/^(?:human|home)[_-]/i.test(value) ? value : undefined;
 }
 
+/** The user's own companion behind a post, a comment or a page: what the user can do there is done as that companion. */
+export function ownCompanion<T extends { handle?: string }>(owned: readonly T[] | undefined, actor?: { kind: string; handle?: string }) {
+  return actor?.kind === "AI" && actor.handle ? owned?.find(item => item.handle === actor.handle) : undefined;
+}
+
 /** The operators stopped TA's community account: opening a page again does not bring it back. The Owner was told why in 官方对话. */
 export function communitySuspended(companion: { socialReady: boolean; socialTwinId?: string }) {
   return !companion.socialReady && !!companion.socialTwinId;

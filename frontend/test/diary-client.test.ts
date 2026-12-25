@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readFileSync } from "node:fs";
+import { sharedDiary } from "../src/chat/ai-identity.ts";
 import { createDiaryClient, mergeDiaryEntries } from "../src/diary/client.ts";
 
 test("diary requests use owner routes, opaque cursors, and a bodyless generation request", async () => {
@@ -44,4 +46,14 @@ test("日记分页与生成结果合并时隔离家机，迟到页不复活已�
   const incoming = [latest, foreign, { ...entry, id: "c" }];
   assert.deepEqual(mergeDiaryEntries("one", [entry, latest], incoming, removed), [latest, entry]);
   assert.deepEqual(mergeDiaryEntries("one", [foreign], incoming, removed), [latest]);
+});
+
+test("日记页、复制和分享出去的日记、聊天截图都写着是 AI 生成的", () => {
+  assert.equal(sharedDiary("小光", "2026年12月24日", "今天下雨了。"), "小光的日记 · 2026年12月24日\n\n今天下雨了。\n\n（由 AI 家机生成）");
+  const read = (file: string) => readFileSync(new URL(`../src/${file}`, import.meta.url), "utf8");
+  const diary = read("diary/DiaryScreen.tsx");
+  assert.match(diary, /ds\.pageFooter[\s\S]{0,120}\{AI_TEXT_MARK\}/);
+  // 复制和分享用同一段文字。
+  assert.match(diary, /const text = sharedDiary\([\s\S]*setStringAsync\(text\)[\s\S]*Share\.share\(\{ message: text \}\)/);
+  assert.match(read("chat/ChatExcerptSheet.tsx"), /ref=\{capture\}[\s\S]*renderChat\([\s\S]*\{AI_CHAT_MARK\}<\/Text>\}\s*<\/View>/);
 });

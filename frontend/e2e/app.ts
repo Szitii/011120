@@ -1,6 +1,6 @@
-import { expect, test as base, type Page } from "@playwright/test";
+import { expect, test as base, type Page, type Route } from "@playwright/test";
 import { LEGAL_DOCUMENTS } from "../../contracts/legal.ts";
-import { API } from "./addresses.ts";
+import { API, SUPABASE } from "./addresses.ts";
 import { FakeApi } from "./fake-api.ts";
 import { ACCESS_TOKEN, ACCOUNT, fakeSupabase } from "./fake-supabase.ts";
 
@@ -47,8 +47,23 @@ export function expected(problems: string[], what: RegExp) {
   problems.length = 0;
 }
 
+/** Nothing answers any more, neither the API nor Supabase. The returned function brings the network back. */
+export async function goOffline(page: Page) {
+  const hosts = [`${API}/**`, `${SUPABASE}/**`], refuse = (route: Route) => route.abort("internetdisconnected");
+  for (const host of hosts) await page.route(host, refuse);
+  return async () => { for (const host of hosts) await page.unroute(host, refuse); };
+}
+
 export const tab = (page: Page, name: "社区" | "小家" | "消息" | "我的") => page.getByRole("tab", { name, exact: true });
 export const button = (page: Page, name: string | RegExp) => page.getByRole("button", { name, exact: typeof name === "string" });
+
+/** The browser's Back. The app puts its entry in the history again after each one: pressed faster than any person can, the next would find none and leave. */
+export async function back(page: Page, times = 1) {
+  for (let step = 0; step < times; step++) {
+    await page.goBack();
+    await page.waitForTimeout(100);
+  }
+}
 
 /** The page that asks somebody to agree to the papers, in place of the app. */
 export const askPage = (page: Page) => page.getByRole("heading", { name: "请先阅读并同意" });
@@ -64,3 +79,15 @@ export async function signIn(page: Page, arrived = tab(page, "小家")) {
   await button(page, "登录").click();
   await expect(arrived).toBeVisible();
 }
+
+/** What tapping a notification on a phone does: a chat opens, whatever is open in the app. */
+export const openChatFromOutside = (page: Page) => page.evaluate(companionId => {
+  type Fiber = { return: Fiber | null; memoizedProps?: { onOpenCompanionChat?: (item: { companionId: string; displayName: string }) => void } };
+  for (const element of document.querySelectorAll("*")) {
+    const key = Object.keys(element).find(name => name.startsWith("__reactFiber$"));
+    for (let fiber = key ? (element as unknown as Record<string, Fiber | null>)[key] : null; fiber; fiber = fiber.return) {
+      const open = fiber.memoizedProps?.onOpenCompanionChat;
+      if (open) return open({ companionId, displayName: "SampleCompanion" });
+    }
+  }
+}, "00000000-0000-0000-0000-0000000002a1");

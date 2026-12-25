@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { SharedSkill, SharedSkillMine } from "../../contracts/chat.ts";
+import type { OwnSkill, SharedSkill, SharedSkillMine } from "../../contracts/chat.ts";
 import { createChatClient } from "../src/chat/client.ts";
 import {
-  mergeSharedSkills, skillSubmissionLabels, skillSubmissionLimit, skillSubmissionRefusal, supportsSkillHall, validSkillSummary,
+  enabledSkillCount, mergeSharedSkills, skillSubmissionLabels, skillSubmissionLimit, skillSubmissionRefusal, supportsSkillHall, validSkillSummary,
 } from "../src/community/skill-hall.ts";
 import { initialNavigationState, popRoute, pushRoute, ROOT_TABS } from "../src/state/navigation.ts";
 
@@ -71,4 +71,12 @@ test("skill hall uses the existing return stack and adds no root tab", () => {
   assert.deepEqual(popRoute(author), hall);
   assert.equal(popRoute(hall).rootTab, "world");
   assert.deepEqual(ROOT_TABS, ["world", "home", "messages", "my"]);
+});
+
+test("official, shelf and own skills count towards the same limit", () => {
+  const shared = { id: "s", title: "技能", summary: "介绍", body: "全文", author: null, usedBy: 1, enabled: true, mine: false } as SharedSkill;
+  const own = { id: "o", title: "自写", summary: "", body: "", enabled: true, createdAt: "2026-12-24T00:00:00Z", updatedAt: "2026-12-24T00:00:00Z" } as unknown as OwnSkill;
+  const official = (enabled: boolean) => ({ id: String(enabled), title: "官方", summary: "", enabled });
+  assert.equal(enabledSkillCount({ maxEnabled: 5, official: [official(true), official(false)], shared: [shared], own: [own, { ...own, enabled: false }] }), 3);
+  assert.equal(enabledSkillCount({ maxEnabled: 5, official: [], shared: [], own: [] }), 0);
 });

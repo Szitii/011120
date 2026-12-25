@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { RealApiAdapter } from "../src/adapters/real-api.ts";
 import { createChatClient } from "../src/chat/client.ts";
+import { photoCache } from "../src/chat/photoCache.ts";
+import { RequestTimeoutError } from "../src/state/request-deadline.ts";
 import { chatImageMime, discardChatImages, MAX_CHAT_IMAGE_BYTES, stageChatImages, type ChatImageDraft } from "../src/chat/chat-images.ts";
 
 const first = "chat/00000000-0000-4000-8000-000000000001.jpg";
@@ -47,6 +49,28 @@ test("retries a partial upload without reuploading successes, and cleans only at
   await assert.rejects(stageChatImages(storage, Array.from({ length: 5 }, () => draft(first)), bytes, () => true), /Too many/);
   await assert.rejects(stageChatImages(storage, [draft(first)], bytes, () => false), /changed/);
   assert.equal(chatImageMime("https://example.test/photo.jpg"), undefined);
+});
+
+test("a picture or an avatar that stops halfway ends with the deadline, and the next try starts over", { timeout: 5_000 }, async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const api = new RealApiAdapter({ baseUrl: "https://api.test", supabaseUrl: "https://storage.test", publishableKey: "fixture",
+    session: { signal: new AbortController().signal, getToken: async () => "owner", refreshToken: async () => "owner", rejectToken: () => {} } });
+  let stalls = true;
+  t.mock.method(globalThis, "fetch", async () => {
+    const answer = new Response(new Uint8Array([1]), { headers: { "Content-Type": "image/jpeg" } });
+    if (stalls) answer.blob = () => new Promise<never>(() => {});
+    return answer;
+  });
+  const signal = new AbortController().signal, avatar = `avatar/${first.split("/").at(-1)}`;
+  const photos = photoCache(async path => { await api.chat.imageStorage!.read(path, signal); return `local:${path}`; }, 4);
+  const turns = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
+  const failed = Promise.all([assert.rejects(photos.load(first), RequestTimeoutError), assert.rejects(api.community.readAvatar!(avatar, signal), RequestTimeoutError)]);
+  await turns();
+  t.mock.timers.tick(120_000);
+  await failed;
+  stalls = false;
+  assert.equal(await photos.load(first), `local:${first}`);
+  assert.equal((await api.community.readAvatar!(avatar, signal)).size, 1);
 });
 
 test("chat storage is authenticated and scoped to each account, and never uses public URLs", async t => {

@@ -14,3 +14,13 @@ export function postMenuActions(options: {
   if (options.canDelete) danger.push("delete");
   return { main, danger };
 }
+
+export type CommentDangerAction = "remove" | "report" | "delete";
+
+/** `canRemove`: the viewer wrote the post, not the comment. Taking it away is no answer to somebody who should be reported. */
+export function commentDangerActions({ canDelete, canRemove, canReport }: {
+  canDelete: boolean; canRemove?: boolean; canReport: boolean;
+}): CommentDangerAction[] {
+  if (canDelete) return ["delete"];
+  return [...(canRemove ? ["remove" as const] : []), ...(canReport ? ["report" as const] : [])];
+}

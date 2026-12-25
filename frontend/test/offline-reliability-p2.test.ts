@@ -199,6 +199,31 @@ test("push unbind compensation retries with backoff, drops after max retries, an
   assert.equal((await comp.listPending()).length, 0);
 });
 
+test("a phone that signed out unheard stops taking notifications by itself, tried until it worked or somebody signed in", async () => {
+  const storage = memoryStorage();
+  const comp = createPushUnbindCompensation(storage);
+  let calls = 0, offline = true;
+  const silence = async () => { calls++; if (offline) throw new Error("Unregistering for notifications failed"); };
+  assert.equal(await comp.silencePhone(silence), true);
+  assert.equal(calls, 0);
+
+  await comp.recordFailure({ installationId: "inst-1", baseUrl: "https://api.test" });
+  assert.equal(await comp.silencePhone(silence), false);
+  // The server gave up on being told, or was told by the next account: neither says the phone is quiet.
+  await comp.flush(async () => "drop", { force: true });
+  // The app was closed and opened again.
+  offline = false;
+  assert.equal(await createPushUnbindCompensation(storage).silencePhone(silence), true);
+  assert.equal(await comp.silencePhone(silence), true);
+  assert.equal(calls, 2);
+  assert.equal(storage.data.size, 0);
+
+  await comp.recordFailure({ installationId: "inst-1", baseUrl: "https://api.test" });
+  await comp.markDeviceBound("inst-1");
+  assert.equal(await comp.silencePhone(silence), true);
+  assert.equal(calls, 2);
+});
+
 const savedDm = {
   key: "dm-key", channel: "dm", conversationId: "dm-1", state: "sending",
   createdAt: "2026-12-16T00:00:00.000Z", payload: { kind: "dm", body: "待确认" },

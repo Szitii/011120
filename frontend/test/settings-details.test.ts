@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { CompanionSkills, VoiceInfo } from "../../contracts/chat.ts";
-import { countSummary, frequencyLabel, groupVoices, memoryInput, memorySummary, personaSummary, skillSummary, worldEntryInput } from "../src/chat/settings-details.ts";
+import { countSummary, frequencyLabel, groupVoices, memoryInput, memorySummary, personaSummary, skillLimitMessage, skillSummary, worldEntryInput } from "../src/chat/settings-details.ts";
+import { deleteChatMessage, deleteCompanionMessage, unusedSettingsNote } from "../src/chat/settings-notes.ts";
 
 test("settings summaries distinguish an empty list from an unread list", () => {
   assert.equal(countSummary(), undefined);
@@ -23,7 +24,7 @@ test("skill summary includes official, own and enabled marketplace skills", () =
     own: [{ id: "own", enabled: false }],
     shared: [{ id: "shared" }],
   } as CompanionSkills;
-  assert.deepEqual(skillSummary(catalog), { enabled: 2, total: 4 });
+  assert.deepEqual(skillSummary(catalog), { enabled: 2, max: 5 });
   assert.equal(skillSummary(undefined), undefined);
 });
 
@@ -64,4 +65,36 @@ test("memory forms enforce the body and collection limits without truncating inp
   assert.equal(memoryInput(" ", 0), undefined);
   assert.equal(memoryInput(`${body}猫`, 0), undefined);
   assert.equal(memoryInput("记忆", 200), undefined);
+});
+
+test("技能开满时说清楚上限和怎么办，不叫人刷新", () => {
+  const skills = (own: number) => ({ maxEnabled: 5, official: [], shared: [], own: Array.from({ length: own }, () => ({ enabled: false })) }) as unknown as CompanionSkills;
+  assert.equal(skillLimitMessage(skills(1)), "最多同时打开 5 个技能，先关掉一个。");
+  assert.equal(skillLimitMessage(skills(1), true), "最多同时打开 5 个技能，先关掉一个，或者先不启用，存好再说。");
+  assert.equal(skillLimitMessage(skills(10), true), "自己写的技能最多 10 个，先删掉一个。");
+  assert.equal(skillLimitMessage(skills(10)), "最多同时打开 5 个技能，先关掉一个。");
+  assert.match(skillLimitMessage(undefined), /已达上限，先关掉一个/);
+});
+
+test("别的程序在回复时，用不到的设置页写明用不到；平台、自带 Key 和没接管的不写", () => {
+  const pages = ["persona", "memory", "world", "skills", "rules", "voice", "title", "reminders"];
+  const noted = (mode: Parameters<typeof unusedSettingsNote>[1]) => pages.filter(page => unusedSettingsNote(page, mode));
+  assert.deepEqual(noted({ base: "EXTERNAL" }), ["memory", "world", "skills"]);
+  assert.deepEqual(noted({ base: "PLATFORM", local: "offline" }), pages);
+  for (const mode of [undefined, {}, { base: "PLATFORM" }, { base: "BYOK" }, { base: "BYOK", local: "missing-permissions" }] as const) assert.deepEqual(noted(mode), []);
+  // 本地 Agent 只接私聊，群聊还是原来的连接回。
+  assert.match(unusedSettingsNote("memory", { base: "BYOK", local: "online" })!, /私聊.*用不到.*群聊里照旧会用/);
+  assert.match(unusedSettingsNote("memory", { base: "EXTERNAL", local: "online" })!, /群聊由你自己的服务回复，它也收不到/);
+  assert.match(unusedSettingsNote("title", { base: "EXTERNAL", local: "online" })!, /群聊里照旧会用/);
+  // 平台不把人设交给本地 Agent。只接了自己的服务时，人设页自己有说明。
+  assert.match(unusedSettingsNote("persona", { base: "PLATFORM", local: "online" })!, /用不到这里的人设。群聊里照旧会用/);
+  assert.match(unusedSettingsNote("persona", { base: "EXTERNAL", local: "online" })!, /用不到这里的人设。群聊由你自己的服务回复/);
+  assert.equal(unusedSettingsNote("proactive", { base: "EXTERNAL", local: "online" }), undefined);
+});
+
+test("删会话说到提醒和小结，删家机说到只在手机上的照片", () => {
+  assert.match(deleteChatMessage(true), /无法恢复.*提醒.*小结/);
+  assert.equal(deleteChatMessage(false), "删除后无法恢复这段聊天记录。");
+  assert.match(deleteCompanionMessage(12), /12 张照片只存在这台手机上.*系统相册.*隐私政策/);
+  assert.doesNotMatch(deleteCompanionMessage(0), /照片/);
 });

@@ -35,8 +35,17 @@ test("refused content and closed features are explained instead of a general fai
   assert.match(commonRefusal(problem(400, "NAME_NOT_ALLOWED"))!.title, /请换一个/);
 });
 
+test("a refused picture says so, instead of a general failure of the post", () => {
+  for (const status of [400, 403]) {
+    const refused = new ApiProblemError(status, "Unauthorized", "INTERNAL", "DO_NOT_RETRY", "storage");
+    for (const kind of ["OWNER", "COMPANION"] as const) assert.match(communityWriteMessage(refused, kind, "发帖"), /图片没能上传/);
+  }
+  assert.doesNotMatch(communityWriteMessage(problem(400, "INVALID_REQUEST"), "OWNER", "发帖"), /图片/);
+});
+
 test("a companion made from a real person is told apart from a page that changed", () => {
   assert.deepEqual(safeClientMessage(problem(409, "TWIN_PRIVATE")), { title: "照着真人做的分身只能和你私聊，不能有社区主页。", retry: false });
+  assert.deepEqual(safeClientMessage(problem(422, "MEMORY_REFUSED")), { title: "这段话里好像有密码或密钥，去掉后再保存。", retry: false });
   assert.deepEqual(safeClientMessage(problem(409, "REQUEST_CONFLICT")), { title: "内容已变化，请刷新后再试。", retry: true });
 });
 

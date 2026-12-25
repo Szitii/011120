@@ -6,9 +6,9 @@ import { DewdropLoader } from "../components/DewdropLoader";
 import { GlassEmptyState } from "../components/GlassEmptyState";
 import {
   Animated,
+  BackHandler,
   PanResponder,
   Platform,
-
   ScrollView,
   Share,
   StyleSheet,
@@ -36,7 +36,9 @@ import { hapticImpactLight } from "../utils/haptics";
 import { CHROME, RADIUS } from "../theme/layoutTokens";
 import { useSkin } from "../theme/SkinProvider";
 import type { UiPalette } from "../theme/skinTokens";
+import { AI_TEXT_MARK, sharedDiary } from "../chat/ai-identity";
 import { DiaryFrequency } from "./DiaryFrequency";
+import { markDiaryRead } from "./diary-read";
 import { mergeDiaryEntries, type DiaryClient } from "./client";
 
 const PAGE_TURN_VELOCITY = 0.18;
@@ -203,7 +205,7 @@ function DiaryPaperFace({
         </ScrollView>
 
         <View style={ds.pageFooter}>
-          <Text style={ds.pageNumber}>{pageNumber} / {totalPages}</Text>
+          <Text style={ds.pageNumber}>{pageNumber} / {totalPages} · {AI_TEXT_MARK}</Text>
           {loadingOlder && <Text style={ds.loadingMoreText}>正在加载更早一篇…</Text>}
         </View>
       </View>
@@ -216,16 +218,22 @@ export function DiaryScreen({
   companionId,
   companionName,
   companions = [],
+  ownerId,
   onSelectCompanion,
   onBack,
   entryId,
+  evenings,
   reducedMotion = false,
 }: {
   client: DiaryClient;
   companionId: string;
   companionName: string;
   companions?: OwnerCompanionSummary[];
+  /** Whose phone it is: what was read here is no news on the home page. */
+  ownerId?: string;
   entryId?: string;
+  /** As DiaryFrequency has it. */
+  evenings: boolean;
   reducedMotion?: boolean;
   onSelectCompanion?: (companion: OwnerCompanionSummary) => void;
   onBack?: () => void;
@@ -587,9 +595,7 @@ export function DiaryScreen({
     sharing.current = true;
     const scope = session.current;
     setSharedNotice(undefined);
-    const text = `${companionName}的日记 · ${diaryDate(entry)}
-
-${entry.body}`;
+    const text = sharedDiary(companionName, diaryDate(entry), entry.body);
     try {
       if (copy) {
         if (!await setStringAsync(text)) throw new Error("Clipboard unavailable.");
@@ -614,6 +620,9 @@ ${entry.body}`;
   const entry = items[pageIndex];
   const nextEntry = items[pageIndex + 1];
   const prevEntry = pageIndex > 0 ? items[pageIndex - 1] : undefined;
+  useEffect(() => {
+    if (bookOpen && !seeking && entry && ownerId) markDiaryRead({ ownerId, companionId }, entry);
+  }, [bookOpen, companionId, entry, ownerId, seeking]);
   useEffect(() => {
     if (!pendingTurn.current || loadingOlder || curl) return;
     const from = items.findIndex(item => item.id === pendingTurn.current);
@@ -655,6 +664,16 @@ ${entry.body}`;
     setBookOpen(false);
     setDeleting(false);
   }, [readerOpacity, resetCurlState, transition]);
+
+  // Back does what the arrow on the open book does: first the shelf, then out.
+  useEffect(() => {
+    if (!bookOpen) return;
+    const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
+      closeBook();
+      return true;
+    });
+    return () => subscription.remove();
+  }, [bookOpen, closeBook]);
 
   const requestOlderPage = useCallback(() => {
     if (items[pageIndex] && cursor && !loadingOlder) {
@@ -1419,7 +1438,7 @@ ${entry.body}`;
               <CommunityButton label="取消" disabled={deleting} onPress={() => setConfirmId(undefined)} />
             </View>
           </View>}
-          {settingsOpen && <DiaryFrequency client={client} companionId={companionId} />}
+          {settingsOpen && <DiaryFrequency client={client} companionId={companionId} evenings={evenings} />}
         </View>
       </BottomSheet>
     </View>
