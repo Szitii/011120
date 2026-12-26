@@ -1,0 +1,25 @@
+# New versions of what we use, as pull requests, so that a known hole does not wait until somebody changes the code.
+# The fixes for holes also need "Dependabot security updates" in the repository settings (docs/manual/DEPLOY.md, "GitHub 上的规矩").
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      server:
+        patterns: ["*"]
+  # The app's packages move together with Expo: here only the fixes for holes, which this limit does not count.
+  - package-ecosystem: npm
+    directory: /frontend
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 0
+  # The images of the three Dockerfiles. Another major version of Node is a person's decision.
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+    ignore:
+      - dependency-name: node
+        update-types: ["version-update:semver-major"]

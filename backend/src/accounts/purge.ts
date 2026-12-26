@@ -98,14 +98,15 @@ export class AccountPurger {
     return finished;
   }
 
-  /** A round now and then every `everyMs`; returns a function that stops it after the batch that is running. */
-  start(everyMs: number): () => void {
-    void this.round();
-    const timer = setInterval(() => { void this.round(); }, everyMs);
+  /** A round now and then every `everyMs`; returns a function that stops it, whose promise resolves once the batch that is running is done. */
+  start(everyMs: number): () => Promise<unknown> {
+    let current: Promise<unknown> = this.round();
+    const timer = setInterval(() => { if (!this.#running) current = this.round(); }, everyMs);
     timer.unref();
-    return () => { this.#stopped = true; clearInterval(timer); };
+    return () => { this.#stopped = true; clearInterval(timer); return current; };
   }
 
+  /** Voices of accounts being emptied, and those an Owner deleted while the company could not be told. */
   async #forgetVoices(): Promise<void> {
     const { voices } = this.#options;
     if (voices === undefined) return;

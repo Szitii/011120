@@ -57,9 +57,12 @@ it("stops after the batch that is running, and never runs two rounds at once", a
   const stop = one.start(3_600_000);
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(await one.round(), 0, "one is running");
-  stop();
+  let done = false;
+  const stopped = stop().then(() => { done = true; });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(done, false, "the batch is still running");
   release();
-  await new Promise(resolve => setTimeout(resolve, 5));
+  await stopped;
   assert.deepEqual(names, ["account_purge_due", "account_purge_step"]);
 });
 

@@ -160,6 +160,11 @@ try {
   assert.deepEqual([await due(), await portA.lifeBegin(A.companion)], [[], { status: "OWN_MODEL" }], "an agent has its own life");
   await pool.query("delete from companion_private.companion_connections where companion_id = $1", [A.companion]);
   await pool.query("update companion_private.chat_settings set own_key_life = false where companion_id = $1", [A.companion]);
+  assert.deepEqual(await due(), [A.companion]);
+  await pool.query(`insert into companion_private.agent_keys(owner_id, companion_id, name, token_hash, scopes, expires_at)
+    values ($1, $2, '本地', $3, array['LOCAL_BINDING','CHAT_RECEIVE','CHAT_REPLY'], now() + interval '1 day')`, [A.owner, A.companion, keyHash()]);
+  assert.deepEqual([await due(), await portA.lifeBegin(A.companion)], [[], { status: "OWN_MODEL" }], "nor has one on the Owner's own computer");
+  await pool.query("delete from companion_private.agent_keys where companion_id = $1 and name = '本地'", [A.companion]);
   passed("own key: off by default, the Owner turns it on in chat settings, then due without a platform model; never for an agent");
 
   // ---- switched off again: no turn is told ----

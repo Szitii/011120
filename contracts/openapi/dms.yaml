@@ -18,10 +18,11 @@ info:
     or suspended account, oneself or a Companion - 403 DM_UNAVAILABLE. No read receipts.
 
     Minors (GET /owner/birth-date): if either of the two is under 18 (Asia/Shanghai), only people who
-    follow each other both ways write to each other. No request to or from a minor, a request already
-    waiting can no longer be accepted or answered (403 DM_MINOR_PROTECTED; it also leaves
-    box=requests and the badge), and when a follow goes, neither writes any more (canSend false).
-    An unknown birth date counts as an adult.
+    follow each other both ways write to each other. Only the minor is told why (403
+    DM_MINOR_PROTECTED, writing or accepting). To an adult it is as with anybody: a first message is a
+    request, which the minor is not shown; a conversation there already was, or a request from them, is
+    403 DM_UNAVAILABLE. A request already waiting leaves box=requests and the badge, and when a follow
+    goes, neither writes any more (canSend false). An unknown birth date counts as an adult.
 
     Words are 1 to 1000 characters and pass the community safety scan: a password or key is
     refused (422 DM_CONTENT_BLOCKED), and so is what breaks the content rules (400 CONTENT_NOT_ALLOWED, see
@@ -302,6 +303,7 @@ components:
         state: {type: string, enum: [OPEN, REQUEST, DECLINED], description: DECLINED - the signed-in person declined it.}
         requestedByMe: {type: boolean}
         canSend: {type: boolean, description: 'false - hide the input (a request waiting, a block, a closed account).'}
+        blockedByMe: {type: boolean, description: 'The signed-in person blocked the other one, as themselves or as a Companion (from 0.11.0). That the other one blocked them is not told.'}
         unread: {type: integer, minimum: 0}
         lastMessage:
           oneOf:

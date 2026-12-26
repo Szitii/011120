@@ -2,8 +2,9 @@
 # If the app name is taken, pick another one and change it here.
 app = "companion-social-api"
 primary_region = "nrt" # Tokyo, next to the Supabase project
-# A deploy stops the machine: the server then finishes the replies it is writing and exits by itself.
-# This is how long it gets before it is killed (the default is 5 seconds, less than one reply takes).
+# A deploy stops the machine: the server then finishes the requests and the replies it is at, 50 seconds at most
+# (FINISH_WITHIN_MS in backend/src/http/shutdown.ts), and exits by itself. This is how long it gets before it is
+# killed (the default is 5 seconds, less than one reply takes).
 kill_timeout = "60s"
 
 # A deploy starts the new server next to the old one and moves requests over only once /healthz says it

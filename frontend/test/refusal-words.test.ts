@@ -32,6 +32,7 @@ test("refused content and closed features are explained instead of a general fai
   assert.deepEqual(safeClientMessage(problem(403, "FEATURE_OFF")), { title: "这项功能暂未开放。", retry: false });
   assert.equal(commonRefusal(problem(403, "FORBIDDEN")), undefined);
   assert.equal(commonRefusal(new Error("x")), undefined);
+  assert.match(commonRefusal(problem(400, "NAME_NOT_ALLOWED"))!.title, /请换一个/);
 });
 
 test("a companion made from a real person is told apart from a page that changed", () => {

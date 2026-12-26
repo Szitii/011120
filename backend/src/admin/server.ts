@@ -15,7 +15,7 @@
  */
 import { createHash } from "node:crypto";
 import { createServer, type IncomingMessage, type Server } from "node:http";
-import { AdminRefusal, type AdminDb, type AdminFunction } from "./db.ts";
+import { AdminRefusal, AdminUnavailable, type AdminDb, type AdminFunction } from "./db.ts";
 import { hosts, type FlyAccess } from "./fly.ts";
 import { vendorStatus, type SavedKeys, type VendorKey } from "./vendors.ts";
 import { sealModelKey } from "../chat/key-box.ts";
@@ -27,14 +27,14 @@ import { hasActiveContent, hasCredential } from "../companion-import/policy.ts";
 import { SKILL_CHARS, skillLine } from "../chat/prompt.ts";
 import { ledgerSheets } from "./ledger.ts";
 import { workbook } from "./xlsx.ts";
-import { withSeen, withAlerts, type Limits, withPending, announcementsPage, type Announcement, covenantPage, type Covenant, badgesPage, type BadgeRow, BADGE_METRICS, feedbackPage, type FeedbackQueue, chatGatePage, chatPage, costSettingsPage, costsPage, costsYearPage, errorPage, statsPage, retentionPage, type Retention, systemPage, type Activity, type PushResults, type SystemInfo, logPage, modelsPage, ownerPage, ownersPage, promptsPage, reportsPage, switchTargets, RESOLUTIONS, FEATURES,
+import { withSeen, withAlerts, type Limits, type BackupState, withPending, announcementsPage, type Announcement, covenantPage, type Covenant, badgesPage, type BadgeRow, BADGE_METRICS, feedbackPage, type FeedbackQueue, chatGatePage, chatPage, costSettingsPage, costsPage, costsYearPage, errorPage, statsPage, retentionPage, type Retention, systemPage, type Activity, type PushResults, type SystemInfo, logPage, modelsPage, ownerPage, ownersPage, promptsPage, reportsPage, switchTargets, RESOLUTIONS, FEATURES,
   type CatalogEntry, type ChatList, type Costs, type ChatPage, type LogPage, type Models, type OwnerDetail, type OwnerList, type ReportQueue, type SavedPrompts,
-  type Feature, type CostChecks, type Me, type ChatAccess, type ChatReportQueue, chatReportsPage, type DmReportQueue, dmReportsPage, type DmWindow, dmWindowPage, accessPage, supervisorOnly, forRole, kitPage, type Kit, type ToolServerRow, crisisPage, type CrisisList, appErrorsPage, type AppErrors, contentPage, type ContentSafety, picturesPage, type PictureList } from "./pages.ts";
+  type Feature, type CostChecks, type Me, type ChatAccess, type ChatReportQueue, chatReportsPage, type DmReportQueue, dmReportsPage, type DmWindow, dmWindowPage, accessPage, supervisorOnly, forRole, kitPage, type Kit, type ToolServerRow, crisisPage, type CrisisList, type CrisisPeople, crisisWaitingPage, type Waiting, type OwnerWallet, type OwnerContent, ownerContentPage, LOG_ACTIONS, appErrorsPage, type AppErrors, contentPage, type ContentSafety, picturesPage, type PictureList } from "./pages.ts";
 import { checkUrl } from "../connections/guard.ts";
 import type { Reviewer } from "./reviewer.ts";
 import { LEGAL_DOCUMENTS } from "../../../contracts/legal.ts";
 import { LEGAL_VERSIONS } from "../legal.ts";
-import { dataOnly, dataPage, deletedCompanionPage, legalPage, type DataLeft, type DeletedCompanion, type LegalCounts } from "./pages.ts";
+import { funnelPage, type Funnel, dataOnly, dataPage, deletedCompanionPage, legalPage, type DataLeft, type DeletedCompanion, type LegalCounts, type ImportCount } from "./pages.ts";
 
 /** On the tailnet: the console's machine name, and each allowed Tailscale login with their own database login. */
 export interface Tailnet {
@@ -57,6 +57,12 @@ export interface AdminServerOptions {
   readonly fetch?: typeof fetch;
   /** The reviewer sign-in that fetches reported images (reviewer.ts); without it the images are not shown. */
   readonly reviewer?: Reviewer;
+  /** The team's own accounts in the app (Owner ids), which the 漏斗 page leaves out. */
+  readonly teamOwners?: readonly string[];
+  /** How large the database may grow, in MB, for the 系统 page; default: Supabase's free plan. */
+  readonly databaseLimitMb?: number;
+  /** How large the pictures in Storage may grow, in MB, for the 花费 page; default: the free plan's, and with another databaseLimitMb no limit is shown. */
+  readonly storageLimitMb?: number;
 }
 
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
@@ -73,6 +79,9 @@ const ROUTES = {
   twinStatus: new RegExp(`^/twins/(${UUID})/(suspend|restore)$`),
   content: new RegExp(`^/content/(post|comment)/(${UUID})/(remove|restore)$`),
   feedback: new RegExp(`^/feedback/(${UUID})/(reply|close|reopen)$`),
+  crisis: new RegExp(`^/crisis/(${UUID})/handle$`),
+  profile: new RegExp(`^/actors/(${UUID})/clear$`),
+  ownerContent: new RegExp(`^/owners/(${UUID})/(posts|comments)$`),
   ownerMessage: new RegExp(`^/owners/(${UUID})/message$`),
   withdraw: new RegExp(`^/announcements/(${UUID})/withdraw$`),
   chatRequest: new RegExp(`^/chats/(${UUID})/request$`),
@@ -106,6 +115,8 @@ interface Download { readonly name: string; readonly type: string; readonly byte
 const SETTINGS = /^\/(?:(?:models|costs|prompts|kit|covenant|badges|access|data)(?:\/|$)|owners\/)/;
 /** What a request gets back: a page, a file, or a redirect. */
 type Answer = { status: number; body: string | Download } | { location: string };
+/** Paths that answer with a file: nobody sees a menu there, so nothing is counted for one. */
+const isFile = (path: string) => ROUTES.image.test(path) || ROUTES.picture.test(path) || path === "/costs/export.xlsx";
 const XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 
 /** Reads a posted form. The whole body is taken off the wire even when it is too long, so the refusal can be sent. */
@@ -150,6 +161,12 @@ export function createAdminServer(options: AdminServerOptions): Server {
   const keys = options.vendors ?? [];
   const savedKeys = (db: AdminDb) => keys.length === 0 ? Promise.resolve<SavedKeys>({ box: null, keys: [] }) : db.call<SavedKeys>("model_keys");
 
+  /** What a page can be without: logged, and undefined instead. */
+  const orNot = <T>(read: Promise<T>): Promise<T | undefined> => read.catch((error: unknown) => {
+    (options.onError ?? console.error)(error);
+    return undefined;
+  });
+
   /** The months of a year, January up to this month when it is this year. */
   function yearMonths(year: string): string[] {
     const today = now(), last = Number(year) < today.getUTCFullYear() ? 12 : today.getUTCMonth() + 1;
@@ -174,17 +191,19 @@ export function createAdminServer(options: AdminServerOptions): Server {
       const one = ROUTES.uuid.test(query.get("id") ?? "") ? query.get("id")! : null;
       const at = query.get("at"), after = query.get("after");
       const cursor = at !== null && !Number.isNaN(Date.parse(at)) && ROUTES.uuid.test(after ?? "") ? [at, after] : [null, null];
-      const counts = db.call<{ reports: number; chatReports?: number; dmReports?: number }>("pending");
+      // Only the numbers on the other tabs: the reports are there without them.
+      const counts = orNot(db.call<NonNullable<Waiting["counts"]>>("pending"));
+      const community = (c: Waiting["counts"]) => c === undefined ? 0 : c.reports - (c.chatReports ?? 0) - (c.dmReports ?? 0);
       if (query.get("kind") === "chat") {
         const [chats, c] = await Promise.all([db.call<ChatReportQueue>("chat_report_page", state, ...cursor, one), counts]);
-        return chatReportsPage(zone, chats, state, done, c.reports - (c.chatReports ?? 0) - (c.dmReports ?? 0), one, c.dmReports ?? 0);
+        return chatReportsPage(zone, chats, state, done, community(c), one, c?.dmReports ?? 0);
       }
       if (query.get("kind") === "dm") {
         const [dms, c] = await Promise.all([db.call<DmReportQueue>("dm_report_page", state, ...cursor, one), counts]);
-        return dmReportsPage(zone, dms, state, done, c.reports - (c.chatReports ?? 0) - (c.dmReports ?? 0), c.chatReports ?? 0, one);
+        return dmReportsPage(zone, dms, state, done, community(c), c?.chatReports ?? 0, one, options.reviewer !== undefined);
       }
       const [queue, c] = await Promise.all([db.call<ReportQueue>("report_page", state, ...cursor, one), counts]);
-      return reportsPage(zone, queue, state, done, options.reviewer !== undefined, one, c.chatReports ?? 0, c.dmReports ?? 0);
+      return reportsPage(zone, queue, state, done, options.reviewer !== undefined, one, c?.chatReports ?? 0, c?.dmReports ?? 0);
     }
     if ((m = ROUTES.image.exec(path))) {
       // Opens this one image to the reviewer sign-in for 10 minutes, then fetches it as the reviewer.
@@ -196,12 +215,13 @@ export function createAdminServer(options: AdminServerOptions): Server {
     if (path === "/feedback") {
       const state = query.get("status") === "CLOSED" ? "CLOSED" : "OPEN";
       const open = ROUTES.uuid.test(query.get("open") ?? "") ? query.get("open")! : null;
-      const waitingOnly = query.get("waiting") === "1" && state === "OPEN";
+      // From the menu: who waits for an answer, the longest first.
+      const waitingOnly = state === "OPEN" && (query.get("waiting") === "1" || (!query.has("status") && open === null));
       const at = query.get("at"), after = query.get("after");
       const cursor = at !== null && !Number.isNaN(Date.parse(at)) && ROUTES.uuid.test(after ?? "") ? [at, after] : [null, null];
       const [threads, counts] = await Promise.all([db.call<FeedbackQueue>("feedback_page", state, waitingOnly, ...cursor, open),
-        db.call<{ feedback: number }>("pending")]);
-      return feedbackPage(zone, { ...threads, waiting: counts.feedback }, state, done, open, waitingOnly);
+        orNot(db.call<NonNullable<Waiting["counts"]>>("pending"))]);
+      return feedbackPage(zone, now(), { ...threads, waiting: counts?.feedback ?? threads.items.filter(f => f.waiting).length }, state, done, open, waitingOnly);
     }
     if (path === "/covenant") return covenantPage(zone, await db.call<Covenant>("covenant"), done);
     if (path === "/legal") return legalPage(LEGAL_DOCUMENTS, await db.call<LegalCounts>("legal", LEGAL_VERSIONS), done);
@@ -221,13 +241,21 @@ export function createAdminServer(options: AdminServerOptions): Server {
       const detail = await db.call<OwnerDetail | null>("owner_detail", m[1]);
       if (detail === null) throw new NotFound();
       // The log is the 主管's (it holds every chat read's reason); a 客服 sees the Owner without it.
-      const chats = await db.call<ChatList>("chats", m[1]);
-      const log = me.supervisor ? await db.call<LogPage>("log", null, m[1]) : { items: [], next: null } as unknown as LogPage;
-      return ownerPage(zone, detail, chats, log, done);
+      const [chats, wallet, log] = await Promise.all([db.call<ChatList>("chats", m[1]), db.call<OwnerWallet | null>("owner_wallet", m[1]),
+        me.supervisor ? db.call<LogPage>("log", null, m[1]) : { items: [], next: null } as LogPage]);
+      // After an adjustment: what was asked for and what was really booked.
+      const [asked, did] = [query.get("asked"), query.get("did")].map(n => /^-?\d{1,9}$/.test(n ?? "") ? Number(n) : null);
+      return ownerPage(zone, detail, chats, log, done, wallet ?? null, asked != null && did != null ? { asked, did } : null);
+    }
+    if ((m = ROUTES.ownerContent.exec(path))) {
+      const at = query.get("at"), after = query.get("after"), kind = m[2] === "posts" ? "POST" : "COMMENT";
+      const cursor = at !== null && !Number.isNaN(Date.parse(at)) && ROUTES.uuid.test(after ?? "") ? [at, after] : [null, null];
+      return ownerContentPage(zone, m[1]!, kind, await db.call<OwnerContent>("owner_content", m[1], kind, ...cursor), done);
     }
     if ((m = ROUTES.chat.exec(path))) {
       return chatGatePage(zone, m[1]!, me, me.supervisor ? [] : (await db.call<{ items: ChatAccess[] }>("chat_access_list")).items);
     }
+    if (path === "/crisis" && query.get("all") !== "1") return crisisWaitingPage(zone, now(), await db.call<CrisisPeople>("crisis_waiting"), me, done);
     if (path === "/crisis") {
       const at = query.get("at"), after = query.get("after");
       const cursor = at !== null && !Number.isNaN(Date.parse(at)) && ROUTES.uuid.test(after ?? "") ? [at, after] : [null, null];
@@ -236,9 +264,9 @@ export function createAdminServer(options: AdminServerOptions): Server {
     if (path === "/app-errors") return appErrorsPage(zone, await db.call<AppErrors>("app_errors"));
     if (path === "/content") return contentPage(zone, await db.call<ContentSafety>("content_safety"), done);
     if (path === "/pictures") {
-      const removed = query.get("status") === "REMOVED", at = query.get("at"), after = query.get("after");
+      const status = query.get("status"), tab = status === "REMOVED" || status === "FINE" ? status : "WAITING", at = query.get("at"), after = query.get("after");
       const cursor = at !== null && !Number.isNaN(Date.parse(at)) && ROUTES.pictureName.test(after ?? "") ? [at, after] : [null, null];
-      return picturesPage(zone, await db.call<PictureList>("picture_page", removed, ...cursor), removed, done, options.reviewer !== undefined);
+      return picturesPage(zone, await db.call<PictureList>("picture_page", tab === "REMOVED", ...cursor, tab === "FINE"), tab, done, options.reviewer !== undefined);
     }
     if ((m = ROUTES.picture.exec(path))) {
       // As for a reported image: opened to the reviewer sign-in for 10 minutes, then fetched as the reviewer.
@@ -269,10 +297,14 @@ export function createAdminServer(options: AdminServerOptions): Server {
       const month = monthOf(query.get("month"));
       return statsPage(now(), await db.call<Activity>("activity", month));
     }
-    if (path === "/retention") return retentionPage(await db.call<Retention>("retention"));
+    if (path === "/retention") return retentionPage(await db.call<Retention>("retention"), await db.call<ImportCount[]>("import_counts"));
+    if (path === "/funnel") {
+      const team = options.teamOwners ?? [], all = team.length === 0 || query.get("all") === "1";
+      return funnelPage(await db.call<Funnel>("funnel", all ? [] : team), team.length, all);
+    }
     if (path === "/system") {
       const [system, machines, push] = await Promise.all([db.call<SystemInfo>("system"), hosts(options.fly ?? null), db.call<PushResults>("push_results")]);
-      return systemPage(zone, system, machines, push);
+      return systemPage(zone, system, machines, push, options.databaseLimitMb);
     }
     if (path === "/costs") {
       const thisMonth = `${now().toISOString().slice(0, 7)}-01`, month = monthOf(query.get("month"));
@@ -281,7 +313,8 @@ export function createAdminServer(options: AdminServerOptions): Server {
       // So does the Fly estimate, from the servers as they are now.
       const [cap, fly, saved] = month === thisMonth
         ? await Promise.all([db.call<Models>("models").then(m => m.cap), hosts(options.fly ?? null), savedKeys(db)]) : [null, null, null];
-      return costsPage(now(), costs, cap, done, fly, saved === null ? [] : vendorStatus(keys, saved), await db.call<CostChecks>("cost_checks", month));
+      return costsPage(now(), costs, cap, done, fly, saved === null ? [] : vendorStatus(keys, saved), await db.call<CostChecks>("cost_checks", month),
+        options.storageLimitMb ?? (options.databaseLimitMb === undefined ? undefined : null));
     }
     if (path === "/prompts") return promptsPage(zone, now(), await db.call<SavedPrompts>("prompts"), done);
     if (path === "/kit") {
@@ -291,7 +324,11 @@ export function createAdminServer(options: AdminServerOptions): Server {
     if (path === "/log") {
       const before = /^\d{1,15}$/.test(query.get("before") ?? "") ? Number(query.get("before")) : null;
       const owner = ROUTES.uuid.test(query.get("owner") ?? "") ? query.get("owner") : null;
-      return logPage(zone, await db.call<LogPage>("log", before, owner), owner);
+      const operator = /^[^\p{C}]{1,63}$/u.test(query.get("operator") ?? "") ? query.get("operator") : null;
+      const action = Object.hasOwn(LOG_ACTIONS, query.get("action") ?? "") ? query.get("action") : null;
+      // One line for every picture somebody passed would bury the rest: left out until asked for.
+      const without = action === null && owner === null ? "PASS_IMAGE" : null;
+      return logPage(zone, await db.call<LogPage>("log", before, owner, operator, action, without), { owner, operator, action });
     }
     throw new NotFound();
   }
@@ -314,12 +351,15 @@ export function createAdminServer(options: AdminServerOptions): Server {
     }
     if ((m = ROUTES.dmReport.exec(path)) && m[2] === "window") {
       // Like reading a chat: nothing changes, so no tick; the database logs the read with its reason.
-      return dmWindowPage(zone, await db.call<DmWindow>("dm_report_window", m[1], reason), reason);
+      return dmWindowPage(zone, await db.call<DmWindow>("dm_report_window", m[1], reason), reason, options.reviewer !== undefined);
     }
     if ((m = ROUTES.deletedCompanion.exec(path)) && m[2] === "read") {
       return deletedCompanionPage(zone, await db.call<DeletedCompanion>("deleted_companion_read", m[1], reason));
     }
-    if (form.confirm !== "yes") throw new AdminRefusal("请勾选“确认”再提交。");
+    const resolving = ROUTES.resolve.exec(path);
+    if (resolving && !Object.hasOwn(RESOLUTIONS, form.resolution ?? "")) throw new AdminRefusal("请选择怎么处理。");
+    // Closing a report without doing anything to anybody needs no tick; everything else that punishes does.
+    if (form.confirm !== "yes" && !(resolving && form.resolution === "NONE")) throw new AdminRefusal("请勾选“确认”再提交。");
     if ((m = ROUTES.chatReport.exec(path) ?? ROUTES.dmReport.exec(path))) {
       if (form.resolution !== "NONE" && form.resolution !== "HANDLED") throw new AdminRefusal("请选择怎么处理。");
       await db.call(path.startsWith("/dm-") ? "dm_report_resolve" : "chat_report_resolve", m[1], form.resolution, reason);
@@ -332,11 +372,20 @@ export function createAdminServer(options: AdminServerOptions): Server {
       const [perAction, perDay, hours] = [n(form.perAction, 100_000_000), n(form.perDay, 100_000_000), n(form.hours, 168)];
       if (perAction === null || perDay === null || hours === null || hours < 1) throw new AdminRefusal("积分填 0 到 1 亿的整数,小时填 1 到 168。");
       await set("SUPPORT_LIMITS", "support", "support_limits_set", perAction, perDay, hours);
-    } else if ((m = ROUTES.resolve.exec(path))) {
-      if (!Object.hasOwn(RESOLUTIONS, form.resolution ?? "")) throw new AdminRefusal("请选择怎么处理。");
-      await db.call("report_resolve", m[1], form.resolution, reason);
+    } else if (resolving) {
+      await db.call("report_resolve", resolving[1], form.resolution, reason);
+    } else if ((m = ROUTES.crisis.exec(path))) {
+      // `seen`: the newest event of this person their card knew of. What came after that stays open.
+      if (Number.isNaN(Date.parse(form.seen ?? ""))) throw new AdminRefusal("表单过期了,请刷新页面再提交。");
+      await db.call("crisis_handle", m[1], form.seen, reason);
+    } else if ((m = ROUTES.profile.exec(path))) {
+      await db.call("profile_clear", m[1], reason);
     } else if ((m = ROUTES.imageSet.exec(path))) {
       await db.call("report_image_set", m[1], Number(m[2]), m[3] === "restore", reason);
+    } else if (path === "/pictures/fine/page") {
+      const names = [...new Set((form.names ?? "").split(/\s+/).filter(Boolean))];
+      if (names.length < 1 || names.length > 24 || names.some(name => !ROUTES.pictureName.test(name))) throw new AdminRefusal("没有选中要处理的图片。");
+      await db.call("pictures_fine", names, reason);
     } else if (path === "/pictures/fine" || path === "/pictures/remove" || path === "/pictures/restore") {
       if (!ROUTES.pictureName.test(form.name ?? "")) throw new AdminRefusal("没有选中要处理的图片。");
       if (path === "/pictures/restore") await db.call("picture_restore", form.name, reason);
@@ -445,10 +494,14 @@ export function createAdminServer(options: AdminServerOptions): Server {
     } else if (path === "/models/credit") {
       if (!ROUTES.uuid.test(form.owner ?? "") || !/^-?[1-9]\d{0,7}$/.test(form.credits ?? "")) throw new AdminRefusal("请填主人编号和不为 0 的整数积分。");
       if (!ROUTES.uuid.test(form.request ?? "")) throw new AdminRefusal("表单过期了,请刷新页面再提交。");
-      await db.call("wallet_adjust", form.owner, Number(form.credits), reason, form.request);
+      const booked = await db.call<{ credits?: number } | null>("wallet_adjust", form.owner, Number(form.credits), reason, form.request);
+      return { back: `/owners/${form.owner}${booked?.credits === undefined ? "" : `?asked=${Number(form.credits)}&did=${booked.credits}`}` };
     } else if (path === "/costs/fixed") {
       const item = (form.item ?? "").trim(), amount = (form.dollars ?? "").trim();
       if (item === "" || !(amount === "删除" || DOLLARS.test(amount))) throw new AdminRefusal("请填项目名称,金额填美元(最多两位小数),或填“删除”。");
+      if (Array.from(item).length > 60 || Array.from(form.note ?? "").length > 200 || (amount !== "删除" && Number(amount) > 1_000_000)) {
+        throw new AdminRefusal("没有保存:项目名称最多 60 个字,备注最多 200 个字,每月金额最多 100 万美元。");
+      }
       await set("FIXED_COST", item, "fixed_cost_set", item, amount === "删除" ? null : Math.round(Number(amount) * 100), form.note ?? "");
     } else if (path === "/costs/prices") {
       if (!/^\d{1,9}$/.test(form.points ?? "") || !PRICE.test(form.speak ?? "") || !PRICE.test(form.hear ?? "")) {
@@ -527,10 +580,10 @@ export function createAdminServer(options: AdminServerOptions): Server {
       if (!ROUTES.uuid.test(form.id ?? "")) throw new AdminRefusal("没有选中要删除的那一个。");
       await set(path === "/kit/template/delete" ? "TEMPLATE" : "SKILL", form.id, path === "/kit/template/delete" ? "template_delete" : "skill_delete", form.id);
     } else if (path === "/models/quota") {
-      if (!/^\d{1,6}$/.test(form.calls ?? "") || !DOLLARS.test((form.dollars ?? "").trim())) throw new AdminRefusal("次数填整数,金额填美元(最多两位小数)。");
+      if (!/^\d{1,6}$/.test(form.calls ?? "") || Number(form.calls) > 100_000 || !DOLLARS.test((form.dollars ?? "").trim())) throw new AdminRefusal("次数填 0 到 100000 的整数,金额填美元(最多两位小数)。");
       await set("CHAT_QUOTA", "daily", "chat_quota_set", Number(form.calls), Math.round(Number(form.dollars!.trim()) * 100));
     } else if (path === "/models/owner-quota") {
-      if (!/^\d{1,7}$/.test(form.calls ?? "") || !DOLLARS.test((form.dollars ?? "").trim())) throw new AdminRefusal("次数填整数,金额填美元(最多两位小数)。");
+      if (!/^\d{1,7}$/.test(form.calls ?? "") || Number(form.calls) > 1_000_000 || !DOLLARS.test((form.dollars ?? "").trim())) throw new AdminRefusal("次数填 0 到 1000000 的整数,金额填美元(最多两位小数)。");
       await set("CHAT_QUOTA", "owner", "owner_quota_set", Number(form.calls), Math.round(Number(form.dollars!.trim()) * 100));
     } else if (path === "/models/away") {
       if (!/^\d{1,4}$/.test(form.days ?? "") || Number(form.days) > 3650) throw new AdminRefusal("天数填 0 到 3650 的整数,0 是不停。");
@@ -554,14 +607,17 @@ export function createAdminServer(options: AdminServerOptions): Server {
     return { db, host };
   }
 
-  /** For the sidebar: reports waiting, feedback threads waiting for an answer, public pictures nobody has looked at. */
-  const pending = async (db: AdminDb): Promise<[number, number, number]> => {
-    // Light counts for the sidebar (migrations 0095 and 0136), not the queues themselves.
-    const [counts, pictures] = await Promise.all([db.call<{ reports: number; feedback: number }>("pending"), db.call<number>("pictures_pending")]);
-    return [counts.reports, counts.feedback, pictures];
+  /**
+   * What waits, for the sidebar and the line about people in danger: light counts (migrations 0136 and 0156), not the
+   * queues themselves. `counts` or `pictures` undefined: it could not be read, and the page says so; it is there all the same.
+   */
+  const pending = async (db: AdminDb, me: Me): Promise<Waiting> => {
+    const [counts, pictures] = await Promise.all([orNot(db.call<NonNullable<Waiting["counts"]>>("pending")), orNot(db.call<number>("pictures_pending"))]);
+    return { counts, pictures, data: me.dataDue ?? 0 };
   };
 
-  const sent = new Map<string, { db: AdminDb; at: number; run: ReturnType<typeof post> }>();
+  /** The last form of each operator, for a double click: `until` when the same one again is the same click. */
+  const last = new Map<AdminDb, { same: string; until: number; run: ReturnType<typeof post> }>();
   async function answer(request: IncomingMessage): Promise<Answer> {
     const url = URL.parse(request.url ?? "/", "http://console");
     if (url === null) return { status: 400, body: "Bad request" };
@@ -587,17 +643,16 @@ export function createAdminServer(options: AdminServerOptions): Server {
       if (method === "GET") {
         if (url.pathname === "/") return { location: "/reports" };
         // Every page shows how many reports, feedback threads and pictures wait (each page reads the open ones by default).
-        // A 主管 also sees on each what was reached today: the platform's cap, an account without money, Owners out of quota.
-        // When that cannot be read the page says so, and is there all the same: the reports must stay within reach.
+        // A 主管 also sees on each what was reached today: the platform's cap, an account without money, Owners out of quota; and that backups stopped.
+        // When that or the counts cannot be read the page says so, and is there all the same: the reports must stay within reach.
         // Before the page's own values are read: a change in between is then taken for one the page has not seen.
         const seen = SETTINGS.test(url.pathname) ? await db.call<string>("settings_seen") : undefined;
-        const [body, waiting, limits] = await Promise.all([get(db, url, me), pending(db), supervisor ? db.call<Limits>("limits").catch((error: unknown) => {
-          (options.onError ?? console.error)(error);
-          return undefined;
-        }) : null]);
+        if (isFile(url.pathname)) return { status: 200, body: await get(db, url, me) };
+        const [body, waiting, limits, backup] = await Promise.all([get(db, url, me), pending(db, me), supervisor ? orNot(db.call<Limits>("limits")) : null,
+          supervisor ? orNot(db.call<BackupState>("backup_state")) : undefined]);
         if (typeof body !== "string") return { status: 200, body };
         const page = seen === undefined ? body : withSeen(body, String(seen));
-        return { status: 200, body: forRole(withPending(limits === null ? page : withAlerts(page, zone, limits, keys), ...waiting, me.dataDue ?? 0), supervisor, data) };
+        return { status: 200, body: forRole(withPending(limits === null ? page : withAlerts(page, zone, limits, keys, backup, now()), now(), waiting), supervisor, data) };
       }
       if (method !== "POST") return { status: 405, body: errorPage("不支持", "不支持这种请求。", back) };
       // A form must come from the console's own pages: any other origin (another site, another port
@@ -608,27 +663,33 @@ export function createAdminServer(options: AdminServerOptions): Server {
       const form = await readForm(request);
       back = backPath(form);
       typed = TYPED.map(name => form[name] ?? "").filter(text => text.trim() !== "");
-      // Sent twice within three seconds (a double click on the button), an announcement, a reply or a message
-      // to an Owner goes out once, and a setting is not refused for its own first change: the second one gets
-      // the first one's answer. For everything else doing it twice changes nothing. Reading a chat or a deleted
-      // persona is done each time: each time is logged, and no page of it is kept here.
-      const reads = ROUTES.chat.test(url.pathname) || /\/(?:window|read)$/.test(url.pathname);
-      const once = !reads && (form.logSeen !== undefined || url.pathname === "/announcements" || ROUTES.ownerMessage.test(url.pathname) || ROUTES.feedback.exec(url.pathname)?.[2] === "reply");
+      // Sent twice in a row (a double click on the button; again while the database is slow to answer), a form is run once: an
+      // announcement or a reply goes out once, and nothing is refused because it was just done. Until three seconds after the first
+      // one is done, the second one gets the same answer; what failed can be tried again at once.
+      // Reading a chat or a deleted persona is done each time: each time is logged, and no page of it is kept here.
+      const once = !(ROUTES.chat.test(url.pathname) || /\/(?:window|read)$/.test(url.pathname));
       // Only a hash is kept: a form can hold the key of a model company.
-      const same = createHash("sha256").update(`${url.pathname}\n${JSON.stringify(form)}`).digest("hex"), at = Date.now();
-      for (const [key, was] of sent) if (at - was.at > 3000) sent.delete(key);
-      const earlier = once ? sent.get(same) : undefined;
-      const run = earlier !== undefined && earlier.db === db ? earlier.run : post(db, url.pathname, form);
-      if (once && run !== earlier?.run) sent.set(same, { db, at, run });
+      const same = createHash("sha256").update(`${url.pathname}\n${JSON.stringify(form)}`).digest("hex");
+      const earlier = once ? last.get(db) : undefined;
+      const run = earlier !== undefined && earlier.same === same && Date.now() <= earlier.until ? earlier.run : post(db, url.pathname, form);
+      if (once && run !== earlier?.run) {
+        const sent = { same, until: Infinity, run };
+        last.set(db, sent);
+        run.then(() => { sent.until = Date.now() + 3000; }, () => { sent.until = 0; });
+      }
       const shown = await run;
       if (shown === null || typeof shown === "object") {
         const to = shown?.back ?? back;
         return { location: `${to}${to.includes("?") ? "&" : "?"}ok=1` };
       }
-      return { status: 200, body: forRole(withPending(shown, ...await pending(db), me.dataDue ?? 0), supervisor, data) };
+      return { status: 200, body: forRole(withPending(shown, now(), await pending(db, me)), supervisor, data) };
     } catch (error) {
       if (error instanceof NotFound) return { status: 404, body: forRole(errorPage("没有这个页面", "没有找到这个页面或对象。", "/reports"), supervisor, data) };
       if (error instanceof AdminRefusal) return { status: 409, body: forRole(errorPage("没有执行", error.message, back, typed), supervisor, data) };
+      if (error instanceof AdminUnavailable) {
+        (options.onError ?? console.error)(error);
+        return { status: 503, body: forRole(errorPage("数据库没有回答", error.message, method === "GET" ? `${url.pathname}${url.search}` : back, typed), supervisor, data) };
+      }
       throw error;
     }
   }
@@ -643,7 +704,8 @@ export function createAdminServer(options: AdminServerOptions): Server {
       } else if (typeof result.body === "string") {
         response.writeHead(result.status, { ...HEADERS, "Content-Type": "text/html; charset=utf-8" }).end(result.body);
       } else {
-        response.writeHead(result.status, { ...HEADERS, "Content-Type": result.body.type,
+        // A picture stays in this browser for the 10 minutes the database opens it for: the next click does not load 24 of them again.
+        response.writeHead(result.status, { ...HEADERS, ...(result.body.inline ? { "Cache-Control": "private, max-age=600" } : {}), "Content-Type": result.body.type,
           "Content-Disposition": result.body.inline ? "inline"
             : `attachment; filename="export.xlsx"; filename*=UTF-8''${encodeURIComponent(result.body.name)}` }).end(result.body.bytes);
       }

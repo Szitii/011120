@@ -9,7 +9,7 @@
  *     objects (a context of their own);
  *   - a replacement is put together piece by piece and counted as it grows, and stops at a limit
  *     (the text before and after a match, $` and $', is not offered: it squares the size);
- *   - a reply that is not chat-sized is left alone.
+ *   - a text longer than any reply is left alone.
  * A rule that runs out of time, fails or adds too much is skipped for that reply, and the reply goes on.
  */
 import vm from "node:vm";
@@ -24,9 +24,9 @@ const FLAGS = /^[gimsu]*$/;
 const REPLY_BUDGET_MS = 50;
 /** No single rule more than this, so one bad rule does not use up the time of the others. */
 const RULE_TIMEOUT_MS = 20;
-/** Rules are for what a Companion says in a chat: a reply of more lines or characters than this is left as it is. */
-const MAX_LINES = 12;
-const MAX_REPLY_CHARS = 6000;
+/** A reply of more lines or characters than this is left as it is: more than one can hold (12 messages of 2000 characters, before its lines are put together). */
+const MAX_LINES = 60;
+const MAX_REPLY_CHARS = 24_000;
 /** What one rule may put into a reply, all its replacements together. */
 const MAX_ADDED_CHARS = 4000;
 

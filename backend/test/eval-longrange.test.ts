@@ -65,7 +65,7 @@ describe("长程：聊了六周以后", () => {
     assert.ok(!walked.memories.some(memory => /做客服/.test(memory.body)), "the old job gave way to the new one");
     assert.ok(walked.memories.some(memory => memory.body === "我答应主人考完试一起看《星际穿越》" && memory.important));
     assert.match(walked.summary!, /^聊到\d+月\d+日。.*聊到11月11日。$/, "written on from look to look");
-    assert.match(walked.probes[0]!.prompt.system, /你们更早聊过的（[^\n]*\n聊到/);
+    assert.match(walked.probes[0]!.prompt.user, /你们更早聊过的（[^\n]*\n聊到/);
     const report = renderWalk(walked);
     assert.match(report, /7 \/ 7 件事还记得/);
     assert.match(report, /\| 第 2 天：跟你说个事，我对花生过敏/);

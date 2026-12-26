@@ -20,7 +20,7 @@
     },
     {
       "id": "deepseek-v4-pro", "name": "DeepSeek V4 Pro", "provider": "deepseek", "model": "deepseek-v4-pro",
-      "tier": "PREMIUM", "inputPerMTok": 1.32, "outputPerMTok": 3.96, "enabled": true,
+      "tier": "PREMIUM", "inputPerMTok": 1.32, "cachedInputPerMTok": 0.044, "outputPerMTok": 3.96, "enabled": true,
       "options": { "thinking": "disabled" },
       "sampling": { "reply": { "temperature": 1.3 } }
     }

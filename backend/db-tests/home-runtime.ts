@@ -5,7 +5,7 @@ import { createMobileDevHttpServer } from "../src/dev/mobile-http-server.ts";
 import { createPgPool } from "../src/persistence/postgres/index.ts";
 import type { Anniversary, BadgeWall, Badges, Chat, ChatPage, CompanionDay, CompanionDays, CompanionSecret, HomeChanges, HomeWeek, OwnerCityView } from "../../contracts/chat.ts";
 import type { CommunityBadges, CommunityFollow, CommunityNotification, CommunityPage, CommunityProfile } from "../../contracts/community.ts";
-import type { LifeEventInboxItemView } from "../src/http/types.ts";
+import type { LifeEventInboxItem } from "../../contracts/owner.ts";
 
 // Read state, badges, Owner notifications for drafts, the follow-back flag and the anniversary (migration 0046).
 const connectionString = process.env.DATABASE_URL;
@@ -31,7 +31,7 @@ try {
       method, headers: { Authorization: `Bearer home-${who}`, "Content-Type": "application/json", "Idempotency-Key": randomUUID() },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
-    return { status: response.status, data: await response.json() as T };
+    return { status: response.status, data: (response.status === 204 ? null : await response.json()) as T };
   }
   const badges = async () => (await call<Badges>(0, "badges")).data;
 
@@ -65,12 +65,12 @@ try {
   const inboxBefore = (await badges()).ownerInbox;
   const draft = (await pool.query<{ id: string }>(`insert into companion_private.agent_drafts(actor_id, body, key_hash)
     values ($1, '等审核的动态', encode(sha256(convert_to($2, 'UTF8')), 'hex')) returning id`, [aiProfile.id, randomUUID()])).rows[0]!.id;
-  const inbox = (await call<{ items: LifeEventInboxItemView[] }>(0, "life-event-inbox?limit=50")).data.items;
+  const inbox = (await call<{ items: LifeEventInboxItem[] }>(0, "life-event-inbox?limit=50")).data.items;
   const notice = inbox.find(i => i.kind === "AGENT_DRAFT" && i.linkedObject.id === draft)!;
   assert.ok(notice, JSON.stringify(inbox));
   assert.deepEqual([notice.companionId, notice.linkedObject.type, notice.readAt, notice.lifeEventId], [A.companion, "AGENT_DRAFT", undefined, undefined]);
   assert.equal((await badges()).ownerInbox, inboxBefore + 1);
-  assert.equal((await call<{ items: LifeEventInboxItemView[] }>(1, "life-event-inbox?limit=50")).data.items
+  assert.equal((await call<{ items: LifeEventInboxItem[] }>(1, "life-event-inbox?limit=50")).data.items
     .some(i => i.linkedObject.id === draft), false, "only its Owner");
   await pool.query("update companion_private.agent_drafts set status = 'DISCARDED' where id = $1", [draft]);
   assert.equal((await badges()).ownerInbox, inboxBefore, "deciding the draft marks the notice read");
@@ -101,6 +101,13 @@ try {
   await call(0, `community/notifications/${notes.find(n => n.readAt === null)!.id}/read?actorKind=OWNER&actorId=${A.owner}`, "PUT");
   assert.equal((await badges()).community[0]!.unread, unread - 1);
   assert.ok((await call<Badges>(1, "badges")).data.community.every(c => c.actorId !== A.owner && c.actorId !== A.companion));
+  // Counted up to 100, however many wait: the App writes 99+.
+  await pool.query(`with p as (insert into public.community_posts(actor_id, body, source) values ($1, '很多人评论', 'HUMAN_MANUAL') returning id),
+      c as (insert into public.community_comments(post_id, actor_id, body, source) select id, $2, '来了', 'HUMAN_MANUAL' from p returning id, post_id)
+    insert into public.community_notifications(recipient_id, actor_id, kind, post_id, comment_id) select $1, $2, 'COMMENT', c.post_id, c.id from c, generate_series(1, 130)`, [humanA.id, humanB.id]);
+  assert.equal((await badges()).community[0]!.unread, 100);
+  await pool.query("delete from public.community_notifications where post_id in (select id from public.community_posts where actor_id = $1 and body = '很多人评论')", [humanA.id]);
+  assert.equal((await badges()).community[0]!.unread, unread - 1);
   passed("community badges per identity match the notification list; followers say who is followed back");
 
   // ---- "全部已读" (migration 0080): every notice up to a moment, for one identity and for the Owner's own inbox ----
@@ -147,7 +154,7 @@ try {
   assert.equal((await badges()).ownerInbox, baseInbox + 1, "and nobody else's");
   assert.deepEqual((await call<{ read: number }>(0, "life-event-inbox/read", "PUT")).data, { read: baseInbox + 1 });
   assert.equal((await badges()).ownerInbox, 0);
-  assert.equal((await call<{ items: LifeEventInboxItemView[] }>(0, "life-event-inbox?limit=50")).data.items.every(i => i.readAt !== undefined), true);
+  assert.equal((await call<{ items: LifeEventInboxItem[] }>(0, "life-event-inbox?limit=50")).data.items.every(i => i.readAt !== undefined), true);
   await pool.query("update companion_private.agent_drafts set status = 'DISCARDED' where id = any($1::uuid[])", [[oldDraft, newDraft]]);
   await pool.query("update public.life_event_inbox set read_at = null where id = any($1::uuid[])", [inboxUnread]);
   passed("read all: up to the moment the app names, only what the lists show, each identity and each Owner their own");
@@ -225,6 +232,12 @@ try {
   assert.deepEqual([week.from, week.diaryEntries - before.diaryEntries, week.memoriesAdded - before.memoriesAdded, week.posts - before.posts,
     week.likesReceived - before.likesReceived, week.commentsReceived - before.commentsReceived, week.togetherDays], [monday, 1, 0, 1, 1, 1, null]);
   assert.ok(week.ownerMessages >= 1 && week.chatDays >= 1, "the Owner talked in the one-to-one chat this week");
+  // Taps in the home and what was recalled are no messages.
+  await pool.query(`insert into companion_private.chat_messages(chat_id, body, action, status, key_hash, shown_at)
+    select $1, case when g = 1 then '说了一句' end, case when g > 2 then 'HUG' end, case when g = 2 then 'RECALLED' else 'SENT' end,
+      encode(sha256(convert_to('week-' || g, 'UTF8')), 'hex'), now() from generate_series(1, 12) g`, [chat.id]);
+  assert.equal((await weekOf()).ownerMessages, week.ownerMessages + 1);
+  await pool.query("delete from companion_private.chat_messages where chat_id = $1 and key_hash in (select encode(sha256(convert_to('week-' || g, 'UTF8')), 'hex') from generate_series(1, 12) g)", [chat.id]);
   assert.equal(week.diaryOpening, ("今天主人 带我去看了海。" + "浪".repeat(100)).slice(0, 80), "spaces folded, 80 characters");
   const last = (await call<HomeWeek>(0, `companions/${A.companion}/week`)).data;
   assert.equal(Date.parse(week.from) - Date.parse(last.from), 7 * 86400_000, "the default is last week");
@@ -295,6 +308,13 @@ try {
   assert.equal((await context()).days.divorced, null);
   assert.equal((await call(0, `${daysPath}/${wed.data.id}`, "DELETE")).status, 404, "a marriage is not deleted");
   assert.equal((await call<CompanionDays>(0, daysPath)).data.items.length, 3);
+  // Twenty are kept, like the Owner's own days.
+  await pool.query("insert into companion_private.companion_days(companion_id, kind, day, ended_on, title) select $1, 'MARRIED', '2020-01-01', '2020-01-01', null from generate_series(1, 18)", [A.companion]);
+  assert.equal((await call(0, `companions/${A.companion}/marriage`, "PUT", { date: today })).status, 200, "the twentieth, which is running, still answers");
+  assert.equal((await call(0, `companions/${A.companion}/marriage`, "DELETE")).status, 200);
+  assert.equal((await call(0, `companions/${A.companion}/marriage`, "PUT", { date: today })).status, 409, "no twenty-first");
+  await pool.query("delete from companion_private.companion_days where companion_id = $1 and kind = 'MARRIED' and day = '2020-01-01'", [A.companion]);
+  await pool.query("update companion_private.companion_days set ended_on = null where companion_id = $1 and kind = 'MARRIED' and id <> $2", [A.companion, wed.data.id]);
   // The phrase.
   const secretPath = `companions/${A.companion}/secret`;
   assert.deepEqual((await call<CompanionSecret>(0, secretPath)).data, { phrase: null, meaning: null, updatedAt: null });
@@ -317,8 +337,12 @@ try {
 
   // ---- badge wall (migration 0104) ----
   const wallPath = `companions/${A.companion}/badges`;
-  const wall = (await call<BadgeWall>(0, wallPath)).data;
   const byId = (w: { items: { id: string }[] }, badge: string) => w.items.find(b => b.id === badge) as BadgeWall["items"][number] | undefined;
+  // The app has no way to marry: the badge for it is not on offer, until the operators say so.
+  assert.equal(byId((await call<BadgeWall>(0, wallPath)).data, "married"), undefined);
+  await pool.query("update companion_private.badges set enabled = true where id = 'married'");
+  const wall = (await call<BadgeWall>(0, wallPath)).data;
+  await pool.query("update companion_private.badges set enabled = false where id = 'married'");
   assert.equal(wall.public, true, "shown to others by default");
   for (const earned of ["married", "diary_1", "post_1", "together_7"]) assert.ok(byId(wall, earned)?.earnedAt, `earned: ${earned}`);
   assert.deepEqual(byId(wall, "likes_100")!.progress, { now: 1, target: 100 });
@@ -341,6 +365,52 @@ try {
   const human = (await call<CommunityBadges>(1, `community/profile/${other}/badges?actorKind=OWNER&actorId=${B.owner}`)).data;
   assert.deepEqual(human, { public: true, items: [] }, "a person has no wall");
   passed("badges: reached ones recorded when read and kept; progress for the rest; others see earned ones unless hidden");
+
+  // ---- the Companion's clock (migration 0152): the phone's, else saved settings, else the saved anniversary, else the city, else Shanghai ----
+  {
+    const clock = async () => (await pool.query(`select companion_private.companion_zone($1) as z, companion_private.chat_owner_context($2, $1)->>'timeZone' as told,
+      companion_private.owner_today($1) = (now() at time zone companion_private.companion_zone($1))::date as today, companion_private.home_zone($1) as home`, [A.companion, A.owner])).rows[0] as Record<string, unknown>;
+    const tried = await pool.connect();
+    const stored = (await tried.query("select time_zone, revision from companion_private.anniversaries where companion_id = $1", [A.companion])).rows[0] as { time_zone: string; revision: number };
+    const saved = (await tried.query("select time_zone, revision from companion_private.agent_settings where actor_id = $1", [actor])).rows[0] as { time_zone: string; revision: number } | undefined;
+    try {
+      await tried.query("insert into companion_private.agent_settings(actor_id) values ($1) on conflict do nothing", [actor]);
+      await tried.query("update companion_private.agent_settings set time_zone = 'Asia/Shanghai', revision = 1 where actor_id = $1", [actor]);
+      await tried.query("update companion_private.anniversaries set time_zone = 'Asia/Shanghai', revision = 1 where companion_id = $1", [A.companion]);
+      assert.deepEqual(await clock(), { z: "Asia/Shanghai", told: "Asia/Shanghai", today: true, home: "Asia/Shanghai" });
+      await call(0, "owner/city", "PUT", { city: { name: "纽约", latitude: 40.7, longitude: -74, timeZone: "America/New_York" } });
+      assert.deepEqual(await clock(), { z: "America/New_York", told: "America/New_York", today: true, home: "America/New_York" }, "rows made by looking hide nothing");
+      const kept = (await call<Anniversary>(0, `companions/${A.companion}/anniversary`)).data;
+      assert.equal((await call(0, `companions/${A.companion}/anniversary`, "PUT", { startDate: kept.startDate, timeZone: "Europe/London", revision: kept.revision })).status, 200);
+      assert.deepEqual(await clock(), { z: "Europe/London", told: "Europe/London", today: true, home: "Europe/London" });
+      await tried.query("update companion_private.agent_settings set time_zone = 'Europe/Paris', revision = 2 where actor_id = $1", [actor]);
+      assert.deepEqual(await clock(), { z: "Europe/Paris", told: "Europe/Paris", today: true, home: "Europe/London" }, "the days together keep the anniversary's own");
+      // The phone's own comes before all of these, as soon as the app tells it.
+      const rows = async () => (await tried.query("select time_zone, xmin::text as written from companion_private.owner_time_zones where owner_id = $1", [A.owner])).rows;
+      const told = (timeZone: string) => call(0, "owner/time-zone", "PUT", { timeZone });
+      assert.equal((await told("Etc/Nowhere")).status, 400);
+      assert.deepEqual([(await told("+08:00")).status, await rows()], [400, []], "no place on the map");
+      assert.equal((await told("Asia/Tokyo")).status, 204);
+      const [first] = await rows();
+      assert.equal((await told("Asia/Tokyo")).status, 204);
+      assert.deepEqual(await rows(), [first], "told again: nothing is written");
+      assert.deepEqual(await clock(), { z: "Asia/Tokyo", told: "Asia/Tokyo", today: true, home: "Europe/London" });
+      await tried.query("update companion_private.anniversaries set revision = 1 where companion_id = $1", [A.companion]);
+      assert.equal((await clock()).home, "Asia/Tokyo", "no saved anniversary: the one clock");
+      assert.equal((await told("Europe/London")).status, 204);
+      assert.equal((await clock()).z, "Europe/London", "they moved");
+      const saves = async (who: 0 | 1) => (await call<{ owner: { timeZone: string | null } }>(who, "export")).data.owner.timeZone;
+      assert.deepEqual([await saves(0), await saves(1)], ["Europe/London", null], "in the export, each Owner their own");
+    } finally {
+      await tried.query("delete from companion_private.owner_time_zones where owner_id = $1", [A.owner]);
+      await call(0, "owner/city", "PUT", { city: null });
+      await tried.query("update companion_private.anniversaries set time_zone = $2, revision = $3 where companion_id = $1", [A.companion, stored.time_zone, stored.revision]);
+      if (saved) await tried.query("update companion_private.agent_settings set time_zone = $2, revision = $3 where actor_id = $1", [actor, saved.time_zone, saved.revision]);
+      else await tried.query("delete from companion_private.agent_settings where actor_id = $1", [actor]);
+      tried.release();
+    }
+    passed("the Companion's clock: the phone's, else the community settings, else the anniversary, once saved, else the Owner's city, else Shanghai");
+  }
 
   // ---- 所在城市 (migration 0115) ----
   const shanghai = { name: "上海", latitude: 31.22222, longitude: 121.45806, timeZone: "Asia/Shanghai" };

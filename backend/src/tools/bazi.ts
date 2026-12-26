@@ -70,6 +70,20 @@ const two = (n: number): string => String(n).padStart(2, "0");
 /** "1998-03-06 02:57" */
 const minuteOf = (solar: Solar): string => solar.toYmdHms().slice(0, 16);
 
+const SHANGHAI = new Intl.DateTimeFormat("en-US", { timeZone: "Asia/Shanghai", timeZoneName: "longOffset" });
+/**
+ * In the summers of 1986 to 1991 the clocks in China were an hour ahead, and a birth certificate says what the clock
+ * said. Nobody knows which of the two times was given, so the chart stays as asked for and this line says what it
+ * would be by the other. None on any other day.
+ */
+function summerTime(clock: Solar, fourPillars: string): string[] {
+  const moment = new Date(Date.UTC(clock.getYear(), clock.getMonth() - 1, clock.getDay(), clock.getHour() - 9, clock.getMinute()));
+  if (clock.getYear() < 1986 || clock.getYear() > 1991 || !SHANGHAI.format(moment).endsWith("GMT+09:00")) return [];
+  const standard = clock.nextHour(-1), chart = standard.getLunar().getEightChar().toString();
+  return [`夏令时：1986 到 1991 年的夏天全国的钟拨快了一小时，这一天在内。所给的如果是当时钟表上（出生证上）的时间，标准时间就是 ${minuteOf(standard)}，`
+    + (chart === fourPillars ? "四柱不变。" : `四柱是 ${chart}。先问清楚所给的是哪一种，再讲解。`)];
+}
+
 /**
  * The chart of the birth moment in `input` (the arguments of bazi_chart, parsed), as the model
  * reads it; or one sentence saying what is wrong with the arguments. `now` picks the current 流年.
@@ -126,6 +140,7 @@ export function baziChart(input: unknown, now: Date): string {
         : age < first.getStartAge() ? "，还没起运" : ""}`),
     ...(known ? [] : [`出生时间不详：时柱没有排；其余按当天中午 12 点算，起运时间可能差一两个月。${sameDay === undefined ? ""
       : `注意这一天 ${minuteOf(sameDay.getSolar()).slice(11)} 交${sameDay.getName()}：在那之前出生是${side(0, 0)}，之后是${side(23, 59)}，要问清大概的出生时间才能定。`}`]),
+    ...(known ? summerTime(solar, pillars.map(pillar => pillar[1]).join(" ")) : []),
     "说明：按所给的时间（当作北京时间）排，没有做真太阳时校正；年柱以立春、月柱以节的交接时刻为界；23 点以后出生按晚子时算：日柱还是当天的，时柱用次日的子时。",
   ].join("\n");
 }

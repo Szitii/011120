@@ -3,6 +3,7 @@
  * Two ways in: the official Claude SDK, and the OpenAI-style /chat/completions format that most
  * other providers (OpenAI, DeepSeek, Qwen, Kimi, GLM, OpenRouter) accept.
  */
+import { setTimeout as delay } from "node:timers/promises";
 import Anthropic from "@anthropic-ai/sdk";
 import type { CallPurpose, CatalogModel, ChatCatalog, Sampling } from "./models.ts";
 import type { Picture } from "./port.ts";
@@ -51,6 +52,8 @@ export interface ModelResult {
   readonly outputTokens: number;
   /** The provider declined for safety reasons. */
   readonly refused: boolean;
+  /** It declined the request itself for the words in it (ProviderError.refused): the same words will be declined again. */
+  readonly unread?: true;
   /** The reply hit the token limit and is probably cut off mid-sentence. */
   readonly cutOff: boolean;
   /**
@@ -64,15 +67,35 @@ export interface ModelResult {
   readonly toolCalls?: readonly ToolCall[];
 }
 
-/** A provider answered a call with an HTTP error. */
+/**
+ * A provider answered a call with an HTTP error. `refused`: it would not take the text for what it says
+ * (DeepSeek: 400 "Content Exists Risk"), which is no fault of the request. `retryAfterMs`: how long it
+ * asked to be left alone.
+ */
 export class ProviderError extends Error {
   readonly status: number;
-  constructor(provider: string, status: number) {
+  readonly refused: boolean;
+  readonly retryAfterMs: number | undefined;
+  constructor(provider: string, status: number, { refused = false, retryAfterMs }: { refused?: boolean; retryAfterMs?: number | undefined } = {}) {
     super(`${provider} answered HTTP ${status}`);
     this.name = "ProviderError";
     this.status = status;
+    this.refused = refused;
+    this.retryAfterMs = retryAfterMs;
   }
 }
+
+/** An answer that ended at the token limit: half a text is not shown. */
+export class CutOffError extends Error {
+  constructor() {
+    super("the text was cut off");
+    this.name = "CutOffError";
+  }
+}
+
+/** How the companies say in a 400 that it is what was said they will not take: DeepSeek, Qwen, Kimi, Doubao, GLM. */
+const CONTENT_REFUSED = /content exists risk|data.?inspection|content.?filter|considered high risk|sensitive.?content|敏感/i;
+export const refusesContent = (status: number, answer: string): boolean => status === 400 && CONTENT_REFUSED.test(answer);
 
 export type CallModel = (model: CatalogModel, request: ModelRequest) => Promise<ModelResult>;
 
@@ -153,14 +176,25 @@ async function callOpenAiCompatible(fetcher: typeof fetch, baseUrl: string, apiK
     }),
     signal: request.signal,
   });
+  const failed = async (response: Response): Promise<ProviderError> => {
+    const seconds = Number(response.headers.get("retry-after") ?? Number.NaN);
+    // The start of the answer is read for its kind only: it may repeat what was said, and is never logged.
+    const refused = refusesContent(response.status, (await response.text().catch(() => "")).slice(0, 500));
+    return new ProviderError(model.provider, response.status, { refused, ...(seconds >= 0 ? { retryAfterMs: seconds * 1_000 } : {}) });
+  };
   let response = await post(web);
-  // The provider would not take the tool (it changed, or this model lost it): the Owner still gets an
-  // answer, made without the web, and the result says so.
-  const refused = web && response.status === 400;
-  if (refused) response = await post(false);
-  if (!response.ok) throw new ProviderError(model.provider, response.status);
+  let untold = false;
+  if (web && response.status === 400) {
+    const error = await failed(response);
+    if (error.refused) throw error;
+    // The provider would not take the tool (it changed, or this model lost it): the Owner still gets an
+    // answer, made without the web, and the result says so.
+    untold = true;
+    response = await post(false);
+  }
+  if (!response.ok) throw await failed(response);
   const result = readCompletion(await response.json());
-  return web ? { ...result, web: refused ? "REFUSED" : result.web ?? 0 } : result;
+  return web ? { ...result, web: untold ? "REFUSED" : result.web ?? 0 } : result;
 }
 
 /** An OpenAI-style /chat/completions answer (also what Owners' own providers and agents return). */
@@ -173,7 +207,7 @@ export function readCompletion(answer: unknown): ModelResult {
   const choice = Array.isArray(body.choices) ? body.choices[0] : undefined;
   const searched = body.usage?.server_tool_use;
   // DeepSeek's name for it, and OpenAI's.
-  const cachedTokens = count(body.usage?.prompt_cache_hit_tokens ?? body.usage?.prompt_tokens_details?.cached_tokens);
+  const cached = body.usage?.prompt_cache_hit_tokens ?? body.usage?.prompt_tokens_details?.cached_tokens;
   // Function calls, in the order asked for; one without an id, a name or arguments as text is not a call.
   const calls = (Array.isArray(choice?.message?.tool_calls) ? choice.message.tool_calls : []).flatMap((call: unknown): ToolCall[] => {
     const { id, function: asked } = (call ?? {}) as { id?: unknown; function?: { name?: unknown; arguments?: unknown } };
@@ -189,7 +223,8 @@ export function readCompletion(answer: unknown): ModelResult {
     // DeepSeek reports the searches it ran for the answer; other providers say nothing here.
     ...(searched && typeof searched === "object" ? { web: count(searched.tool_search) } : {}),
     ...(calls.length > 0 ? { toolCalls: calls } : {}),
-    ...(cachedTokens > 0 ? { cachedTokens } : {}),
+    // Nothing read from the cache is an answer too (0); one that says nothing leaves it out.
+    ...(typeof cached === "number" ? { cachedTokens: count(cached) } : {}),
   };
 }
 
@@ -208,6 +243,23 @@ const keyTurnedAway = (status: number | undefined): boolean => status === 401 ||
 const worthAnotherKey = (status: number | undefined): boolean => status === undefined || keyTurnedAway(status) || status === 429 || status >= 500;
 /** How long a key that was turned away is tried last instead of first. */
 const BENCH_MS = 5 * 60_000;
+/** The connection was never made, so nothing was asked and nothing is billed. One that broke later may have been. */
+const NEVER_ASKED = new Set(["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "UND_ERR_CONNECT_TIMEOUT"]);
+/** The code Node gives a call that got no answer (fetch hides it in the cause); undefined for any other error. */
+export const networkCode = (error: unknown): string | undefined => {
+  const code = ((error as { cause?: { code?: unknown } } | null)?.cause?.code ?? (error as { code?: unknown } | null)?.code);
+  return typeof code === "string" && /^[A-Z][A-Z0-9_]{2,40}$/.test(code) ? code : undefined;
+};
+const MOMENT_MS = 800;
+/** A provider that asks to be left alone for longer than this is not asked again within the call. */
+const LONGEST_WAIT_MS = 5_000;
+/** How long to wait before the same call is made once more, or undefined when that would not help. */
+const againIn = (error: unknown): number | undefined => {
+  const status = statusOf(error);
+  if (status === undefined ? !NEVER_ASKED.has(networkCode(error) ?? "") : status !== 429 && status < 500) return undefined;
+  const asked = error instanceof ProviderError ? error.retryAfterMs ?? MOMENT_MS : MOMENT_MS;
+  return asked > LONGEST_WAIT_MS ? undefined : Math.max(asked, MOMENT_MS);
+};
 
 /**
  * One caller for the whole catalog. Claude clients are made once per key.
@@ -215,15 +267,20 @@ const BENCH_MS = 5 * 60_000;
  * A provider with a backup key: a call the first key cannot make is made again with the backup,
  * and the result says so (`backupKey`). A key the provider turned away is tried last for the next
  * five minutes, so replies do not each wait for the same refusal first.
+ *
+ * With no other key left, a provider that is busy (429), failed (5xx) or could not be reached is asked
+ * once more after a moment: one hiccup must not cost the Owner the reply. (The Claude SDK does that itself.)
  */
 export function createModelCaller(catalog: ChatCatalog, deps: {
   readonly fetch?: typeof fetch;
   readonly claude?: (apiKey: string) => ClaudeClient;
   readonly now?: () => number;
+  readonly wait?: (ms: number, signal: AbortSignal) => Promise<unknown>;
 } = {}): CallModel {
   const fetcher = deps.fetch ?? fetch;
   const makeClaude = deps.claude ?? ((apiKey: string) => new Anthropic({ apiKey, maxRetries: 1 }));
   const now = deps.now ?? Date.now;
+  const wait = deps.wait ?? ((ms: number, signal: AbortSignal) => delay(ms, undefined, { signal }));
   const clients = new Map<string, ClaudeClient>();
   const benched = new Map<string, number>();
   const callWith = (apiKey: string, model: CatalogModel, request: ModelRequest): Promise<ModelResult> => {
@@ -253,7 +310,11 @@ export function createModelCaller(catalog: ChatCatalog, deps: {
       }
     }
     const last = order.at(-1)!;
-    const result = await callWith(last, model, request);
+    const result = await callWith(last, model, request).catch(async (error: unknown) => {
+      const ms = catalog.provider(model).kind === "openai-compatible" && !request.signal.aborted ? againIn(error) : undefined;
+      if (ms === undefined || !await wait(ms, request.signal).then(() => true, () => false)) throw error;
+      return callWith(last, model, request);
+    });
     return last === keys[0] ? result : { ...result, backupKey: true };
   };
 }

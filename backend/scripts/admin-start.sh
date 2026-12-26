@@ -6,7 +6,10 @@ set -eu
 : "${ADMIN_HOSTNAME:=companion-admin}"
 export ADMIN_HOSTNAME
 
-tailscaled --tun=userspace-networking --statedir=/var/lib/tailscale &
+# Without tailscaled nobody can reach the console, and Fly sees only the main process (Node, below): when tailscaled
+# ends, that one is ended too, and Fly starts the machine again. With -9, because Node calls a SIGTERM a normal end.
+main=$$
+(tailscaled --tun=userspace-networking --statedir=/var/lib/tailscale || true; echo "tailscaled ended" >&2; kill -9 "$main") &
 i=0
 # ADMIN_TS_TAG (e.g. tag:admin-console) only if the tailnet defines that tag; otherwise the machine is the
 # owner's device, and its key expiry must be turned off once in the Tailscale admin (Machines).

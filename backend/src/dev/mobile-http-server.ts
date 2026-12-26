@@ -8,6 +8,7 @@ import {
 } from "../http/types.ts";
 import { AgentKeyResolver } from "../agent/heartbeat.ts";
 import { createMobileHttpServer } from "../http/mobile-server.ts";
+import { stopperOf } from "../http/shutdown.ts";
 import { BackgroundScheduler } from "../chat/background-scheduler.ts";
 import { PostgresChatAdapter } from "../chat/postgres.ts";
 import { chatFromEnvironment } from "../chat/setup.ts";
@@ -83,6 +84,7 @@ const main = async (): Promise<void> => {
     ownerId: process.env.MOBILE_DEV_OWNER_ID ?? "00000000-0000-0000-0000-0000000001a1",
     chat,
   });
+  const stopServer = stopperOf(server);
   // Reminders, Companions that write first and the first word of a new one, checked every 20 seconds so
   // the app can be built against them: a message that says 提醒 sets a reminder for one to two minutes later (the fake replies).
   const reach = (due: "chat_reminder_due" | "chat_reach_due" | "chat_first_word_due", what: string) => new BackgroundScheduler({
@@ -93,8 +95,11 @@ const main = async (): Promise<void> => {
   }).start(20_000);
   const stops = [reach("chat_reminder_due", "reminder"), reach("chat_reach_due", "message of its own"), reach("chat_first_word_due", "first word")];
 
-  // Close the pool only after the last request has finished.
-  const shutdown = (): void => { stops.forEach(stop => stop()); server.close(() => { void pool.end(); }); };
+  // Close the pool only after the last request, the replies and the timers' rounds have finished.
+  const shutdown = (): void => {
+    const rounds = stops.map(stop => stop());
+    void stopServer(() => Promise.all([chat.replies.idle(), ...rounds])).then(() => pool.end()).catch(() => undefined);
+  };
   process.once("SIGINT", shutdown);
   process.once("SIGTERM", shutdown);
 

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -56,7 +56,6 @@ it("asks /healthz until it is well, and gives up after a few misses", { skip }, 
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
   const run = async () => {
     asked = 0;
-    const { spawn } = await import("node:child_process");
     const child = spawn("bash", ["scripts/ci/uptime.sh", `http://127.0.0.1:${(server.address() as AddressInfo).port}/healthz`], { env: { PATH: process.env.PATH!, WAIT: "0" } });
     let said = "";
     child.stdout.on("data", data => { said += data; }); child.stderr.on("data", data => { said += data; });
@@ -71,6 +70,9 @@ it("asks /healthz until it is well, and gives up after a few misses", { skip }, 
     assert.deepEqual([(await run()).code, asked], [0, 3], "a short trouble (a deploy, a hiccup) is no news");
     const down = await run();
     assert.deepEqual([down.code, down.asked], [1, 5]); assert.match(down.said, /没有好好回答/);
+    // Up, but of no use to anybody.
+    answers.push([200, well.replace('"UP"', '"READ_ONLY"')], [200, well.replace("}", ',"signIn":"DOWN"}')], [200, well.replace("}", ',"signIn":"UP","model":"DOWN"}')], [200, well.replace("}", ',"signIn":"UP","model":"UP"}')]);
+    assert.deepEqual([(await run()).code, asked], [0, 4]);
   } finally {
     server.close();
   }
@@ -137,4 +139,39 @@ it("deploys after the migrations and never without them, tags the version, and s
   const done = deploy("0");
   assert.deepEqual([done.status, done.did, git("ls-remote", "--tags", "origin").includes("refs/tags/v9.9.9")], [0, ["migration", "fly deploy --ha=false -a companion-social-api"], true], done.said);
   assert.ok(done.said.endsWith(`：cd ${repo} && fly deploy -c fly.admin.toml --ha=false\n`), done.said);
+  // GitHub did not take the tag (it was away for a moment): said, and made good by the next run.
+  const there = () => git("ls-remote", "--tags", "origin").includes("refs/tags/v9.9.9");
+  execFileSync("git", ["update-ref", "-d", "refs/tags/v9.9.9"], { cwd: origin });
+  writeFileSync(path.join(origin, "hooks/pre-receive"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+  const untagged = deploy("0");
+  assert.deepEqual([untagged.status, there()], [1, false], untagged.said);
+  assert.match(untagged.said, /部署完成。[^]*fly\.admin\.toml[^]*新版本已经在线上了，但标签 v9\.9\.9 没有推到 GitHub/);
+  rmSync(path.join(origin, "hooks/pre-receive"));
+  for (const run of ["the tag that was left behind", "a tag that is there already"]) assert.deepEqual([deploy("0").status, there()], [0, true], run);
+});
+
+it("ends the console's machine when tailscaled ends, so that Fly starts it again", { skip }, async () => {
+  const bin = path.join(box, "admin-bin"), gone = path.join(box, "tailscaled-gone");
+  mkdirSync(bin);
+  const stub = (name: string, script: string) => writeFileSync(path.join(bin, name), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+  stub("tailscaled", `while [ ! -e '${gone}' ]; do sleep 0.05; done; exit 1`);
+  stub("tailscale", "exit 0");
+  stub("setpriv", "echo console; exec sleep 60");
+  const main = spawn("sh", ["backend/scripts/admin-start.sh"], { env: { PATH: `${bin}:${process.env.PATH}` } });
+  const ended = new Promise<unknown[]>(resolve => main.once("exit", (...how) => resolve(how)));
+  try {
+    await new Promise<void>(resolve => main.stdout.on("data", data => { if (String(data).includes("console")) resolve(); }));
+    assert.equal(await Promise.race([ended, new Promise(resolve => setTimeout(resolve, 300, "running"))]), "running");
+    writeFileSync(gone, "");
+    assert.deepEqual(await ended, [null, "SIGKILL"], "no normal end: Fly does not start the machine again after one");
+  } finally {
+    if (!existsSync(gone)) writeFileSync(gone, "");
+    main.kill("SIGKILL");
+  }
+});
+
+it("builds every server image from exact versions, the same Node in all three", () => {
+  const from = ["Dockerfile", "Dockerfile.admin", "Dockerfile.web"].flatMap(file => [...readFileSync(file, "utf8").matchAll(/^FROM (\S+)/gm)].map(m => m[1]!));
+  assert.deepEqual(from.filter(image => !/:v?\d+\.\d+\.\d+(-|$)/.test(image)), []);
+  assert.equal(new Set(from.filter(image => image.startsWith("node:"))).size, 1, "raised in all of them at once");
 });

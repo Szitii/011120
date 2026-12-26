@@ -121,13 +121,45 @@ try {
   const asked = await call<DmSendResult>(1, "dms", "POST", { recipientId: mia.actor, body: "你好" });
   assert.equal(asked.data.conversation.state, "REQUEST");
   assert.equal((await requests(2)).length, 1);
+  // She has asked an adult herself, before.
+  const hers = await call<DmSendResult>(2, "dms", "POST", { recipientId: kai.actor, body: "你好" });
+  assert.equal(hers.data.conversation.state, "REQUEST");
+  await pool.query("insert into companion_private.push_devices(owner_id, installation_id, platform, token) values ($1, 'dm2-mia-phone', 'ios', 'ExponentPushToken[dm2-mia]')", [mia.owner]);
+  await setFeature("PUSH", true);
   assert.deepEqual((await call<OwnerBirthDate>(2, "owner/birth-date", "PUT", { birthDate: almost18 })).data, { birthDate: almost18, minor: true }, "18 tomorrow");
   assert.deepEqual([(await requests(2)).length, (await call<Badges>(2, "badges")).data.dmRequests], [0, 0], "the request leaves her list and badge");
   for (const [who, path, body] of [[2, `dms/${asked.data.conversation.id}/accept`, undefined], [2, `dms/${asked.data.conversation.id}/messages`, { body: "你好呀" }],
-    [2, "dms", { recipientId: ann.actor, body: "hi" }], [0, "dms", { recipientId: mia.actor, body: "hi" }]] as const) {
+    [2, "dms", { recipientId: ann.actor, body: "hi" }]] as const) {
     const r = await call(who, path, "POST", body);
-    assert.deepEqual([r.status, r.data.code], [403, "DM_MINOR_PROTECTED"], `${who} ${path}`);
+    assert.deepEqual([r.status, r.data.code], [403, "DM_MINOR_PROTECTED"], `${who} ${path}: she is told why`);
   }
+  // An adult is answered as when they write to another adult, whichever of the two it is, also when the day's new conversations are used up.
+  const shape = (r: Awaited<ReturnType<typeof call<DmSendResult>>>) => [r.status, r.data.code, r.data.conversation && { ...r.data.conversation, id: "", other: "", createdAt: "", updatedAt: "", lastMessage: "" }];
+  const writes = async (to: string) => [shape(await call<DmSendResult>(0, "dms", "POST", { recipientId: to, body: "hi" })), shape(await call<DmSendResult>(0, "dms", "POST", { recipientId: to, body: "hi 2" }))];
+  const adults = await Promise.all(["Uma", "Vic", "Lee"].map(async name => {
+    const subject = randomUUID(), owner = randomUUID();
+    await pool.query("insert into auth.users(id, email) values ($1, $2)", [subject, `dm2-${subject}@example.test`]);
+    await pool.query("insert into public.owners(id, auth_user_id, display_name) values ($1, $2, $3)", [owner, subject, name]);
+    return { subject, actor: (await pool.query<{ id: string }>("insert into public.community_actors(owner_id, kind, human_display_name) values ($1, 'HUMAN', $2) returning id", [owner, name])).rows[0]!.id };
+  }));
+  const [uma, vic, lee] = adults as [typeof adults[0], typeof adults[0], typeof adults[0]];
+  const [toMinor, toAdult] = [await writes(mia.actor), await writes(uma.actor)];
+  assert.deepEqual([toMinor[0]![0], toMinor[1]![1]], [201, "DM_REQUEST_PENDING"]);
+  assert.deepEqual(toMinor, toAdult);
+  await pool.query(`with u as (insert into auth.users(id, email) select gen_random_uuid(), 'dm2-many-' || g || '@example.test' from generate_series(1, 20) g returning id),
+      o as (insert into public.owners(auth_user_id, display_name) select id, 'Many' from u returning id),
+      a as (insert into public.community_actors(owner_id, kind, human_display_name) select id, 'HUMAN', 'Many' from o returning id)
+    insert into companion_private.dm_conversations(actor_low, actor_high, started_by, state) select least(a.id, $1), greatest(a.id, $1), $1, 'REQUEST' from a`, [lee.actor]);
+  for (const to of [mia.actor, vic.actor]) await assert.rejects(new PgOwnerExecutor(pool, lee.subject).query("select public.dm_start($1, 'hi', null, repeat('a', 64))", [to]),
+    (error: Error) => error.message === "dm new conversation limit reached");
+  assert.deepEqual([(await requests(2)).length, (await call<Badges>(2, "badges")).data.dmRequests], [0, 0], "she is not shown it");
+  assert.equal((await pool.query("select count(*)::int as n from companion_private.push_outbox where owner_id = $1", [mia.owner])).rows[0].n, 0, "and her phone is not told");
+  // What she had sent is not to be answered any more either: the adult hears only that it cannot be done.
+  for (const [path, body] of [[`dms/${hers.data.conversation.id}/accept`, undefined], [`dms/${hers.data.conversation.id}/messages`, { body: "你好" }], ["dms", { recipientId: mia.actor, body: "你好" }]] as const) {
+    const r = await call(3, path, "POST", body);
+    assert.deepEqual([r.status, r.data.code], [403, "DM_UNAVAILABLE"], path);
+  }
+  await setFeature("PUSH", false);
   const asSender = (await call<{ conversation: DmConversation }>(1, `dms/${asked.data.conversation.id}/messages`)).data.conversation;
   assert.equal(asSender.canSend, false);
   assert.equal((await call(2, `dms/${asked.data.conversation.id}/decline`, "POST")).status, 200, "declining stays");
@@ -139,14 +171,14 @@ try {
   await unfollow(mia.actor, ben.actor);
   for (const who of [1, 2] as const) {
     const r = await call(who, `dms/${asked.data.conversation.id}/messages`, "POST", { body: "还在吗" });
-    assert.deepEqual([r.status, r.data.code], [403, "DM_MINOR_PROTECTED"], `as ${who}`);
+    assert.deepEqual([r.status, r.data.code], [403, who === 2 ? "DM_MINOR_PROTECTED" : "DM_UNAVAILABLE"], `as ${who}`);
     assert.equal((await call<{ conversation: DmConversation }>(who, `dms/${asked.data.conversation.id}/messages`)).data.conversation.canSend, false);
   }
   // Without the rule (her birth date corrected), the open conversation goes on as in 0120.
   await boss.query("select companion_admin.owner_birth_date_set($1, '2000-01-01', '核对证件')", [mia.owner]);
   assert.equal((await call(1, `dms/${asked.data.conversation.id}/messages`, "POST", { body: "还在吗" })).status, 201);
   await boss.query("select companion_admin.owner_birth_date_set($1, $2, '改回')", [mia.owner, almost18]);
-  passed("a minor writes only with mutual follows: no request either way, a waiting one cannot be accepted or answered, a follow gone stops both");
+  passed("a minor writes only with mutual follows; only the minor is told why, an adult is answered as with anybody, and she is shown nothing");
 
   // ---- the export and account close ----
   const exported = (await call<{ birthDate: string | null }>(2, "export")).data;

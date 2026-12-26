@@ -11,14 +11,18 @@
 import type { CatalogModel, ChatCatalog } from "./models.ts";
 import { PRICING_VERSION } from "./models.ts";
 import type { Booking, ChatClaim, ChatPort, DiaryJob, LifeJob, MemoryJob, Picture, PostJob, Remembered, ReservationDecision, SkillNote, WorldNote } from "./port.ts";
-import { decisionPrompt, diaryPrompt, lifePrompt, memoryPrompt, parseDecision, parseFollowUps, parseLife, parseMemories, parsePost, parseReply, parseSeen, parseSummary, postPrompt, promptContextCounts, replyPrompt, seePrompt,
-  wantsLong, withPictures } from "./prompt.ts";
+import { decisionPrompt, diaryPrompt, lifePrompt, memoryPrompt, parseDecision, parseFollowUps, parseLife, parseMemories, parsePost, parseReply, parseSeen, parseSeenAll, parseSummary, postPrompt, promptContextCounts, replyPrompt, seePrompt,
+  lately, onlyWith, wantsLong, withPictures } from "./prompt.ts";
+import { turnCrisis } from "./crisis.ts";
 import { knowledgeActivity, memoryActivity, searchActivity, skillActivity } from "./activities.ts";
 import { usablePromptTexts, type PromptTexts } from "./prompt-texts.ts";
-import { ProviderError, statusOf, type CallModel, type ModelRequest, type ModelResult, type ToolRound } from "./providers.ts";
+import { StaleTurn } from "./fault.ts";
+import { patiently } from "./patience.ts";
+import { persistenceError } from "../persistence/postgres/types.ts";
+import { CutOffError, ProviderError, statusOf, type CallModel, type ModelRequest, type ModelResult, type ToolRound } from "./providers.ts";
 import type { Toolbox } from "../tools/box.ts";
 import { builtinTools, joinTools } from "../tools/builtin.ts";
-import type { Answer, ChatModel, DiaryAnswer, LifeAnswer, MemoryAnswer, PostAnswer, SeeAnswer, SeeJob } from "./replies.ts";
+import type { Answer, BackgroundContext, ChatModel, DiaryAnswer, LifeAnswer, MemoryAnswer, PostAnswer, SeeAllAnswer, SeeAnswer, SeeJob } from "./replies.ts";
 
 /**
  * What one call books at most, as the ledger allows it for its reason (compute_reason_policies): input
@@ -103,27 +107,57 @@ export async function textsOf(port: ChatPort): Promise<PromptTexts> {
   }
 }
 
+/** Chats remembered as having words in them that the provider will not read; more than this many are started over. */
+const MOST_UNREADABLE = 1_000;
+
 export class PlatformChatModel implements ChatModel {
   readonly #catalog: ChatCatalog;
   readonly #call: CallModel;
+  /**
+   * For a chat with words in it that the provider will not read: the moment (in milliseconds) after which it reads the
+   * talk. Without it every reply until they are out of the window would first be refused, and then be written from
+   * the last message alone. Lost on a restart, and found out again with the next reply.
+   */
+  readonly #readableAfter = new Map<string, number>();
 
   constructor(catalog: ChatCatalog, call: CallModel) {
     this.#catalog = catalog;
     this.#call = call;
   }
 
-  async reply(turn: ChatClaim, { port, signal, searched, backup, builtin, activity, pictures = [], tools }: Parameters<ChatModel["reply"]>[1]): Promise<Answer> {
+  /** The turn without the part of its talk that is known to be refused. */
+  #readable(turn: ChatClaim): ChatClaim {
+    const after = this.#readableAfter.get(turn.chatId);
+    if (after === undefined) return turn;
+    const history = turn.history.filter(message => !(Date.parse(message.sentAt) <= after));
+    if (history.length > 0 && history.length < turn.history.length) return onlyWith(turn, history);
+    if (history.length > 0) this.#readableAfter.delete(turn.chatId); // Out of the window by now.
+    return turn;
+  }
+
+  #unreadableUntil(turn: ChatClaim, sentAt: string | undefined, itself: boolean): void {
+    const at = Date.parse(sentAt ?? "");
+    if (Number.isNaN(at)) return;
+    if (this.#readableAfter.size >= MOST_UNREADABLE) this.#readableAfter.clear();
+    this.#readableAfter.set(turn.chatId, itself ? at : at - 1);
+  }
+
+  async reply(given: ChatClaim, { port, signal, searched, billed, backup, builtin, activity, fault, pictures: handed = [], tools }: Parameters<ChatModel["reply"]>[1]): Promise<Answer> {
+    const turn = this.#readable(given);
+    const pictures = turn === given ? handed : handed.filter(({ path }) => turn.history.some(message => message.images?.some(image => image.path === path)));
     const model = this.#catalog.pick(turn.companion.settings.model);
     if (model === undefined) return { failed: "UNAVAILABLE" };
     const book = (purpose: "REPLY" | "DECIDE", step?: string): Book => booking =>
       port.reserve({ ...booking, replyId: turn.replyId, claimId: turn.claimId, purpose, traceId: turn.replyId, ...(step === undefined ? {} : { step }) });
     // A turn that answers nobody has nothing to be judged against: the reply model itself decides whether to write.
-    const judge = turn.optional && !turn.reach ? this.#catalog.decisionModel() : undefined;
+    // An Owner in a crisis is answered, whatever a cheap model makes of whom it concerns.
+    const judge = turn.optional && !turn.reach && turnCrisis(turn) === null ? this.#catalog.decisionModel() : undefined;
     if (judge !== undefined) {
       const decided = await this.#run(port, book("DECIDE"), judge, decisionPrompt(turn), DECIDE_TOKENS, signal);
-      // A judge switched off by the platform counts as no judge: the reply model decides itself.
-      const quiet = "failed" in decided ? decided.failed !== "DISABLED" : decided.refused || !parseDecision(decided.text);
-      if (quiet) return { pass: true };
+      // A judge switched off by the platform counts as no judge, and so does one that would not read the talk: the reply model decides itself.
+      if ("failed" in decided ? decided.failed !== "DISABLED" : !decided.refused && !parseDecision(decided.text)) {
+        return "failed" in decided ? decided : { pass: true };
+      }
     }
     const memories = await memoriesOf(port, turn.companion.companionId);
     const world = await worldOf(port, turn.companion.companionId);
@@ -144,27 +178,52 @@ export class PlatformChatModel implements ChatModel {
     // The pictures themselves: for a model that takes pictures, and then the transcript numbers
     // them. Any other model reads the same turn with their descriptions only.
     const sees = (m: CatalogModel): boolean => m.options?.vision === true && pictures.length > 0;
-    const result = await this.#withFallback(model, m => {
-      const read = sees(m) ? withPictures(turn, pictures.map(picture => picture.path)) : turn;
+    const result = await this.#withFallback(model, async m => {
+      const images = sees(m) ? pictures.map(picture => picture.picture) : undefined;
+      const read = images === undefined ? turn : withPictures(turn, pictures.map(picture => picture.path));
+      // The reply asked for once more, as a call of its own in the ledger (`step`): without tools and without a word of them or of the web.
+      const again = (step: string, said: ChatClaim, told: { memories?: typeof memories; world?: WorldNote[]; skills?: SkillNote[] }, shown?: Picture[]) =>
+        this.#run(port, book("REPLY", step), m, replyPrompt(said, told.memories, texts, undefined, { world: told.world ?? [], skills: told.skills ?? [] }),
+          REPLY_TOKENS, signal, REPLY_INPUT_TOKENS, undefined, shown, SPEAKS);
+      const all = { memories, world, skills };
+      const wrong = (error: unknown): void => { if (!(error instanceof ProviderError && error.status === 400)) throw error; };
       // Tools, for a model that calls functions. Then the provider's own web search is not declared: it takes one or the other.
-      if (box !== undefined && m.options?.tools === true) {
-        return this.#withTools(port, round => book("REPLY", round === 0 ? undefined : `tool:${round}`), m,
-          replyPrompt(read, memories, texts, undefined, { world, skills, tools: tools !== undefined }), signal, box,
-          sees(m) ? pictures.map(picture => picture.picture) : undefined)
-          // A request with tools that the provider calls wrong (a tool described in a way it will not take): the Owner
-          // still gets an answer, written without tools and without a word of them, as a call of its own in the ledger.
-          .catch((error: unknown) => {
-            if (!(error instanceof ProviderError && error.status === 400)) throw error;
-            return this.#run(port, book("REPLY", "plain"), m, replyPrompt(read, memories, texts, undefined, { world, skills }), REPLY_TOKENS, signal,
-              REPLY_INPUT_TOKENS, undefined, sees(m) ? pictures.map(picture => picture.picture) : undefined, SPEAKS);
-          });
+      const calls = box !== undefined && m.options?.tools === true;
+      let answer = await (calls
+        ? this.#withTools(port, round => book("REPLY", round === 0 ? undefined : `tool:${round}`), m,
+          replyPrompt(read, memories, texts, undefined, { world, skills, tools: tools !== undefined }), signal, box, images)
+          // A request with tools that the provider calls wrong (a tool described in a way it will not take): the Owner still gets an answer.
+          .catch((error: unknown) => { wrong(error); return again("plain", read, all, images); })
+        : this.#run(port, book("REPLY"), m,
+          replyPrompt(read, memories, texts, undefined, { web: browses(m), world, skills }), REPLY_TOKENS, signal, REPLY_INPUT_TOKENS,
+          browses(m) ? replyPrompt(read, memories, texts, undefined, { world, skills }) : undefined, images, SPEAKS))
+        // One of the pictures it will not take: their descriptions are in the talk.
+        .catch((error: unknown) => { if (images === undefined) throw error; wrong(error); return again("no-pictures", turn, all); });
+      // The provider will not read this. It may be something said long ago, which would go out with every reply from
+      // now on: it gets what was said since the Companion last spoke, and then the last message with nothing around it.
+      const refused = (): boolean => !("failed" in answer) && answer.refused;
+      if (refused()) {
+        fault?.("REFUSED");
+        const unread = "unread" in answer;
+        const end = lately(turn), bare = lately(turn, true);
+        answer = await again("short", end, { memories });
+        if (!refused()) { if (unread) this.#unreadableUntil(turn, end.history[0]?.sentAt, false); }
+        // Not without the words that show a crisis: the model would answer as if nothing had been said.
+        else if (turnCrisis(turn) === null || turnCrisis(bare) !== null) {
+          answer = await again("last", bare, {});
+          // It is the last message itself: passed over where somebody waits for an answer, which the transcript shows from then on (saidUnread).
+          if (unread && (!refused() || (turn.optional && turnCrisis(turn) === null))) this.#unreadableUntil(turn, bare.history[0]?.sentAt, refused());
+        }
       }
-      return this.#run(port, book("REPLY"), m,
-        replyPrompt(read, memories, texts, undefined, { web: browses(m), world, skills }), REPLY_TOKENS, signal, REPLY_INPUT_TOKENS,
-        browses(m) ? replyPrompt(read, memories, texts, undefined, { world, skills }) : undefined,
-        sees(m) ? pictures.map(picture => picture.picture) : undefined, SPEAKS);
+      // Nothing written where somebody waits for words: once more. Not after calls of tools, which it would know nothing of.
+      if (!calls && !("failed" in answer) && !answer.refused && !turn.optional && "pass" in parseReply(answer.text, turn.companion.displayName)) {
+        fault?.("EMPTY");
+        answer = await again("again", read, all, images);
+      }
+      return answer;
     });
     if ("failed" in result) return result;
+    billed?.(result);
     if (result.web !== undefined) searched?.(result.web, result.inputTokens);
     if (typeof result.web === "number" && result.web > 0) activity?.(searchActivity(result.web));
     if (result.backupKey) backup?.();
@@ -184,9 +243,21 @@ export class PlatformChatModel implements ChatModel {
     return result.refused ? { refused: true } : { description: parseSeen(result.text) };
   }
 
-  async diary(job: DiaryJob, { port, signal }: { port: ChatPort; signal: AbortSignal }): Promise<DiaryAnswer> {
-    const prompt = diaryPrompt(job, await memoriesOf(port, job.companion.companionId), await textsOf(port));
-    const result = await this.#write(job.companion.settings.model, port, booking => port.diaryReserve(job.entryId, job.claimId, booking),
+  /** The same for several pictures in one call, booked as one: one after the other, each would keep the Owner waiting. */
+  async seeAll(jobs: readonly [SeeJob, ...SeeJob[]], { port, signal }: { port: ChatPort; signal: AbortSignal }): Promise<SeeAllAnswer> {
+    const model = this.#catalog.visionModel();
+    if (model === undefined) return { failed: "UNAVAILABLE" };
+    const [{ replyId, claimId, said }, ...others] = jobs;
+    const book: Book = booking => port.reserve({ ...booking, replyId, claimId, purpose: "REPLY", traceId: replyId, step: "see:all" });
+    const result = await this.#run(port, book, model, seePrompt(said, ...others.map(job => job.said)), SEE_TOKENS * jobs.length, signal, MAX_INPUT_TOKENS, undefined,
+      jobs.map(job => job.picture));
+    if ("failed" in result) return result;
+    return { descriptions: result.refused ? null : parseSeenAll(result.text, jobs.length) };
+  }
+
+  async diary(job: DiaryJob, { port, signal, step }: BackgroundContext): Promise<DiaryAnswer> {
+    const prompt = diaryPrompt(job, job.unread?.all ? [] : await memoriesOf(port, job.companion.companionId), await textsOf(port));
+    const result = await this.#write(job.companion.settings.model, port, booking => port.diaryReserve(job.entryId, job.claimId, booking, step),
       prompt, DIARY_TOKENS, signal, DIARY_INPUT_TOKENS);
     if ("failed" in result) return result;
     return result.refused ? { refused: true } : { text: result.text };
@@ -266,10 +337,12 @@ export class PlatformChatModel implements ChatModel {
    * fractions of a cent and all, and the database books the whole cents (what is below one stays with
    * the Owner until it adds up: chat_settle), so cheap calls do not each eat a cent of the daily budget.
    * A call the provider answered with an error costs nothing (it still counts as one of the day's calls),
-   * so an outage or an empty account there does not use up anybody's day. One that got no answer in time,
-   * or whose provider reported no usage, may have been billed and is charged its whole reservation. What the
-   * provider read from its cache is settled at the cached price (the catalog's cachedInputPerMTok); the
-   * reservation counts on none of it.
+   * so an outage or an empty account there does not use up anybody's day; a text it refuses to read comes back
+   * as `refused`. One that got no answer in time, or whose provider reported no usage, may have been billed and
+   * is charged its whole reservation. An answer nobody can use (cut off, declined, empty) is settled as one that
+   * failed: its cost counts against the day, in whole cents, and a wallet gets its credits back. What the
+   * provider read from its cache is settled at the cached price (the catalog's cachedInputPerMTok), and the
+   * ledger keeps how much that was; the reservation counts on none of it.
    *
    * `plain`: the model may search the web for this answer, and this is the prompt without the lines
    * that say so (for a provider that will not take the tool). What a search reads comes back as
@@ -294,26 +367,33 @@ export class PlatformChatModel implements ChatModel {
     const booked = await book({
       provider: model.provider, model: model.model, pricingVersion: PRICING_VERSION, inputTokens, outputTokens: maxTokens, costMinor,
     });
-    if (booked.decision === "STALE") throw new Error("the turn moved on");
+    if (booked.decision === "STALE") throw new StaleTurn();
     if (booked.decision !== "RESERVED") return { failed: booked.decision };
+    // What was booked is closed by the turn's end if it cannot be settled now: no reason to lose what was written.
+    const settle = (input: number, output: number, cost: number, ok: boolean, cached?: number): Promise<void> =>
+      patiently(() => port.settle(booked.transactionId, input, output, cost, ok, ...(cached === undefined ? [] : [cached])))
+        .catch((error: unknown) => { console.error(`a model call could not be settled: ${persistenceError(error).code}`); });
     let result: ModelResult;
     try {
       result = await this.#call(model, { ...prompt, maxTokens, signal, ...(plain ? { web: { without: plain } } : {}),
         ...(images?.length ? { images } : {}), ...more });
     } catch (error) {
-      if (statusOf(error) === undefined) await port.settle(booked.transactionId, inputTokens, maxTokens, costMinor, false);
-      else await port.settle(booked.transactionId, 0, 0, 0, false);
+      if (statusOf(error) === undefined) await settle(inputTokens, maxTokens, costMinor, false);
+      else await settle(0, 0, 0, false);
+      if (error instanceof ProviderError && error.refused) return { text: "", inputTokens: 0, outputTokens: 0, refused: true, unread: true, cutOff: false };
       if (error instanceof ProviderError && error.status === 402) await port.providerUnpaid?.(model.provider).catch(() => undefined);
       throw error;
     }
+    const usable = !result.cutOff && !result.refused && (result.text.trim() !== "" || result.toolCalls !== undefined);
     if (result.inputTokens === 0 && result.outputTokens === 0) {
-      await port.settle(booked.transactionId, inputTokens, maxTokens, costMinor, true);
+      await settle(inputTokens, maxTokens, costMinor, usable);
     } else {
-      await port.settle(booked.transactionId, result.inputTokens, result.outputTokens,
-        this.#catalog.cost(model, result.inputTokens, result.outputTokens, result.cachedTokens), true);
+      const cost = this.#catalog.cost(model, result.inputTokens, result.outputTokens, result.cachedTokens);
+      // The database rounds the cost of a failed call up to a cent; most cost a fraction of one, and a cent each would eat the day.
+      await settle(result.inputTokens, result.outputTokens, usable ? cost : Math.floor(cost), usable, result.cachedTokens);
     }
     // A reply cut off at the token limit is not shown half-finished; the turn fails and can be retried.
-    if (result.cutOff) throw new Error("the reply was cut off");
+    if (result.cutOff) throw new CutOffError();
     return result;
   }
 }

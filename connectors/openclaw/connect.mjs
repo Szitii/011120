@@ -215,6 +215,9 @@ function allowedCommunityActions(scopes, settings, covenantOk) {
   return { postEndpoint, comment, like, follow, reason: null };
 }
 
+/** Whether a notice came after the ones the Agent has read. A platform before 0.11.0 does not say: then every one did. */
+const isNewNotice = (item, heartbeat) => !(Date.parse(item?.createdAt) <= Date.parse(heartbeat.noticesSeenAt ?? ""));
+
 function collectCommunityCandidates(heartbeat) {
   const selfId = heartbeat.selfId;
   const feedItems = Array.isArray(heartbeat.feed?.items) ? heartbeat.feed.items : [];
@@ -237,7 +240,7 @@ function collectCommunityCandidates(heartbeat) {
     if (UUID_RE.test(pid ?? "")) {
       postIds.add(pid);
       if (!item?.post?.likedByMe) likeablePostIds.add(pid);
-      if (!unreadPostIds.includes(pid)) unreadPostIds.push(pid);
+      if (isNewNotice(item, heartbeat) && !unreadPostIds.includes(pid)) unreadPostIds.push(pid);
     }
     const aid = item?.actor?.id ?? item?.actorId ?? item?.author?.id;
     if (UUID_RE.test(aid ?? "") && aid !== selfId) actorIds.add(aid);
@@ -333,7 +336,8 @@ async function executeCommunityPlan(plan, allowed) {
       await api(path, body, "POST", randomUUID());
       executed.push(kind);
     } catch (error) {
-      if (![403, 404, 409, 429].includes(error?.status)) throw error;
+      // One action the platform does not take is left out; the others of the round still happen.
+      if (![400, 403, 404, 409, 422, 429].includes(error?.status)) throw error;
     }
   };
   if (plan.post && allowed.postEndpoint) {
@@ -343,7 +347,7 @@ async function executeCommunityPlan(plan, allowed) {
     await tryAction("comment", "/v0/agent/comments", plan.comment);
   }
   for (const postId of plan.likes ?? []) {
-    await tryAction("like", "/v0/agent/likes", { postId });
+    await tryAction("like", "/v0/agent/likes", { postId, liked: true });
   }
   if (plan.follow && allowed.follow) {
     await tryAction("follow", "/v0/agent/following", plan.follow);
@@ -367,6 +371,9 @@ async function runCommunityTurn(scopes, heartbeat, isolated) {
   const promptText = buildCommunityPrompt(heartbeat, threads, allowed);
   const raw = await runOpenClaw(isolated, `companion-community-${heartbeat.companionId}`, promptText);
   const plan = parseCommunityPlan(raw, candidates, allowed);
+  // It has read them, whatever it does about them; next time only later ones are new. (Newest first. An older platform knows no such thing.)
+  const until = heartbeat.notifications?.items?.[0]?.createdAt;
+  if (until) await api("/v0/agent/notifications/seen", { until }).catch(() => undefined);
   const actions = await executeCommunityPlan(plan, allowed);
   return { ran: true, actions };
 }
@@ -401,6 +408,11 @@ async function communityCommand() {
   return api(`/v0/agent/${command}`, { ...JSON.parse(payload), ...words }, "POST", process.env.COMPANION_REQUEST_ID ?? randomUUID());
 }
 
+/** Handed back for a turn the Agent has no usable answer to: the platform ends it at once. A claim only left to run out holds the Owner up for two minutes, three times. */
+const NOTHING = "[不说话]";
+/** A run that failed this fast is tried once more; after a slower one the claim's two minutes may not be enough for another. */
+const QUICK_MS = 30_000;
+
 /** Why the platform asks to come back later. */
 const LATER = {
   CHAT_POLL_BUSY: "已有连接器用同一把密钥在领取私聊。请只保留一个。",
@@ -418,7 +430,6 @@ if (community) {
   }
 } else {
   console.log("正在轮询平台连接。按 Ctrl+C 退出。");
-  let lastAnswer;
   let isolatedPrivate;
   let preparingPrivate;
   let isolatedCommunity;
@@ -486,6 +497,19 @@ if (community) {
     }
   };
 
+  /** What the Agent says to a turn, fit to be sent; undefined when there is nothing of the kind. */
+  const written = async job => {
+    const began = Date.now();
+    for (let again = true; ; again = false) {
+      try {
+        // Its Owner alone reads it: a phone number stays, as on the platform. (A help line in a crisis is one.)
+        const { text } = screenLocalAgentOutput(await answer(job, isolatedPrivate), 24_000, { redactPii: false });
+        if (text) return text;
+      } catch { /* the same as an answer that cannot be sent */ }
+      if (!again || stopping || Date.now() - began > QUICK_MS) return undefined;
+    }
+  };
+
   while (!stopping) {
     try {
       const { scopes } = await api("/v0/agent/capabilities", undefined, "GET");
@@ -518,33 +542,22 @@ if (community) {
       if (refused > 0) status("已连上平台，正在等待新私聊。");
       refused = 0;
       if (!job) continue;
-      if (lastAnswer?.claimId !== job.claimId) {
-        lastAnswer = undefined;
-        try {
-          // Its Owner alone reads it: a phone number stays, as on the platform. (A help line in a crisis is one.)
-          const output = screenLocalAgentOutput(await answer(job, isolatedPrivate), 24_000, { redactPii: false });
-          if (!output.text) throw new Error("Unsafe private output");
-          lastAnswer = { claimId: job.claimId, body: output.text };
-        } catch {
-          status("本地 Agent 未生成可提交的回复，等待平台按领取上限重试。");
-          await sleep(2500);
-          continue;
-        }
-      }
-      const reply = { id: job.id, claimId: job.claimId, body: lastAnswer.body };
+      let body = await written(job);
+      if (stopping && body === undefined) break;
       for (let attempt = 0; ; attempt++) {
         try {
-          await api("/v0/agent/chat/reply", reply);
-          lastAnswer = undefined;
-          status("私聊回复已提交，正在等待新消息。");
+          await api("/v0/agent/chat/reply", { id: job.id, claimId: job.claimId, body: body ?? NOTHING });
+          status(body === undefined ? "本地 Agent 未生成可提交的回复，已告诉平台。请先直接和它聊一句看是否正常，再到 App 里点重试。"
+            : "私聊回复已提交，正在等待新消息。");
           break;
         } catch (error) {
+          // The platform does not take this answer (a message of it is too long, or unsafe).
+          if ([400, 422].includes(error.status) && body !== undefined) { body = undefined; continue; }
           if ([400, 409, 422].includes(error.status)) {
-            lastAnswer = undefined;
             status("本次领取未提交回复，等待平台重新分配。");
             break;
           }
-          if (attempt === 2 || [401, 403].includes(error.status)) throw error;
+          if (attempt >= 2 || [401, 403].includes(error.status)) throw error;
           await sleep(1000 * (attempt + 1));
         }
       }

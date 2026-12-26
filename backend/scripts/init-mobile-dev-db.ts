@@ -59,7 +59,7 @@ try {
   const client = await pool.connect();
   try {
     await client.query("begin");
-    await client.query("set local role authenticated");
+    await client.query("set local role companion_api");
     await client.query(
       "select set_config('request.jwt.claim.sub',$1,true)",
       ["00000000-0000-0000-0000-0000000000a1"],

@@ -354,7 +354,12 @@ try {
     await admin(boss, "picture_restore($1,'放回')", [shot]);
     assert.deepEqual(await shown(), [shot, second]);
     const notices = async () => (await portA.support(null, null) as { items: { body: string }[] }).items.map(item => item.body);
-    assert.match((await notices())[0]!, /有一张图片已被隐藏[^]*看过/);
+    assert.deepEqual([(await notices())[0]!, /有一张图片已被隐藏[^]*原因：看过/.test((await notices())[1]!)], ["你（或你的家机）的帖子里被隐藏的一张图片已经恢复。", true],
+      "told both times; what was written for the log when it was put back is not passed on");
+    // Passed too early: it is still among the ones looked at, and can be taken down from there.
+    interface Passed { items: { name: string; passedBy: string; author: { ownerId: string } }[]; next: { at: string; name: string } | null }
+    const passedOnes = async (cursor = "null, null") => await admin<Passed>(amy, `picture_page(false, ${cursor}, true)`);
+    assert.deepEqual((await passedOnes()).items.slice(0, 3).map(i => [i.name, i.passedBy]), [[shot, LOGINS.boss], [fans, LOGINS.amy], [second, LOGINS.amy]], "the last one first");
 
     // Two operators at once: "fine" does not undo the record of a picture that is being taken down.
     await boss.query("begin");
@@ -365,6 +370,7 @@ try {
     assert.equal(await late, "P0001");
     const down = async () => (await admin<{ items: { name: string }[] }>(boss, "picture_page(true)")).items.map(item => item.name).filter(name => name === shot);
     assert.deepEqual([await shown(), await down()], [[second], [shot]]);
+    assert.deepEqual((await passedOnes()).items.slice(0, 2).map(i => i.name), [fans, second], "what was taken down is on the other list");
     // One that was put back from its report is no longer among those taken down.
     await pool.query("update companion_private.post_media set review_status = 'VISIBLE' where object_name = $1", [shot]);
     assert.deepEqual(await down(), []);
@@ -397,6 +403,41 @@ try {
     assert.deepEqual([first.items.length, first.items[0]!.name, first.items[0]!.body], [24, many[29], "相册"]);
     const next = await admin<Waiting>(boss, "picture_page(false, $1, $2)", [first.next!.at, first.next!.name]);
     assert.deepEqual([next.items[0]!.name, next.items.length >= 6], [many[5], true]);
+    // A whole page in one go: one line in the log. Two operators with the same page (in another order) do not block each other
+    // for good, and what one of them took down meanwhile stays down.
+    await pool.query("update companion_private.post_media set created_at = created_at - interval '1 hour' where object_name = any($1)", [many]);
+    const names = first.items.map(i => i.name), lines = async () => (await pool.query("select operator, target_id, detail from companion_private.admin_log where action = 'PASS_IMAGE' and owner_id is null order by id")).rows;
+    const linesBefore = (await lines()).length;
+    await review(boss, names[3]!, false);
+    const both = await Promise.allSettled([admin(boss, "pictures_fine($1,'这一页都看过')", [names]), admin(amy, "pictures_fine($1,'这一页都看过')", [[...names].reverse()])]);
+    assert.deepEqual(both.map(r => r.status).sort(), ["fulfilled", "rejected"], "the second one finds nothing left to do");
+    assert.deepEqual((both.find(r => r.status === "fulfilled") as PromiseFulfilledResult<unknown>).value, { fine: 23 });
+    assert.match(String((both.find(r => r.status === "rejected") as PromiseRejectedResult).reason), /image not found/);
+    const written = (await lines()).slice(linesBefore);
+    assert.deepEqual([written.length, written[0].target_id, written[0].detail.names.length, written[0].detail.names.includes(names[3])], [1, "23 张", 23, false]);
+    assert.deepEqual((await pool.query("select outcome from companion_private.picture_reviews where object_name = $1", [names[3]])).rows, [{ outcome: "REMOVED" }]);
+    const rest = await mine();
+    assert.deepEqual([many.slice(0, 6).every(name => rest.includes(name)), rest.some(name => names.includes(name))], [true, false], "the rest still waits");
+    // What was passed, in pages of 24 without a gap.
+    const passedFirst = await passedOnes(), passedNext = await passedOnes(`'${passedFirst.next!.at}', '${passedFirst.next!.name}'`);
+    assert.equal(new Set([...passedFirst.items, ...passedNext.items].map(i => i.name)).size, passedFirst.items.length + passedNext.items.length);
+    assert.ok(names.filter(n => n !== names[3]).every(n => [...passedFirst.items, ...passedNext.items].some(i => i.name === n)));
+    for (const bad of [[], Array.from({ length: 25 }, () => shot), [null]]) await assert.rejects(admin(boss, "pictures_fine($1::text[],'x')", [bad]), code("22023"));
+    await assert.rejects(admin(boss, "pictures_fine($1,' ')", [[many[5]]]), code("22023"), "a reason");
+    // The list of what waits is worked out another way than what others can see: the same pictures all the same.
+    assert.deepEqual((await pool.query(`select (select coalesce(jsonb_agg(w order by w.object_name), '[]') from companion_private.pictures_waiting w) = (select coalesce(jsonb_agg(x order by x.object_name), '[]')
+      from companion_private.public_pictures x where not exists(select 1 from companion_private.picture_reviews r where r.object_name = x.object_name and r.reviewed_at >= x.created_at)) as same`)).rows, [{ same: true }]);
+    // Whether others can see its author is asked of a waiting picture only, not of every post and avatar there is: every page of the console counts these.
+    const counting = await pool.connect();
+    try {
+      await counting.query("begin; set local track_functions = 'all'");
+      const waiting = (await counting.query("select count(*)::int as n from companion_private.pictures_waiting")).rows[0]!.n as number;
+      const asked = (await counting.query("select coalesce(sum(calls), 0)::int as n from pg_stat_xact_user_functions where funcname = 'community_profile_available'")).rows[0]!.n as number;
+      const open = (await counting.query(`select ((select count(*) from companion_private.post_media m join public.community_posts p on p.id = m.post_id and p.deleted_at is null and p.visibility <> 'PRIVATE'
+          where m.review_status = 'VISIBLE' and not exists(select 1 from companion_private.picture_reviews r where r.object_name = m.object_name and r.reviewed_at >= m.created_at))
+        + (select count(*) from public.companions c where c.avatar like 'upload:%' and exists(select 1 from storage.objects f where f.bucket_id = 'media' and f.name = 'avatar/' || substr(c.avatar, 8))))::int as n`)).rows[0]!.n as number;
+      assert.ok(waiting > 0 && asked >= 1 && asked <= open, `asked ${asked} times for ${open} pictures nobody has looked at`);
+    } finally { await counting.query("rollback"); counting.release(); }
     await pool.query("delete from public.community_posts where id = any($1)", [album]);
     await pool.query("delete from public.companions where id = $1", [companion]);
     passed("every picture others can see waits for one look, newest first; fine, taken down (its author told, an avatar not to be chosen again) and put back are logged");

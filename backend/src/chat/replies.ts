@@ -17,29 +17,31 @@
  * that, to deliver a reminder it promised (reachOut), and its very first word (firstWord). The
  * scheduler asks every minute and the database decides; such a turn is written like any other.
  */
-import { ACTION_TEXT, MAX_FOLLOW_UPS, MAX_NOTES, MAX_REPLY_MESSAGES, answersAction, localStamp, mergeReplyMessages, moodTone, splitAction, splitCrisis, splitFollowUps, splitMood, splitReminders, splitShare, splitVoice, unvoiced, voiced } from "./prompt.ts";
+import { ACTION_TEXT, MAX_FOLLOW_UPS, MAX_NOTES, MAX_REPLY_MESSAGES, answersAction, diaryWithLess, localStamp, mergeReplyMessages, moodTone, splitAction, splitCrisis, splitFollowUps, splitMood, splitReminders, splitShare, splitVoice, unvoiced, voiced } from "./prompt.ts";
 import { pictureActivity, sanitizeActivities, type ChatActivity } from "./activities.ts";
 import { applyRules } from "./reply-rules.ts";
 import { maskCredentials } from "../companion-import/policy.ts";
 import type { CompanionAction } from "../../../contracts/companion-actions.ts";
 import { SafetyPipeline } from "./safety.ts";
-import { CARING_WAY_OUT, childAmong, settingOf, stops, wayOut } from "../content/guard.ts";
-import { helpNumbers, turnCrisis, type CrisisLevel } from "./crisis.ts";
+import { CARING_TOO, CARING_WAY_OUT, caredAlone, caringAlone, caringUnread, childAmong, settingOf, stops, wayOut } from "../content/guard.ts";
+import { crisisSaidAt, helpNumbers, recentCrisis, turnCrisis, type CrisisLevel } from "./crisis.ts";
+import { faultOf } from "./fault.ts";
+import { patiently } from "./patience.ts";
 import { promptLines, usablePromptTexts } from "./prompt-texts.ts";
 import type { ConnectionFailure, DiaryWriteResult } from "../../../contracts/chat.ts";
 import type {
   ChatClaim, ChatOutcome, ChatPort, DiaryJob, FollowUpNote, LifeJob, LifeStart, MemoryJob, MemoryNote, MemoryStart, MoodChange, Picture, PostJob, PostOutcome, PostStart, ReachStart, ReminderChange,
 } from "./port.ts";
 import type { Pictures } from "./pictures.ts";
-import { ProviderError } from "./providers.ts";
+import { ProviderError, statusOf } from "./providers.ts";
 import type { Toolbox } from "../tools/box.ts";
 import { OWN_VOICE, outOfMoney, SpeechError, type Clip, type Emotion, type SpokenVoice, type Voices } from "./voices.ts";
 import type { Weather } from "./weather.ts";
 import { persistenceError } from "../persistence/postgres/types.ts";
 
 /**
- * What a model made of a turn: 1 to 3 short messages, like texting (more are joined into the
- * third); `pass` to stay quiet (only allowed when the turn is optional); `refused` when the
+ * What a model made of a turn: 1 to 12 messages, like texting (more are joined into the
+ * last); `pass` to stay quiet (only allowed when the turn is optional); `refused` when the
  * provider declined for safety reasons; or `failed` when no call could be made.
  */
 export type Answer =
@@ -57,6 +59,9 @@ export interface AttachedPicture { path: string; picture: Picture }
 export interface SeeJob { replyId: string; claimId: string; path: string; said: string; picture: Picture }
 /** What the picture shows (null: the model had no words for it), or why it was not looked at. */
 export type SeeAnswer = { description: string | null } | { refused: true } | { failed: "UNAVAILABLE" | "DISABLED" | "QUOTA" };
+
+/** What each of several pictures shows, in order; null when they have to be looked at one by one after all. */
+export type SeeAllAnswer = { descriptions: readonly string[] | null } | { failed: "UNAVAILABLE" | "DISABLED" | "QUOTA" };
 
 /** A diary entry the model wrote, or why there is none. */
 export type DiaryAnswer = { text: string } | { refused: true } | { failed: "UNAVAILABLE" | "DISABLED" | "QUOTA" };
@@ -76,7 +81,7 @@ export type MemoryAnswer = { memories: MemoryNote[]; followUps?: FollowUpNote[];
 /**
  * Why one message of a reply is, or is not, a voice message. SPOKEN: a clip was made. NO_VOICE: the
  * Owner chose none. VOICE_UNAVAILABLE: the chosen voice cannot be made on this server. NO_MARK: the
- * model wrote it as text. MERGED: lines past the third, joined. REDACTED: it holds a phone number or
+ * model wrote it as text. MERGED: lines past the twelfth, joined. REDACTED: it holds a phone number or
  * an address, which the speech provider is not given. TOO_LONG: over 120 characters. OVER_LIMIT: today's
  * voice messages are used up. PLATFORM_LIMIT: the platform's daily spending cap leaves no room for voice.
  * LIMIT_UNKNOWN: the count could not be read. SPEECH_TIMEOUT and SPEECH_FAILED (with the provider's status when
@@ -95,8 +100,12 @@ export type VoiceResult = "SPOKEN" | "NO_VOICE" | "VOICE_UNAVAILABLE" | "NO_MARK
  * REFUSED when the provider would not take the tool and the reply was written without.
  * `webTokens`: for a reply that was offered the web, the input tokens it was billed, which hold
  * what the searches brought back (32,000 are booked for a reply; a searched one may come back with more).
+ * `inputTokens`: what the call that wrote the reply was billed as input, as the provider counts it, and `cachedTokens` how
+ * many of them it read from its cache (left out: it did not say). An Owner's own key and agent too.
  * `key` BACKUP: the platform's first key for the provider could not make the call and the backup did
  * (time to look at the first one). `connection`: why the Owner's own key or agent gave no usable answer.
+ * `fault`: what went wrong with the model, in fixed words (fault.ts, and REFUSED, EMPTY, TOO_LONG, QUOTA, DISABLED,
+ * UNAVAILABLE), also when the Owner got words all the same: a second try, a caring line, a reminder in plain words.
  * `unstored`: what the database said when it did not take the reply (PersistenceErrorCode and SQLSTATE).
  */
 export interface ReplyTrace {
@@ -114,8 +123,11 @@ export interface ReplyTrace {
   unstored?: string;
   web: number | "REFUSED" | "OFF";
   webTokens?: number;
+  inputTokens?: number;
+  cachedTokens?: number;
   key?: "BACKUP";
   connection?: ConnectionFailure;
+  fault?: string;
   /** Pictures described for this turn, and pictures handed along for a model that takes them. Left out when none. */
   seen?: number;
   shown?: number;
@@ -136,14 +148,17 @@ export interface ReplyTrace {
 
 /**
  * The Owner's own key or agent gave no usable answer, and why: thrown by a model that answers
- * through one, so the failed reply can tell the Owner it was their side and what to look at.
+ * through one, so the failed reply can tell the Owner it was their side and what to look at. `status`:
+ * what it answered with, when it answered with an error.
  */
 export class ConnectionFailed extends Error {
   readonly reason: ConnectionFailure;
-  constructor(reason: ConnectionFailure) {
+  readonly status: number | undefined;
+  constructor(reason: ConnectionFailure, status?: number) {
     super(`The connection failed: ${reason}.`);
     this.name = "ConnectionFailed";
     this.reason = reason;
+    this.status = status;
   }
 }
 
@@ -164,14 +179,34 @@ export interface MemoryTrace {
   followUps?: number;
   read: number;
   summary: boolean;
+  channel?: ReplyTrace["channel"];
+  fault?: string;
 }
+
+/**
+ * One line for each piece of writing in the background that came to nothing and that nobody sees fail: a diary entry,
+ * a community post, a day of its own life; and for replies that could not even be started (`what` "reply": the database).
+ */
+export interface BackgroundTrace {
+  event: "chat_background";
+  what: "reply" | "diary" | "post" | "life";
+  /** The Companion, or the chat for a reply. */
+  id: string;
+  outcome: "FAILED";
+  channel: ReplyTrace["channel"];
+  fault: string;
+}
+
+export type Trace = ReplyTrace | MemoryTrace | BackgroundTrace;
 
 /**
  * Something that can speak as a Companion. `signal` aborts when it takes too long: pass it on.
  * A model that answers through the Owner's own key or agent says so with `via`, for the trace;
  * one that was offered the web says with `searched` how many searches it ran (or that it was refused)
- * and how many input tokens the answer was billed; one that had to use the platform's backup key
- * says so with `backup`, and one that called a built-in tool says so with `builtin`, once a call. A key
+ * and how many input tokens the answer was billed; `billed` is the same for every answer, with what of it came
+ * from the provider's cache; one that had to use the platform's backup key
+ * says so with `backup`, and one that called a built-in tool says so with `builtin`, once a call. One that
+ * had to be asked again says why with `fault` (a word for the trace). A key
  * or agent of the Owner's that gives no usable answer: ConnectionFailed.
  */
 export interface ChatModel {
@@ -180,20 +215,26 @@ export interface ChatModel {
    * `tools`: what the Companion may look up and do in this turn, for a model that calls functions; others answer without.
    */
   reply(turn: ChatClaim, context: { port: ChatPort; signal: AbortSignal; via?: (channel: "BYOK" | "EXTERNAL") => void;
-    searched?: (searches: number | "REFUSED", inputTokens: number) => void; backup?: () => void; builtin?: () => void;
-    activity?: (item: ChatActivity) => void;
+    searched?: (searches: number | "REFUSED", inputTokens: number) => void; billed?: (usage: { inputTokens: number; cachedTokens?: number }) => void;
+    backup?: () => void; builtin?: () => void;
+    fault?: (word: string) => void; activity?: (item: ChatActivity) => void;
     pictures?: readonly AttachedPicture[]; tools?: Toolbox }): Promise<Answer>;
   /** Says what one picture the Owner sent shows, for the turn (it is booked with it). Without it, pictures stay unseen. */
   see?(job: SeeJob, context: { port: ChatPort; signal: AbortSignal }): Promise<SeeAnswer>;
+  /** The same for several pictures of the turn at once. Without it they are looked at one after the other. */
+  seeAll?(jobs: readonly [SeeJob, ...SeeJob[]], context: { port: ChatPort; signal: AbortSignal }): Promise<SeeAllAnswer>;
   /** Writes a diary entry; without it, diary entries fail as UNAVAILABLE. */
-  diary?(job: DiaryJob, context: { port: ChatPort; signal: AbortSignal }): Promise<DiaryAnswer>;
+  diary?(job: DiaryJob, context: BackgroundContext): Promise<DiaryAnswer>;
   /** Writes a community post of its own; without it, such posts fail. */
-  post?(job: PostJob, context: { port: ChatPort; signal: AbortSignal }): Promise<PostAnswer>;
+  post?(job: PostJob, context: BackgroundContext): Promise<PostAnswer>;
   /** Picks what is worth remembering from the chat; without it, nothing is noted down. */
-  memory?(job: MemoryJob, context: { port: ChatPort; signal: AbortSignal }): Promise<MemoryAnswer>;
+  memory?(job: MemoryJob, context: BackgroundContext): Promise<MemoryAnswer>;
   /** Writes a day of the Companion's own life, a few lines; without it, no life is written. */
-  life?(job: LifeJob, context: { port: ChatPort; signal: AbortSignal }): Promise<LifeAnswer>;
+  life?(job: LifeJob, context: BackgroundContext): Promise<LifeAnswer>;
 }
+
+/** What a model that writes in the background is given; `via` as in ChatModel.reply. `step`: a further call for the same thing, by the name it is booked under. */
+export interface BackgroundContext { port: ChatPort; signal: AbortSignal; via?: (channel: "BYOK" | "EXTERNAL") => void; step?: string }
 
 /** The model did not answer within the turn's time. */
 class ModelTimeout extends Error {
@@ -213,6 +254,8 @@ const RECENT_MESSAGES = 6;
 const MAX_PICTURES = 4;
 // Under the database's 2-minute claim, so a hung model call ends here before another server could take the turn.
 const MODEL_TIMEOUT_MS = 90_000;
+/** An Owner whose words show a crisis (the word list) does not wait that long: then the caring line goes out. Looking at pictures may take half of it. */
+const CRISIS_TIMEOUT_MS = 20_000;
 // Model and speech together stay under the 2-minute claim.
 const SPEECH_TIMEOUT_MS = 25_000;
 /** Longer messages are sent as text: nobody records a minute-long voice message to say it. */
@@ -289,7 +332,7 @@ const helpText = async (port: ChatPort): Promise<string> =>
   promptLines(usablePromptTexts(await port.promptTexts().catch(() => ({}))), "CRISIS_HELP").join("\n");
 
 /** The caring line for an Owner in a crisis, when the model has none of its own to show; the help lines after it when there are any. */
-const caring = (help: string): string[] => [CARING_WAY_OUT, ...(help === "" ? [] : [help])];
+const caring = (help: string, line = CARING_WAY_OUT): string[] => [line, ...(help === "" ? [] : [help])];
 
 /** What a reminder says when the model has no words of its own for it: the reminder is delivered all the same. */
 const plainReminder = (note: string): string => `提醒你：${note}`;
@@ -324,7 +367,7 @@ export class ChatReplies {
   readonly #voices: Voices | undefined;
   readonly #weather: Weather | undefined;
   readonly #speechTimeoutMs: number;
-  readonly #trace: (trace: ReplyTrace | MemoryTrace) => void;
+  readonly #trace: (trace: Trace) => void;
   readonly #safety = new SafetyPipeline();
   readonly #running = new Set<string>();
   /** For a chat being written: how to fetch its pictures, from the newest request that started or joined the writing. */
@@ -334,11 +377,11 @@ export class ChatReplies {
 
   /**
    * Without a model, turns that must answer end as FAILED / UNAVAILABLE ("coming soon"); optional ones stay quiet.
-   * Without `voices` (or a speaker in it), every reply is text. `trace` gets one record per turn,
-   * and one per attempt at noting memories down. Without `weather`, Companions are not told the weather.
+   * Without `voices` (or a speaker in it), every reply is text. `trace` gets one record per turn, one
+   * per attempt at noting memories down and one per writing in the background that failed. Without `weather`, Companions are not told the weather.
    */
   constructor(model?: ChatModel, timeoutMs = MODEL_TIMEOUT_MS, voices?: Voices, speechTimeoutMs = SPEECH_TIMEOUT_MS,
-    trace: (trace: ReplyTrace | MemoryTrace) => void = () => undefined, lookTimeoutMs = LOOK_TIMEOUT_MS, toolboxes?: Toolboxes, weather?: Weather) {
+    trace: (trace: Trace) => void = () => undefined, lookTimeoutMs = LOOK_TIMEOUT_MS, toolboxes?: Toolboxes, weather?: Weather) {
     this.#model = model;
     this.#weather = weather;
     this.#toolboxes = toolboxes;
@@ -355,14 +398,18 @@ export class ChatReplies {
   /** Where the city picker searches and the weather comes from, if this server asks for it. */
   get weather(): Weather | undefined { return this.#weather; }
 
-  /** Starts writing the chat's queued turns unless this server is already doing so. Never throws. */
+  /** Starts writing the chat's queued turns unless this server is already doing so. Never throws; what stopped it goes to the trace. */
   kick(chatId: string, port: ChatPort, pictures?: Pictures): void {
     // A loop already writing this chat (one a reminder started, say) takes the Owner's turn too:
     // it gets this request's way to fetch pictures for the turns still to come.
     if (pictures !== undefined) this.#fetchers.set(chatId, pictures);
     if (this.#running.has(chatId)) return;
-    const work: Promise<unknown> = this.drain(chatId, port, pictures).catch(() => undefined).finally(() => { this.#work.delete(work); });
+    const work: Promise<unknown> = this.drain(chatId, port, pictures).catch((error: unknown) => { this.#failed("reply", chatId, faultOf(error)); }).finally(() => { this.#work.delete(work); });
     this.#work.add(work);
+  }
+
+  #failed(what: BackgroundTrace["what"], id: string, fault: string, channel: ReplyTrace["channel"] = "PLATFORM"): void {
+    this.#trace({ event: "chat_background", what, id, outcome: "FAILED", channel, fault });
   }
 
   /** Resolves once nothing that kick started is being written any more: what a server waits for before it goes down. */
@@ -395,42 +442,47 @@ export class ChatReplies {
         };
         const silent = turn.companion.settings.voice ? null : claim.companion.settings.voice ? "VOICE_UNAVAILABLE" : "NO_VOICE";
         const looking = Date.now();
-        const shown = await this.#look(turn, port, this.#fetchers.get(chatId) ?? pictures, trace);
+        const shown = turn.agentAway !== undefined || turn.spent ? [] : await this.#look(turn, port, this.#fetchers.get(chatId) ?? pictures, trace);
         const [outcome, bodies, clips, action, reminders, mood, activities, share, done, crisis] = await this.#answer(turn, port, trace, silent, shown, Date.now() - looking);
         // A Companion was free to ignore a home-room action, so a failed answer to one just stays quiet.
-        // Nobody waits for a message it writes on its own: whatever went wrong with one, nothing is shown.
-        const shownAs = (end: ChatOutcome): ChatOutcome => (end === "ERROR" && answersAction(turn)) || (end !== "SENT" && turn.reach) ? "PASSED" : end;
+        // Nobody waits for a message it writes on its own, or to another Companion: whatever went wrong with one, nothing is shown.
+        const unasked = Boolean(turn.reach) || (turn.replyTo === "COMPANION" && turn.optional);
+        const shownAs = (end: ChatOutcome): ChatOutcome => (end === "ERROR" && answersAction(turn)) || (end !== "SENT" && unasked) ? "PASSED" : end;
         let final = shownAs(outcome);
         trace.outcome = final;
         try {
-          trace.stored = await port.finish(turn.replyId, turn.claimId, final, bodies, clips, action, reminders,
-            final === "SENT" && activities?.length ? activities : undefined).catch((error: unknown) => {
+          // Asked again while the database is away: what is written must not be paid for twice. Already stored by a try whose answer got lost: false.
+          trace.stored = await patiently(() => port.finish(turn.replyId, turn.claimId, final, bodies, clips, action, reminders,
+            final === "SENT" && activities?.length ? activities : undefined)).catch((error: unknown) => {
             const { code, sqlState } = persistenceError(error);
             trace.unstored = [code, sqlState].filter(Boolean).join(" ");
-            // The database is away: the turn is written again once it is back and its claim has run out.
+            // Still away: the turn is written again once it is back and its claim has run out.
             if (code === "DATABASE_UNAVAILABLE") throw error;
             // It would refuse this reply the next time too: the turn fails now, and the Owner can ask again at once.
-            trace.outcome = final = shownAs("ERROR");
-            return port.finish(turn.replyId, turn.claimId, final, null);
+            return this.#care(turn, port, "ERROR", "UNSTORED", crisis).then(care => {
+              trace.outcome = final = care?.length ? "SENT" : shownAs("ERROR");
+              return port.finish(turn.replyId, turn.claimId, final, care?.length ? care : null);
+            });
           });
+          const shown = trace.stored && final === "SENT" && trace.unstored === undefined;
           // The mood its mark set, once the reply is shown. Without it the mood simply stays as it was.
-          if (trace.stored && final === "SENT" && mood !== undefined) {
+          if (shown && mood !== undefined) {
             const saved = await port.saveMood(turn.replyId, mood).then(answer => (answer as { saved?: unknown }).saved === true, () => false);
             if (saved) trace.mood = mood.mood;
           }
           // The follow-ups it asked about. Without it they are simply offered again next time.
-          if (trace.stored && final === "SENT" && done !== undefined && port.followUpsDone) {
+          if (shown && done !== undefined && port.followUpsDone) {
             const removed = await port.followUpsDone(turn.replyId, done).then(answer => (answer as { done?: unknown }).done, () => 0);
             if (typeof removed === "number" && removed > 0) trace.followUpsDone = removed;
           }
           // The crisis its model read in the Owner's words: recorded for the team, and for HIGH the Owner gets the help lines.
           if (trace.stored && final === "SENT" && crisis !== undefined && port.crisisFlag) {
-            const flagged = await port.crisisFlag(turn.replyId, crisis, crisis === "HIGH" ? await helpText(port) : "")
-              .then(answer => (answer as { recorded?: unknown }).recorded === true, () => false);
+            const flagged = await port.crisisFlag(turn.replyId, crisis, crisis === "HIGH" ? await helpText(port) : "", crisisSaidAt(turn))
+              .then(answer => (answer as { recorded?: unknown }).recorded === true, (error: unknown) => { trace.fault ??= faultOf(error); return false; });
             if (flagged) trace.crisis = crisis;
           }
           // The post it shared, on the reply's first message. Without it the reply simply shares nothing.
-          if (trace.stored && final === "SENT" && share !== undefined && port.shareReply) {
+          if (shown && share !== undefined && port.shareReply) {
             const saved = await port.shareReply(turn.replyId, share).then(answer => (answer as { saved?: unknown }).saved === true, () => false);
             if (saved) trace.shared = true;
           }
@@ -441,7 +493,7 @@ export class ChatReplies {
         } finally {
           this.#trace(trace);
         }
-        if (final === "SENT" && turn.direct) remember = turn.companion.companionId;
+        if (final === "SENT" && turn.direct && turn.agentAway === undefined) remember = turn.companion.companionId;
         written += 1;
       }
     } finally {
@@ -484,35 +536,34 @@ export class ChatReplies {
       const job = await port.memoryBegin(companionId);
       if (job.status !== "WRITE") return job.status;
       trace.read = job.messages.length;
-      try {
-        const answer = await this.#notes(job, port);
-        const notes = answer?.memories ?? null;
-        const stored = await port.memoryFinish(companionId, job.claimId, notes, answer?.followUps ?? [], answer?.summary ?? null);
-        if (stored.accepted && notes !== null) {
-          Object.assign(trace, { outcome: "DONE", kept: notes.length, added: stored.added, replaced: stored.replaced, summary: stored.summary === true },
-            stored.followUps ? { followUps: stored.followUps } : {});
-        }
-      } finally {
-        this.#trace(trace);
+      const answer = await this.#notes(job, port, trace);
+      const notes = answer?.memories ?? null;
+      const stored = await port.memoryFinish(companionId, job.claimId, notes, answer?.followUps ?? [], answer?.summary ?? null);
+      if (stored.accepted && notes !== null) {
+        Object.assign(trace, { outcome: "DONE", kept: notes.length, added: stored.added, replaced: stored.replaced, summary: stored.summary === true },
+          stored.followUps ? { followUps: stored.followUps } : {});
       }
-      return trace.outcome;
-    } catch {
-      return "FAILED";
+    } catch (error) {
+      trace.fault ??= faultOf(error);
     }
+    this.#trace(trace);
+    return trace.outcome;
   }
 
   /**
    * The sentences to keep (maybe none) and the summary, or null when the attempt failed. A sentence
    * the scan would change is not kept; a summary it would change is kept without the numbers; and a
-   * chat the provider refuses to read is not read again.
+   * chat the provider refuses to read (or calls a wrong request, 400) counts as read: the same words
+   * would be refused every time, and nothing said after them would ever be noted down.
    */
-  async #notes(job: MemoryJob, port: ChatPort): Promise<{ memories: MemoryNote[]; followUps: FollowUpNote[]; summary: string | null } | null> {
+  async #notes(job: MemoryJob, port: ChatPort, trace: MemoryTrace): Promise<{ memories: MemoryNote[]; followUps: FollowUpNote[]; summary: string | null } | null> {
     const model = this.#model;
-    if (model?.memory === undefined) return null;
+    const nothing = { memories: [], followUps: [], summary: null };
+    if (model?.memory === undefined) { trace.fault = "UNAVAILABLE"; return null; }
     try {
-      const result = await this.#timed(signal => model.memory!(job, { port, signal }));
-      if ("failed" in result) return null;
-      if ("refused" in result) return { memories: [], followUps: [], summary: null };
+      const result = await this.#timed(signal => model.memory!(job, { port, signal, via: channel => { trace.channel = channel; } }));
+      if ("failed" in result) { trace.fault = result.failed; return null; }
+      if ("refused" in result) { trace.fault = "REFUSED"; return nothing; }
       const kept = async <T extends { body: string }>(notes: readonly T[], most: number): Promise<T[]> => {
         const list: T[] = [];
         for (const note of notes.map(note => ({ ...note, body: note.body.trim() }))) {
@@ -522,15 +573,16 @@ export class ChatReplies {
         return list;
       };
       // An empty one, and one with a key in it, comes back empty, and one the content rules stop is dropped: the one there is stays.
-      const summary = this.#safety.scanOutput(result.summary ?? "").sanitized.replaceAll("[REDACTED_PII]", "（号码略）").trim();
+      const summary = this.#safety.scanOutput(result.summary ?? "").sanitized.trim();
       return {
         memories: await kept(result.memories, job.maxNotes ?? MAX_NOTES),
         // Only where it was asked for them.
         followUps: job.canAsk !== true ? [] : await kept(result.followUps ?? [], MAX_FOLLOW_UPS),
         summary: summary === "" || await stops(port.content, "MEMORY", summary) ? null : summary,
       };
-    } catch {
-      return null;
+    } catch (error) {
+      trace.fault = faultOf(error);
+      return statusOf(error) === 400 ? nothing : null;
     }
   }
 
@@ -543,18 +595,23 @@ export class ChatReplies {
     try {
       const job = await port.lifeBegin(companionId);
       if (job.status !== "WRITE") return job.status;
-      let text: string | null = null;
+      let text: string | null = null, fault: string | undefined, channel: ReplyTrace["channel"] = "PLATFORM";
       try {
         const model = this.#model;
-        const result = model?.life === undefined ? null : await this.#timed(signal => model.life!(job, { port, signal }));
-        const body = result !== null && "text" in result ? result.text?.trim() ?? "" : "";
-        text = body.length > 0 && body.length <= LIFE_CHARS && this.#safety.scanOutput(body).decision === "ALLOW"
+        const result = model?.life === undefined ? { failed: "UNAVAILABLE" as const }
+          : await this.#timed(signal => model.life!(job, { port, signal, via: used => { channel = used; } }));
+        const body = "text" in result ? result.text?.trim() ?? "" : "";
+        fault = "failed" in result ? result.failed : "refused" in result ? "REFUSED" : body.length === 0 ? "EMPTY" : body.length > LIFE_CHARS ? "TOO_LONG" : undefined;
+        text = fault === undefined && this.#safety.scanOutput(body).decision === "ALLOW"
           && !await stops(port.content, "LIFE", body, job.lifeId, "DROPPED", settingOf(job.companion.identity)) ? body : null;
-      } catch {
-        text = null;
+        if (text === null) fault ??= "STOPPED";
+      } catch (error) {
+        fault = faultOf(error);
       }
+      if (fault !== undefined) this.#failed("life", companionId, fault, channel);
       return await port.lifeFinish(job.lifeId, job.claimId, text) && text !== null ? "WRITTEN" : "FAILED";
-    } catch {
+    } catch (error) {
+      this.#failed("life", companionId, faultOf(error));
       return "FAILED";
     }
   }
@@ -565,30 +622,40 @@ export class ChatReplies {
    */
   async writeDiary(companionId: string, port: ChatPort): Promise<DiaryWriteResult> {
     const job = await port.diaryBegin(companionId);
+    if (job.status === "LOCAL_AGENT") return { status: "FAILED", entry: null, nextAt: null, failure: "DISABLED" };
     if (job.status !== "WRITE") return { status: job.status, entry: null, nextAt: "nextAt" in job ? job.nextAt : null, failure: null };
-    const [text, failure] = await this.#diaryText(job, port);
+    let channel: ReplyTrace["channel"] = "PLATFORM";
+    const [text, failure, fault] = await this.#diaryText(job, port, used => { channel = used; });
+    if (text === null) this.#failed("diary", companionId, fault ?? failure ?? "ERROR", channel);
     const entry = await port.diaryFinish(job.entryId, job.claimId, text);
     return entry !== null ? { status: "WRITTEN", entry, nextAt: null, failure: null }
       : { status: "FAILED", entry: null, nextAt: null, failure: failure ?? "ERROR" };
   }
 
-  async #diaryText(job: DiaryJob, port: ChatPort): Promise<[string, null] | [null, DiaryWriteResult["failure"]]> {
+  /** The entry; or none, with what the Owner is told of it and the word for the log. */
+  async #diaryText(job: DiaryJob, port: ChatPort, via: (channel: "BYOK" | "EXTERNAL") => void): Promise<[string, null] | [null, DiaryWriteResult["failure"], string?]> {
     const model = this.#model;
     if (model?.diary === undefined) return [null, "UNAVAILABLE"];
     try {
-      const result = await this.#timed(signal => model.diary!(job, { port, signal }));
-      if ("refused" in result) return [null, "BLOCKED"];
+      const result = await this.#timed(async signal => {
+        let answer = await model.diary!(job, { port, signal, via });
+        for (const [step, less] of diaryWithLess(job)) {
+          if (!("refused" in answer)) break;
+          answer = await model.diary!(less, { port, signal, via, step });
+        }
+        return answer;
+      });
+      if ("refused" in result) return [null, "BLOCKED", "REFUSED"];
       if ("failed" in result) return [null, result.failed];
       const text = result.text.trim();
-      if (text.length === 0 || text.length > MAX_CHARS) return [null, "ERROR"];
+      if (text.length === 0 || text.length > MAX_CHARS) return [null, "ERROR", text.length === 0 ? "EMPTY" : "TOO_LONG"];
       // The diary is the Owner's alone to read: a number in it stays.
       const scan = this.#safety.scanOutput(text, [], { redact: false });
-      if (scan.decision === "BLOCK") return [null, "BLOCKED"];
+      if (scan.decision === "BLOCK") return [null, "BLOCKED", "STOPPED"];
       const safe = scan.sanitized.trim();
-      if (safe.length > MAX_CHARS) return [null, "ERROR"];
-      return await stops(port.content, "DIARY", safe, job.entryId, "DROPPED", settingOf(job.companion.identity)) ? [null, "BLOCKED"] : [safe, null];
-    } catch {
-      return [null, "ERROR"];
+      return await stops(port.content, "DIARY", safe, job.entryId, "DROPPED", settingOf(job.companion.identity)) ? [null, "BLOCKED", "STOPPED"] : [safe, null];
+    } catch (error) {
+      return [null, "ERROR", faultOf(error)];
     }
   }
 
@@ -600,34 +667,36 @@ export class ChatReplies {
   async writePost(companionId: string, port: ChatPort): Promise<PostOutcome | Exclude<PostStart["status"], "WRITE">> {
     const job = await port.postBegin(companionId);
     if (job.status !== "WRITE") return job.status;
-    const written = await this.#postText(job, port);
+    let channel: ReplyTrace["channel"] = "PLATFORM";
+    const written = await this.#postText(job, port, used => { channel = used; });
+    if (written.fault !== undefined) this.#failed("post", companionId, written.fault, channel);
     return await port.postFinish(job.runId, job.claimId, written.text, written.nothing) ?? "FAILED";
   }
 
-  /** The post; or no text, with `nothing` true when the Companion passed and false when the attempt failed. */
-  async #postText(job: PostJob, port: ChatPort): Promise<{ text: string | null; nothing: boolean }> {
-    const failed = { text: null, nothing: false };
+  /** The post; or no text, with `nothing` true when the Companion passed and `fault` when the attempt failed. */
+  async #postText(job: PostJob, port: ChatPort, via: (channel: "BYOK" | "EXTERNAL") => void): Promise<{ text: string | null; nothing: boolean; fault?: string }> {
+    const failed = (fault: string) => ({ text: null, nothing: false, fault });
     const model = this.#model;
-    if (model?.post === undefined) return failed;
+    if (model?.post === undefined) return failed("UNAVAILABLE");
     try {
-      const result = await this.#timed(signal => model.post!(job, { port, signal }));
+      const result = await this.#timed(signal => model.post!(job, { port, signal, via }));
       if ("pass" in result) return { text: null, nothing: true };
-      if (!("text" in result)) return failed;
+      if (!("text" in result)) return failed("failed" in result ? result.failed : "REFUSED");
       const scan = this.#safety.scanOutput(result.text.trim());
       const safe = scan.sanitized.trim();
-      return scan.decision === "BLOCK" || safe.length === 0 || Array.from(safe).length > MAX_POST_CHARS
-        || await stops(port.content, "COMPANION_POST", safe, job.runId, "DROPPED", await childAmong(port.content, safe, [job.companion.companionId])) ? failed : { text: safe, nothing: false };
-    } catch {
-      return failed;
+      if (Array.from(safe).length > MAX_POST_CHARS) return failed("TOO_LONG");
+      return scan.decision === "BLOCK" || safe.length === 0
+        || await stops(port.content, "COMPANION_POST", safe, job.runId, "DROPPED", await childAmong(port.content, safe, [job.companion.companionId])) ? failed("STOPPED") : { text: safe, nothing: false };
+    } catch (error) {
+      return failed(faultOf(error));
     }
   }
 
-  /** Runs a model call that is aborted (and rejects) after the timeout. */
   /**
    * Looks at the conversation's pictures for this turn. Those nobody has described yet (the newest
    * four; two tries each) are fetched and described by the picture-reading model, and what it says
    * is kept with the picture and put into the turn. Returns the pictures of the last few messages
-   * themselves, for a model that takes pictures. Without a way to fetch them (a turn no request
+   * themselves (but for those that could not be read), for a model that takes pictures. Without a way to fetch them (a turn no request
    * started) the turn is written from what is already known. Never throws.
    *
    * A try is used up only by what is the picture's own fault: the file is gone or is no picture,
@@ -644,16 +713,25 @@ export class ChatReplies {
     const got = new Map<string, Picture | null | "LATER">();
     await Promise.all([...new Set([...unseen, ...hand].map(({ image }) => image.path))]
       .map(async path => { got.set(path, await fetch(path).catch(() => "LATER" as const)); }));
-    const deadline = AbortSignal.timeout(this.#lookTimeoutMs);
+    const deadline = AbortSignal.timeout(turnCrisis(turn) === null ? this.#lookTimeoutMs : Math.min(this.#lookTimeoutMs, CRISIS_TIMEOUT_MS / 2));
     const model = this.#model;
+    const job = (path: string, said: string, picture: Picture): SeeJob => ({ replyId: turn.replyId, claimId: turn.claimId, path, said, picture });
+    // Several at once, in one call; one by one when that did not say of each what it shows.
+    const together = new Map<string, string>();
+    const [first, ...others] = unseen.flatMap(({ image, said }) => { const picture = got.get(image.path); return picture && picture !== "LATER" ? [job(image.path, said, picture)] : []; });
+    if (model?.seeAll !== undefined && first !== undefined && others.length > 0) {
+      const jobs = [first, ...others] as const;
+      const answer = await model.seeAll(jobs, { port, signal: deadline }).catch(() => ({ descriptions: null }));
+      if ("descriptions" in answer) answer.descriptions?.forEach((words, i) => { together.set(jobs[i]!.path, words); });
+    }
     for (const { image, said } of unseen) {
       const picture = got.get(image.path);
       if (picture === undefined || picture === "LATER") continue;
       let description: string | null = null;
       if (picture !== null) {
-        if (model?.see === undefined || deadline.aborted) break;
+        if (model?.see === undefined || (deadline.aborted && !together.has(image.path))) break;
         try {
-          const answer = await model.see({ replyId: turn.replyId, claimId: turn.claimId, path: image.path, said, picture }, { port, signal: deadline });
+          const answer = together.has(image.path) ? { description: together.get(image.path)! } : await model.see(job(image.path, said, picture), { port, signal: deadline });
           if ("failed" in answer) break;
           // Kept the way the Owner's own words are read: with keys and passwords masked.
           const words = "description" in answer && answer.description !== null ? maskCredentials(answer.description).trim() : "";
@@ -668,15 +746,16 @@ export class ChatReplies {
       image.tries += 1;
       if (description !== null) trace.seen = (trace.seen ?? 0) + 1;
     }
-    const shown = hand.flatMap(({ image }) => { const picture = got.get(image.path); return picture && picture !== "LATER" ? [{ path: image.path, picture }] : []; });
+    // One that could not be read is not handed along either: the provider would refuse the reply for it, and the next five.
+    const shown = hand.filter(({ image }) => image.description !== null || image.tries === 0).flatMap(({ image }) => { const picture = got.get(image.path); return picture && picture !== "LATER" ? [{ path: image.path, picture }] : []; });
     if (shown.length > 0) trace.shown = shown.length;
     return shown;
   }
 
-  /** Runs a model call under the turn's time limit, less what the turn already spent (it keeps a third at least). */
-  async #timed<T>(call: (signal: AbortSignal) => Promise<T>, spentMs = 0): Promise<T> {
+  /** Runs a model call under a time limit, less what the turn already spent (it keeps a third at least). */
+  async #timed<T>(call: (signal: AbortSignal) => Promise<T>, spentMs = 0, limitMs = this.#timeoutMs): Promise<T> {
     const abort = new AbortController();
-    const timer = setTimeout(() => abort.abort(new ModelTimeout()), Math.max(this.#timeoutMs - spentMs, this.#timeoutMs / 3));
+    const timer = setTimeout(() => abort.abort(new ModelTimeout()), Math.max(limitMs - spentMs, limitMs / 3));
     try {
       const stopped = new Promise<never>((_, reject) => abort.signal.addEventListener("abort", () => reject(abort.signal.reason)));
       return await Promise.race([call(abort.signal), stopped]);
@@ -727,18 +806,68 @@ export class ChatReplies {
   async #answer(turn: ChatClaim, port: ChatPort, trace: ReplyTrace, silent: VoiceResult | null,
     pictures: readonly AttachedPicture[] = [], spentMs = 0): Promise<Answered> {
     const answered = await this.#write(turn, port, trace, silent, pictures, spentMs);
-    if (turn.reach?.kind !== "REMINDER") return answered;
-    // A reminder is delivered whatever happened to the model (none, switched off, out of budget, a
-    // refusal, an answer that could not be used): in plain words. Its note passed the scan when it was set.
-    // An action and not a word (it hugged the Owner and said nothing): the action stays, and the words are added.
-    const [, bodies, , action] = answered;
-    return bodies?.length ? answered : ["SENT", [plainReminder(turn.reach.note)], undefined, action];
+    const [outcome, bodies, , action, , , , , , read] = answered;
+    if (turn.reach?.kind === "REMINDER") {
+      // A reminder is delivered whatever happened to the model (none, switched off, out of budget, a
+      // refusal, an answer that could not be used): in plain words. Its note passed the scan when it was set.
+      // An action and not a word (it hugged the Owner and said nothing): the action stays, and the words are added.
+      return bodies?.length ? answered : ["SENT", [plainReminder(turn.reach.note)], undefined, action];
+    }
+    if (outcome === "SENT") return answered;
+    let instead = await this.#care(turn, port, outcome, trace.fault, read);
+    // Cared for by another Companion already: one that need not answer leaves it at that, and one that must does not
+    // show them a failure behind it.
+    if (instead?.length === 0 && turn.optional) return ["PASSED", null];
+    if (instead?.length === 0 && !turn.direct) instead = [CARING_TOO];
+    // What the provider would not read is passed over in the Companion's own voice, where somebody waits for an answer.
+    if (instead === undefined && outcome === "BLOCKED" && trace.fault === "REFUSED") {
+      if (turn.optional || turn.reach) return ["PASSED", null];
+      instead = [wayOut(turn.replyId)];
+    }
+    if (!instead?.length) return answered;
+    trace.voice = instead.map(() => silent ?? "NO_MARK");
+    return ["SENT", instead, undefined, undefined, undefined, undefined, undefined, undefined, undefined, read];
+  }
+
+  /**
+   * What an Owner in a crisis gets when the model gave no words for them, whatever the reason (no model, no
+   * budget, a switch, a refusal, a failure, an answer that was stopped): a caring line, with the help lines
+   * where the sign was clear. Undefined when there is no sign; empty when they have been answered already: the line
+   * stands after their last message, or, where the model chose to stay quiet, another Companion spoke to them.
+   * `read`: what the model itself had read in their words.
+   */
+  async #care(turn: ChatClaim, port: ChatPort, outcome: ChatOutcome, fault: string | undefined, read: CrisisLevel | undefined): Promise<string[] | undefined> {
+    if (turn.replyTo !== "OWNER" || answersAction(turn)) return undefined;
+    const since = turn.history.slice(turn.history.findLastIndex(message => message.companionId === null) + 1);
+    // Behind another Companion's answer one that may stay quiet looks only at what it is asked now, not at all said since it last
+    // spoke. And what was said earlier today counts only while no model can answer at all.
+    const behind = turn.optional && since.length > 0;
+    const asked = !behind || turn.answers === undefined ? turn
+      : { ...turn, history: turn.history.filter(message => message.companionId !== null || turn.answers!.includes(message.sentAt)) };
+    const now = [turnCrisis(asked)?.level, read];
+    const level = now.includes("HIGH") || (fault !== undefined && !behind && recentCrisis(turn, new Date())) ? "HIGH" : now.find(sign => sign !== undefined);
+    if (level === undefined) return undefined;
+    if (since.some(message => caredAlone(message.body)) || (outcome === "PASSED" && fault === undefined && since.length > 0)) return [];
+    const help = level === "HIGH" ? await helpText(port) : "";
+    return caring(help, fault === undefined ? CARING_WAY_OUT : (fault === "REFUSED" ? caringUnread : caringAlone)(help !== ""));
   }
 
   async #write(turn: ChatClaim, port: ChatPort, trace: ReplyTrace, silent: VoiceResult | null,
     pictures: readonly AttachedPicture[], spentMs: number): Promise<Answered> {
     const model = this.#model;
-    if (model === undefined) return [turn.optional ? "PASSED" : "UNAVAILABLE", null];
+    if (turn.agentAway !== undefined) {
+      [trace.channel, trace.connection, trace.fault] = ["EXTERNAL", turn.agentAway, turn.agentAway];
+      return [turn.optional ? "PASSED" : "ERROR", null];
+    }
+    // Three times begun and never finished: whatever broke off the writing is not tried again on somebody in a crisis.
+    if (turn.spent) { trace.fault = "SPENT"; return [turn.optional ? "PASSED" : "ERROR", null]; }
+    if (model === undefined) { trace.fault = "UNAVAILABLE"; return [turn.optional ? "PASSED" : "UNAVAILABLE", null]; }
+    // What the model read in the Owner's words goes along with a reply that cannot be shown, too.
+    let crisis: CrisisLevel | undefined;
+    const unshown = (outcome: ChatOutcome, fault?: string): Answered => {
+      if (fault !== undefined) trace.fault = fault;
+      return [outcome, null, undefined, undefined, undefined, undefined, undefined, undefined, undefined, crisis];
+    };
     try {
       const started = Date.now();
       const recorded: ChatActivity[] = [];
@@ -758,34 +887,42 @@ export class ChatReplies {
       const tools = turn.canUseTools === true ? await this.#toolboxes?.(turn, port, pushActivity).catch(() => undefined) : undefined;
       const result = await this.#timed(signal => model.reply(turn, { port, signal, via: channel => { trace.channel = channel; },
         searched: (searches, inputTokens) => { trace.web = searches; trace.webTokens = inputTokens; },
+        billed: ({ inputTokens, cachedTokens }) => {
+          if (inputTokens > 0) Object.assign(trace, { inputTokens }, cachedTokens === undefined ? {} : { cachedTokens });
+        },
         backup: () => { trace.key = "BACKUP"; }, builtin: () => { trace.builtin = (trace.builtin ?? 0) + 1; },
-        activity: pushActivity, ...(pictures.length > 0 ? { pictures } : {}), ...(tools === undefined ? {} : { tools }) }), spentMs)
+        fault: word => { trace.fault = word; }, activity: pushActivity, ...(pictures.length > 0 ? { pictures } : {}), ...(tools === undefined ? {} : { tools }) }),
+      spentMs, turnCrisis(turn) === null ? this.#timeoutMs : Math.min(this.#timeoutMs, CRISIS_TIMEOUT_MS))
         .finally(() => {
           trace.modelMs = Date.now() - started;
           if (tools !== undefined) { trace.tools = tools.used.calls; if (tools.used.asked) trace.asked = true; }
         });
-      if ("pass" in result) return [turn.optional ? "PASSED" : "ERROR", null];
-      if ("refused" in result) return ["BLOCKED", null];
-      // An optional turn that cannot be made simply stays quiet; one that must answer says why.
-      if ("failed" in result) return [turn.optional ? "PASSED" : result.failed, null];
+      if ("pass" in result) return turn.optional ? unshown("PASSED") : unshown("ERROR", "EMPTY");
+      if ("refused" in result) return unshown("BLOCKED", "REFUSED");
+      // An optional turn that cannot be made simply stays quiet; one that must answer says why. In a group with nothing
+      // left for today somebody should say so: the database knows whether it is this one (chat_finish).
+      if ("failed" in result) {
+        const quiet = turn.optional && (turn.direct || turn.replyTo !== "OWNER" || result.failed === "UNAVAILABLE");
+        return unshown(quiet ? "PASSED" : result.failed, result.failed);
+      }
       // What the model read in the Owner's words, when the word list had not already found something as
       // serious. The mark goes first and in any case: it is the server's alone. The Owner's own agent is not asked.
       const marked = splitCrisis(result.messages);
       const known = turnCrisis(turn)?.level;
-      const crisis = marked.level === null || turn.replyTo !== "OWNER" || trace.channel === "EXTERNAL" || known === "HIGH" || known === marked.level
+      crisis = marked.level === null || turn.replyTo !== "OWNER" || trace.channel === "EXTERNAL" || known === "HIGH" || known === marked.level
         ? undefined : marked.level;
       // An action of its own, where it may do one; its mark is removed from the text either way.
       const acted = splitAction(marked.messages);
       const action = turn.canAct && acted.action !== null ? acted.action : undefined;
-      // The same for reminders: set and cancelled only while it answers the Owner where it may, and
-      // a note the safety scan would stop or change is not kept as a reminder.
+      // The same for reminders: set and cancelled only while it answers the Owner where it may. A note the safety
+      // scan would stop is not kept: the reminder is asked for without one, and the Owner is told that it was not set.
       // A post it shares, from those it was shown; the mark goes either way.
       const shared = splitShare(acted.messages, turn.sharable);
-      const reminded = splitReminders(shared.messages, turn.reminders);
+      const reminded = splitReminders(shared.messages, turn.reminders, turn.timeZone);
       const cancel = turn.canRemind ? reminded.cancel : [];
-      const set = turn.canRemind && reminded.set !== undefined && this.#safety.scanOutput(reminded.set.note).decision === "ALLOW" ? reminded.set : undefined;
-      const reminders: ReminderChange | undefined = set === undefined && cancel.length === 0 ? undefined
-        : { ...(set && { set }), ...(cancel.length > 0 && { cancel }) };
+      const set = !turn.canRemind ? [] : reminded.set.map(one => this.#safety.scanOutput(one.note).decision === "BLOCK" ? { ...one, note: "" } : one);
+      const reminders: ReminderChange | undefined = set.length === 0 && cancel.length === 0 ? undefined
+        : { ...(set.length > 0 && { set }), ...(cancel.length > 0 && { cancel }) };
       // And its mood: kept only where it was told how to change it, and its cause only if the scan lets it pass.
       // The Owner's own agent is never told about it, so it neither changes the mood nor speaks in it.
       const feels = turn.canFeel === true && trace.channel !== "EXTERNAL";
@@ -798,48 +935,47 @@ export class ChatReplies {
       // reads it without them (`shown`), and the voice makes the sounds. One that is only marks is nothing.
       const shown = (part: { text: string; voice: false | Emotion | null }) => part.voice === false ? part.text : unvoiced(part.text);
       const spoken = felt.messages.map(message => splitVoice(message.trim())).filter(part => shown(part).length > 0);
-      // The Owner's own rules over what it says (正则替换). Rules that would leave nothing of the reply are not followed.
+      // The Owner's own rules over what it says (正则替换). Rules that would leave nothing of the reply, or a message too long to send, are not followed.
       const rules = turn.companion.settings.replyRules;
       const after = applyRules(spoken.map(part => part.text), rules);
       const ruled = spoken.map((part, i) => ({ ...part, text: after[i]!.trim() })).filter(part => shown(part).length > 0);
-      const said = ruled.length > 0 ? ruled : spoken;
+      const said = ruled.length > 0 && ruled.every(part => part.text.length <= MAX_CHARS) ? ruled : spoken;
       // Messages joined into the last one are text: joined as the Owner reads them.
       const merged = (i: number) => said.length > MAX_MESSAGES && i >= MAX_MESSAGES - 1;
       const parts = said.map((part, i) => merged(i) ? shown(part) : part.text);
       const messages = mergeReplyMessages(parts, MAX_MESSAGES);
       // The model read a crisis and wrote nothing but its mark: the Owner gets a caring line, and the crisis is recorded.
       if (messages.length === 0 && action === undefined && marked.level !== null && turn.replyTo === "OWNER") {
-        const instead = caring(known === "HIGH" ? await helpText(port) : "");
+        const instead = caring(known === "HIGH" || marked.level === "HIGH" ? await helpText(port) : "");
         trace.voice = instead.map(() => silent ?? "NO_MARK");
         return ["SENT", instead, undefined, undefined, undefined, undefined, undefined, undefined, undefined, crisis];
       }
       // Nothing to say (and nothing done) or an over-long message is the model misbehaving, not a safety problem: it may be retried.
-      if ((messages.length === 0 && action === undefined) || messages.some(text => text.length > MAX_CHARS)) return ["ERROR", null];
+      if (messages.length === 0 && action === undefined) return unshown("ERROR", "EMPTY");
+      if (messages.some(text => text.length > MAX_CHARS)) return unshown("ERROR", "TOO_LONG");
       // In a crisis it was given the help lines to pass on: those numbers are not masked as private.
-      const help = known === "HIGH" ? await helpText(port) : "";
+      const help = known === "HIGH" || crisis === "HIGH" ? await helpText(port) : "";
       const keep = helpNumbers(help);
       const scans = messages.map(text => this.#safety.scanOutput(text, keep));
-      if (scans.some(scan => scan.decision === "BLOCK")) return ["BLOCKED", null];
-      // Between the two of them a number or an address stays as it was said: the Owner is the only one who reads it.
-      const safe = scans.map((scan, i) => (turn.direct ? messages[i]! : scan.sanitized).trim());
-      // Redaction markers can make a message longer than the database accepts.
-      if (safe.some(text => text.length > MAX_CHARS)) return ["ERROR", null];
+      if (scans.some(scan => scan.decision === "BLOCK")) return unshown("BLOCKED");
+      // A number or an address stays as it was said, in a group too: the Owner of all of them is the only one who reads it.
+      const safe = messages.map(text => text.trim());
       // What the Owner reads: a voice message without its sound marks, whether it is said or ends up as text.
       const bodies = safe.map((text, i) => merged(i) || said[i]!.voice === false ? text : unvoiced(text));
       // The content rules, over all it says and what it would have kept: a reply they stop leaves nothing
       // behind, but for the crisis it read. Where nobody waits for one it stays quiet (a reminder is then delivered in plain words).
       const unasked = turn.optional || Boolean(turn.reach);
-      const words = [...bodies, set?.note ?? "", mood?.cause ?? ""].join("\n"), before = turn.history.map(message => message.body ?? "").join("\n");
+      const words = [...bodies, ...set.map(one => one.note), mood?.cause ?? ""].join("\n"), before = turn.history.map(message => message.body ?? "").join("\n");
       // In a group it is said to the others too, or about them: one of them may be a child.
       const others = turn.direct ? [] : turn.members.map(member => member.companionId).filter(id => id !== turn.companion.companionId);
       const setting = await childAmong(port.content, words, others, before) ?? settingOf(turn.companion.identity, before);
       if (await stops(port.content, "REPLY", words, turn.replyId, unasked ? "DROPPED" : "REPLACED", setting)) {
-        if (unasked) return ["PASSED", null];
+        if (unasked) return unshown("PASSED");
         const instead = known === undefined && crisis === undefined ? [wayOut(turn.replyId)] : caring(help);
         trace.voice = instead.map(() => silent ?? "REDACTED");
         return ["SENT", instead, undefined, undefined, undefined, undefined, undefined, undefined, undefined, crisis];
       }
-      // Why each message is text, or null when it is to be said. When more than three came, the third
+      // Why each message is text, or null when it is to be said. When more than twelve came, the last
       // holds the rest joined together: that one is text. So is a message with a phone number or an address
       // in it: the speech provider is not given those.
       const results = safe.map((_text, i): VoiceResult | null => silent
@@ -857,7 +993,7 @@ export class ChatReplies {
       // The Owner's own key or agent: why it failed, or that it did not answer within the turn's time.
       if (error instanceof ConnectionFailed) trace.connection = error.reason;
       else if (error instanceof ModelTimeout && trace.channel !== "PLATFORM") trace.connection = "UNREACHABLE";
-      return ["ERROR", null]; // the model failed, timed out, or answered in the wrong shape
+      return unshown("ERROR", faultOf(error)); // the model failed, timed out, or answered in the wrong shape
     }
   }
 }

@@ -1,5 +1,3 @@
-export type ImportStatus = "UPLOADED" | "QUARANTINED" | "REVIEWABLE" | "APPROVED" | "REJECTED";
-
 export type FindingType =
   | "PROMPT_DIRECTIVE"
   | "POSSIBLE_PROMPT_INJECTION"
@@ -65,47 +63,5 @@ export interface NormalizedIdentityDraft {
   readonly excludedLegacyMetadataPaths: readonly string[];
 }
 
-export interface CompanionIdentity {
-  readonly id: string;
-  readonly companionId: string;
-  readonly version: number;
-  readonly displayName: string;
-  readonly identitySummary?: string;
-  readonly personaTraits: readonly string[];
-  readonly speakingStyle: Record<string, unknown>;
-  readonly values: readonly string[];
-  readonly boundaries: readonly string[];
-  readonly aspirations: readonly string[];
-  readonly appearance: Record<string, unknown>;
-  readonly pronouns?: string;
-  readonly togetherSince?: string;
-  readonly sourceManifest: {
-    readonly importId: string;
-    readonly originalSha256: string;
-    readonly parserVersion: string;
-    readonly policyVersion: string;
-    readonly approvedCandidateIds: readonly string[];
-  };
-  readonly contentHash: string;
-  readonly createdBy: "IMPORT_FIREWALL";
-  readonly approvedByOwnerAt: string;
-  readonly supersedesIdentityId?: string;
-}
-
 /** CHARACTER_CARD_JSON_V2: a card with its fields under `data`, spec V2 or V3 (they are read alike). */
 export type ImportSourceFormat = "CHARACTER_CARD_JSON_V2" | "LEGACY_CHARACTER_JSON" | "UNKNOWN";
-
-export interface ImportReview {
-  readonly id: string;
-  readonly status: ImportStatus;
-  readonly statusHistory: readonly ImportStatus[];
-  readonly originalSha256: string;
-  readonly byteLength: number;
-  readonly parserVersion: string;
-  readonly policyVersion: string;
-  readonly sourceFormat: ImportSourceFormat;
-  readonly draft?: NormalizedIdentityDraft;
-  readonly findings: readonly ImportFinding[];
-  readonly rejectionCode?: string;
-  readonly approvedIdentityId?: string;
-}

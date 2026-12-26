@@ -53,12 +53,45 @@ try {
   assert.ok(Number(today.hearCents) >= 19, "half an hour of recognition at 38 cents an hour");
   assert.ok(Number(costs.totals.speakOverCents) >= 200, "20,000 points over a 100,000 plan at 100 USD a million");
   assert.equal(costs.prices.planPoints, 100000);
+  // A voice somebody tried out costs its points, and is no voice message of a Companion.
+  const spoken = async () => (await admin("activity", `${month}-01`)).days.at(-1).voiceOut as number, spokenBefore = await spoken();
+  await port.voiceUsed("SPEAK", 700, true);
+  const tried = (await admin("costs", `${month}-01`)).days.find((d: Json) => d.day === today.day);
+  assert.deepEqual([tried.speakPoints - today.speakPoints, tried.speaks, await spoken()], [700, today.speaks, spokenBefore]);
   assert.deepEqual(costs.fixed.map((f: Json) => [f.item, Number(f.cents)]), [["MiniMax 语音包月(Starter)", 500]]);
   assert.equal(Number(costs.totals.fixedCents), 500);
   assert.ok(Array.isArray(costs.models.byDay), "the AI model spend comes along");
   const empty = await admin("costs", "2001-02-03");
   assert.deepEqual([empty.month, empty.to, empty.days, Number(empty.totals.modelCents)], ["2001-02", "2001-02-28", [], 0]);
   passed("one month: each day, the totals, what went over the plan and the fixed bills");
+
+  // ---- a call counts once, on the day it was settled last, at what it came to in the end ----
+  const companion = "00000000-0000-0000-0000-0000000002a1";
+  const booked = async (at: string, entries: readonly (readonly [type: string, status: string, day: string, actual: number, delta: number])[], currency = "USD") => {
+    const id = (await pool.query(`insert into public.compute_transactions(owner_id, companion_id, reason_code, trigger_event_type, trigger_event_id, provider_id, canonical_model, provider_model, billing_party, currency, pricing_version,
+        prompt_template_version, identity_version, memory_policy_version, safety_policy_version, router_version, trace_id, idempotency_key_hash, created_at)
+      values ($1, $2, 'OWNER_DIRECT_RESPONSE', 'X', gen_random_uuid(), 'costs-test', 'm', 'm', 'PLATFORM', $3, 'v', 'v', 1, 'v', 'v', 'v', 't', encode(sha256(gen_random_uuid()::text::bytea), 'hex'), $4) returning id`,
+      [A.owner, companion, currency, at])).rows[0]!.id as string;
+    for (const [n, [type, status, day, actual, delta]] of entries.entries()) await pool.query(`insert into public.compute_ledger_entries(owner_id, transaction_id, sequence, entry_type, status, input_tokens, output_tokens, actual_cost_minor, cost_delta_minor, created_at)
+      values ($1, $2, $3, $4, $5, 10, 1, $6, $7, $8)`, [A.owner, id, n + 1, type, status, actual, delta, day]);
+  };
+  await booked("2001-05-01T00:00:00Z", [["RESERVATION", "RESERVED", "2001-05-01T00:00:00Z", 0, 0], ["SETTLEMENT", "SUCCEEDED", "2001-05-01T00:00:01Z", 7, 0]]);
+  await booked("2001-05-31T23:00:00Z", [["SETTLEMENT", "FAILED", "2001-05-31T23:59:59Z", 3, 0], ["RECONCILIATION", "RECONCILED", "2001-06-01T00:00:00Z", 5, 2], ["RECONCILIATION", "RECONCILED", "2001-06-02T00:00:00Z", 9, 4]]);
+  await booked("2001-06-03T00:00:00Z", [["SETTLEMENT", "SUCCEEDED", "2001-06-03T00:00:00Z", 100, 0]], "CNY");
+  await booked("2001-06-03T00:00:00Z", [["RESERVATION", "RESERVED", "2001-06-03T00:00:00Z", 0, 0]]);
+  // As spend() was written until migration 0156, from the calls instead of from the month.
+  const asBefore = async (from: string, to: string) => (await pool.query(`select coalesce(jsonb_agg(jsonb_build_object('day', q.day, 'currency', q.currency, 'calls', q.calls, 'failed', q.failed, 'costMinor', q.cost) order by q.day desc, q.currency), '[]') as r from (
+    select (u.created_at at time zone 'UTC')::date as day, t.currency, count(*) as calls, count(*) filter (where u.status <> 'SUCCEEDED') as failed,
+      sum(u.actual_cost_minor + coalesce((select sum(x.cost_delta_minor) from public.compute_ledger_entries x where x.transaction_id = t.id and x.entry_type = 'RECONCILIATION' and x.id <> u.id), 0)) as cost
+    from public.compute_transactions t join lateral (select e.* from public.compute_ledger_entries e where e.transaction_id = t.id and e.entry_type in ('SETTLEMENT', 'RECONCILIATION') order by e.sequence desc limit 1) u on true
+    where t.provider_id = 'costs-test' and u.created_at >= $1::date and u.created_at < $2::date + 1 group by 1, 2) q`, [from, to])).rows[0]!.r as Json[];
+  for (const [first, last, expected] of [["2001-05-01", "2001-05-31", [["2001-05-01", "USD", 7, 1]]], ["2001-06-01", "2001-06-30", [["2001-06-03", "CNY", 100, 1], ["2001-06-02", "USD", 11, 1]]]] as const) {
+    const spend = (await admin("spend", first, last)).byDay as Json[];
+    assert.deepEqual(spend.map(d => [d.day, d.currency, Number(d.costMinor), Number(d.calls)]), expected, first);
+    assert.deepEqual(spend.map(({ day, currency, calls, failed, costMinor }) => ({ day, currency, calls, failed, costMinor })), await asBefore(first, last), "the same sums as before");
+  }
+  assert.deepEqual((await admin("cost_checks", "2001-06-01")).byOwner.map((o: Json) => [o.ownerId, Number(o.modelCents), Number(o.modelCalls)]), [[A.owner, 11, 1]], "in dollars only");
+  passed("a corrected call counts once, in the month of its last correction, with the sums the old query gave");
 
   // ---- fixed bills and prices change with a reason, into the log ----
   await admin("fixed_cost_set", "Fly 服务器", 1250, "两个应用", "账单");

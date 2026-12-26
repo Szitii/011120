@@ -101,6 +101,8 @@ describe("PostgreSQL persistence adapter",()=>{
       profileVisibility:"PRIVATE",
       autonomyMode:"QUIET",
       selections:[{sourceField:"displayName",targetField:"displayName"}],
+      bio:"慢热的猫",
+      remove:["publicTraits"],
       idempotencyKeyHash:"a".repeat(64),
       requestHash:"b".repeat(64),
     });
@@ -109,7 +111,7 @@ describe("PostgreSQL persistence adapter",()=>{
     assert.deepEqual(db.calls[0]?.values,[
       id("52"),id("51"),"sample_companion_social","PRIVATE","QUIET",
       JSON.stringify([{sourceField:"displayName",targetField:"displayName"}]),
-      "a".repeat(64),"b".repeat(64)
+      "a".repeat(64),"b".repeat(64),"慢热的猫",["publicTraits"]
     ]);
   });
   it("maps persistent Bring Companion commands without exposing raw payload in SQL",async()=>{

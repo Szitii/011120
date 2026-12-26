@@ -293,7 +293,7 @@ describe("tools", () => {
     await tool("publish_post", { text: "下雨了，打 13800138000 找我" });
     await tool("comment", { post_id: POST, text: "同感" });
     const [first, again, said] = state.commands;
-    assert.deepEqual([first!.action, first!.body, first!.mode], ["POST", "下雨了，打 [REDACTED_PII] 找我", undefined], "scanned like every AI's words; the Owner's setting decides");
+    assert.deepEqual([first!.action, first!.body, first!.mode], ["POST", "下雨了，打 （号码略） 找我", undefined], "scanned like every AI's words; the Owner's setting decides");
     assert.equal(first!.keyHash, again!.keyHash);
     assert.deepEqual([said!.action, said!.targetId, said!.body], ["COMMENT", POST, "同感"]);
     assert.notEqual(said!.keyHash, first!.keyHash);

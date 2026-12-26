@@ -5,9 +5,10 @@ import { createMobileDevHttpServer } from "../src/dev/mobile-http-server.ts";
 import { createPgPool } from "../src/persistence/postgres/index.ts";
 import type { MemoryJob, MemoryNote } from "../src/chat/port.ts";
 import { replyPrompt } from "../src/chat/prompt.ts";
+import { ProviderError } from "../src/chat/providers.ts";
 import { ChatReplies, type MemoryAnswer } from "../src/chat/replies.ts";
 import type {
-  AccountExport, CompanionMemory, CompanionPersona, CompanionSkills, MemoryList, OwnSkill, PersonaRefusal, PersonaTemplateList, SkillRefusal, WorldEntry, WorldEntryList, WorldEntryRefusal,
+  AccountExport, ChatSettings, CompanionMemory, CompanionPersona, CompanionSkills, MemoryList, OwnSkill, PersonaRefusal, PersonaTemplateList, SkillRefusal, WorldEntry, WorldEntryList, WorldEntryRefusal,
 } from "../../contracts/chat.ts";
 import { PostgresChatAdapter } from "../src/chat/postgres.ts";
 import { PgOwnerExecutor } from "../src/persistence/postgres/index.ts";
@@ -51,9 +52,30 @@ try {
   assert.equal(audit.rows[0]!.n, 1);
   passed("added by hand: idempotent, Owner-scoped, audited");
 
+  // ---- put right in place (migration 0152) ----
+  {
+    const one = `${path}/${added.data.id}`;
+    const put = async (change: object) => (await call<CompanionMemory>(0, one, "PATCH", change)).data;
+    assert.deepEqual(await put({ important: true }), { ...added.data, important: true });
+    assert.deepEqual(await put({ body: " 主人不怕黑了 " }), { ...added.data, body: "主人不怕黑了", important: true }, "the same memory, with the day it was noted");
+    assert.deepEqual(await put({ body: "主人怕黑", important: false }), { ...added.data, important: false });
+    const secret = await call(0, one, "PATCH", { body: "password: hunter2hunter2" });
+    assert.deepEqual([secret.status, secret.data], [422, { code: "MEMORY_REFUSED", reason: "CREDENTIAL" }], "as when one is added");
+    assert.equal((await call(0, one, "PATCH", {})).status, 400);
+    assert.equal((await call(1, one, "PATCH", { body: "别人的" })).status, 404);
+    assert.equal((await call(0, `${path}/${randomUUID()}`, "PATCH", { body: "没有" })).status, 404);
+    // One it noted down itself: marked, the words stay its own; reworded, they are the Owner's, and the notes leave them alone.
+    const auto = (await pool.query("insert into companion_private.companion_memories(companion_id, body, source, importance) values ($1, '主人对花生酱过敏', 'AUTO', 1) returning id", [A.companion])).rows[0].id as string;
+    assert.deepEqual(await call<CompanionMemory>(0, `${path}/${auto}`, "PATCH", { important: false }).then(({ data }) => [data.source, data.important]), ["AUTO", false]);
+    assert.deepEqual(await call<CompanionMemory>(0, `${path}/${auto}`, "PATCH", { body: "主人对花生过敏", important: true }).then(({ data }) => [data.source, data.important, data.body]), ["OWNER", true, "主人对花生过敏"]);
+    assert.equal((await pool.query("select count(*)::int n from public.audit_events where action = 'MEMORY_UPDATE' and target_id = $1", [auto])).rows[0]!.n, 2);
+    await pool.query("delete from companion_private.companion_memories where id = $1", [auto]);
+    passed("put right in place: words, weight or both; its day stays; reworded it is the Owner's own");
+  }
+
   // ---- from an imported card ----
   const card = { spec: "chara_card_v2", data: { name: "Remi", description: "Remembers small things.",
-    memories: ["我们一起看过海", "主人的生日在三月", "my key is sk-abcdefghijklmnop1234"] } };
+    memories: ["我们一起看过海", "主人的生日在三月", "sk-abcdefghijklmnop1234"] } };
   const review = (await call<Review>(0, "companion-imports", "POST", card)).data;
   const memoryCandidates = review.draft.candidates.filter(c => c.field === "memory");
   assert.deepEqual(memoryCandidates.map(c => [c.value, c.approvable]),
@@ -367,7 +389,7 @@ try {
   const asOwner = async () => {
     const client = await pool.connect();
     await client.query("begin");
-    await client.query("set local role authenticated");
+    await client.query("set local role companion_api");
     await client.query("select set_config('request.jwt.claim.sub', $1, true)", [A.subject]);
     return client;
   };
@@ -466,7 +488,7 @@ try {
     await talk(400, 30, 1, 20);
     const later = await claim();
     assert.deepEqual([later.summary!.body, later.summary!.until.slice(0, 10)], [(await kept())!.body, (await kept())!.covers_until.toISOString().slice(0, 10)], "older talk is out of sight: the reply is told what it was");
-    assert.match(replyPrompt(later).system, /你们更早聊过的（[^\n]*\n主人在准备考试/);
+    assert.match(replyPrompt(later).user, /【[^\n]*\n\n你们更早聊过的（[^\n]*\n主人在准备考试/, "behind the talk, so that the talk is not read anew whenever it is written on");
     // The next look gets it to write on; one that wrote none keeps it.
     await notes({ summary: "主人考完了，电影还没看。" }, jobs).remember(A.companion, portA);
     assert.match(jobs[1]!.summary!, /^主人在准备考试/);
@@ -544,6 +566,34 @@ try {
     await pool.query("delete from companion_private.companion_memories where companion_id = $1", [A.companion]);
     passed("a deleted memory and a recalled message are gone from the summary too, also when a look is being written at that moment");
 
+    // ---- what is said while 自动记忆 is off (migration 0152) ----
+    {
+      const level = async (autoMemory: string) => {
+        const now = (await call<ChatSettings>(0, `companions/${A.companion}/chat-settings`)).data;
+        assert.equal((await call<ChatSettings>(0, `companions/${A.companion}/chat-settings`, "PUT", { ...now, autoMemory })).data.autoMemory, autoMemory);
+      };
+      await pool.query("delete from companion_private.chat_messages where chat_id = $1", [chat]);
+      await pool.query("update companion_private.memory_notes set covers_until = null where companion_id = $1", [A.companion]);
+      await level("OFF");
+      await talk(20, 30, 1);
+      await pool.query("update companion_private.chat_messages set body = '关着时说的' where chat_id = $1", [chat]);
+      await level("SOMETIMES");
+      assert.equal(await notes({}, jobs).remember(A.companion, portA), "NOT_DUE", "nothing of it is there to read");
+      const since = (await covered()).covers_until;
+      await level("OFTEN");
+      assert.deepEqual((await covered()).covers_until, since, "from one pace to another nothing is skipped");
+      for (let i = 0; i < 15; i += 1) await send(`打开以后说的 ${i}`);
+      assert.equal(await notes({}, jobs).remember(A.companion, portA), "DONE");
+      assert.deepEqual([...new Set(jobs.at(-1)!.messages.map(m => m.body.replace(/\d+$/, "")))], ["打开以后说的 "]);
+      // Switched off while a look is being written: what it brings is not kept.
+      for (let i = 0; i < 15; i += 1) await send(`再说一句 ${i}`);
+      const during = new ChatReplies({ reply: async () => ({ pass: true }), memory: async () => { await level("OFF"); return { memories: [{ body: "主人在挑婴儿床", replaces: null }], summary: "聊了婴儿床。" }; } });
+      assert.equal(await during.remember(A.companion, portA), "FAILED");
+      await nothingLeft("given up with the switch");
+      await level("SOMETIMES");
+      passed("said while 自动记忆 is off, or being noted down as it is switched off: never remembered");
+    }
+
     // ---- a talk gone quiet ----
     const due = async (platform = true) => (await new PgOwnerExecutor(pool, null).query<{ payload: { companionId: string; subject: string }[] }>(
       "select public.memory_due(10, $1) as payload", [platform])).rows[0]!.payload;
@@ -567,7 +617,13 @@ try {
     assert.deepEqual([await down.remember(A.companion, portA), await due()], ["FAILED", []]);
     await pool.query("update companion_private.memory_notes set failed_at = now() - interval '30 minutes' where companion_id = $1", [A.companion]);
     assert.deepEqual(await due(), []);
-    assert.equal(await notes({}).remember(A.companion, portA), "DONE");
+    // A talk the provider calls a wrong request would be one every time: it counts as read, and what is said after it is noted down.
+    const wrong = new ChatReplies({ reply: async () => ({ pass: true }), memory: async () => { throw new ProviderError("x", 400); } });
+    assert.deepEqual([await wrong.remember(A.companion, portA), await due()], ["DONE", []]);
+    await says("我周五下午两点要去面试，有点紧张，睡不着", 35);
+    await pool.query("update companion_private.memory_notes set failed_at = null where companion_id = $1", [A.companion]);
+    assert.equal(await notes({}, jobs).remember(A.companion, portA), "DONE");
+    assert.equal(jobs.at(-1)!.messages.length, 1, "only what came after");
     // An agent of the Owner's keeps its own memories.
     await says("我周五下午两点要去面试，有点紧张，睡不着", 35);
     await pool.query(`insert into companion_private.companion_connections(companion_id, kind, name, base_url, secret, secret_hint, consented_at)
@@ -598,13 +654,6 @@ try {
     await room({ body: "主人搬到了上海", replaces: lasting, importance: 2 });
     assert.equal((await has("主人搬到了上海"))!.important, true, "what takes the place of a lasting fact is one");
     assert.equal((await pool.query("select count(*)::int as n from companion_private.companion_memories where companion_id = $1 and source = 'OWNER'", [A.companion])).rows[0]!.n, 100);
-    await pool.query("delete from companion_private.companion_memories where companion_id = $1", [A.companion]);
-    // The API server from before the migration hands in plain sentences, and is understood.
-    await says("我周五下午两点要去面试，有点紧张，睡不着", 35);
-    const old = await portA.memoryBegin(A.companion) as MemoryJob;
-    const plain = await new PgOwnerExecutor(pool, A.subject).query<{ payload: { added: number } }>(
-      "select public.memory_auto_finish($1,$2,$3::text[],$4::uuid[],$5::jsonb) as payload", [A.companion, old.claimId, ["主人周五面试"], [null], null]);
-    assert.equal(plain.rows[0]!.payload.added, 1);
     await pool.query("delete from companion_private.companion_memories where companion_id = $1", [A.companion]);
     passed("at 200 the least important goes first, never what the Owner wrote");
 

@@ -69,10 +69,16 @@ if [ "$ok" != "1" ]; then
   echo "先看 fly logs -a $APP 和 fly status -a ${APP}。没有打版本标签。" >&2
   exit 1
 fi
-if [ "$DEPLOY_TO" = production ] && ! git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
-  git tag "$TAG" "$HEAD_COMMIT"
-  git push -q origin "$TAG"
-  echo "打了标签 ${TAG}。"
+tagged=1
+if [ "$DEPLOY_TO" = production ]; then
+  git rev-parse -q --verify "refs/tags/$TAG" >/dev/null || git tag "$TAG" "$HEAD_COMMIT"
+  # 每次都推：上一次可能打了标签却没推上去。GitHub 上已经有它时什么都不会变。
+  if git push -q origin "refs/tags/$TAG"; then echo "标签 ${TAG} 在 GitHub 上了。"; else tagged=0; fi
 fi
 echo "部署完成。"
 if [ "$DEPLOY_TO" = production ]; then echo "接着部署管理后台，让它和服务器是同一个版本：cd $PWD && fly deploy -c fly.admin.toml --ha=false"; fi
+if [ "$tagged" = 0 ]; then
+  echo "【还差一步】新版本已经在线上了，但标签 $TAG 没有推到 GitHub。网络好了以后运行：cd $PWD && git push origin refs/tags/$TAG" >&2
+  echo "不补上的话，检查会以为线上还是更早的版本，改动已经在线上执行过的迁移也不会被拦下。" >&2
+  exit 1
+fi

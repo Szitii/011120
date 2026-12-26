@@ -9,7 +9,7 @@ import { createPgPool } from "../src/persistence/postgres/index.ts";
 import type {
   ActorContext, CommunityNotification, CommunityPage, CommunityPost, CommunityProfile,
 } from "../../contracts/community.ts";
-import type { ActiveIdentityContextView as ActiveIdentityContext, OwnerCompanionSummaryView } from "../src/http/types.ts";
+import type { ActiveIdentityContext, OwnerCompanionSummary } from "../../contracts/owner.ts";
 
 const connectionString = process.env.DATABASE_URL;
 if (!connectionString || process.env.COMPANION_SOCIAL_DEV_DATABASE !== "1") {
@@ -41,17 +41,21 @@ const stubUsers = new Map([
   ["token-a", "00000000-0000-0000-0000-0000000000a1"],
   ["token-b", "00000000-0000-0000-0000-0000000000b1"],
 ]);
-const project = realAuth ? required("SUPABASE_URL") : await listen(createServer((request, response) => {
-  assert.equal(request.url, "/auth/v1/user");
+// As Supabase answers: a token of nobody's is a bad one, and one whose sign-in was ended (auth.sessions) is told so.
+const project = realAuth ? required("SUPABASE_URL") : await listen(createServer(async (request, response) => {
   assert.equal(request.headers.apikey, publishableKey);
+  if (request.url === "/auth/v1/health") { response.end("{}"); return; }
+  assert.equal(request.url, "/auth/v1/user");
   const token = request.headers.authorization?.slice("Bearer ".length) ?? "";
   const subject = stubUsers.get(token);
+  const refuse = (code: string) => response.writeHead(403, { "content-type": "application/json" }).end(JSON.stringify({ code: 403, error_code: code, msg: "refused" }));
   if (token === "upstream-error") response.writeHead(503).end();
   else if (token === "anonymous") response.end(JSON.stringify({
     id: stubUsers.get("token-a"), role: "authenticated", is_anonymous: true,
   }));
-  else if (subject) response.end(JSON.stringify({ id: subject, role: "authenticated", is_anonymous: false }));
-  else response.writeHead(403).end();
+  else if (!subject) refuse("bad_jwt");
+  else if ((await pool.query("select 1 from auth.sessions where user_id = $1", [subject])).rowCount === 0) refuse("session_not_found");
+  else response.end(JSON.stringify({ id: subject, role: "authenticated", is_anonymous: false }));
 }));
 
 async function auth(path: string, body?: unknown, bearer?: string) {
@@ -77,6 +81,7 @@ async function login(letter: "A" | "B"): Promise<Login> {
 }
 
 try {
+  if (!realAuth) await pool.query("insert into auth.sessions(user_id) select unnest($1::uuid[])", [[...stubUsers.values()]]);
   const base = await listen(createSupabaseMobileHttpServer({ pool, supabaseUrl: project, publishableKey }));
   async function call<T>(token: string | undefined, path: string, method = "GET", body?: unknown) {
     const response = await fetch(`${base}/v0/${path}`, {
@@ -115,7 +120,7 @@ try {
   console.log("Account integration 1: verified subject, fixed-token rejection and distinct Owner mappings");
 
   for (const [token, own, other] of [[tokenA, aiA, aiB], [tokenB, aiB, aiA]] as const) {
-    const roster = await call<{ items: OwnerCompanionSummaryView[] }>(token, "companions");
+    const roster = await call<{ items: OwnerCompanionSummary[] }>(token, "companions");
     assert.equal(roster.status, 200);
     assert.deepEqual(roster.data.items.map(item => item.companionId), [own.id]);
     const switchIdentity = (actor: ActorContext) => call<ActiveIdentityContext>(
@@ -172,6 +177,7 @@ try {
     const signUp = async (email: string) => {
       const id = randomUUID();
       await pool.query("insert into auth.users(id, email) values ($1, $2)", [id, email]);
+      await pool.query("insert into auth.sessions(user_id) values ($1)", [id]);
       await pool.query("insert into auth.identities(user_id, identity_data) values ($1::uuid, jsonb_build_object('sub', $1::uuid::text, 'email', $2::text))", [id, email]);
       return id;
     };
@@ -186,6 +192,40 @@ try {
     const owners = await pool.query("select id, status from public.owners where auth_user_id = $1", [subject]);
     assert.deepEqual(owners.rows, [{ id: first.data.activeSubject.id, status: "ACTIVE" }]);
     console.log("Account integration 4b: first sign-in creates one ACTIVE Owner and is idempotent");
+
+    // ---- a database that takes no writes (its disk is full): everything on file can still be read ----
+    const chat = await call<{ id: string }>("token-a", "chats", "POST", { companionIds: [aiA.id] });
+    assert.ok([200, 201].includes(chat.status));
+    // Pages that make their row, or hold it, when they are opened: opened before, as they have been by whoever uses the app.
+    const pages = ["chat-settings", "diary-settings", "anniversary", "badges"].map(page => `companions/${aiA.id}/${page}`);
+    for (const path of pages) assert.equal((await call("token-a", path)).status, 200, path);
+    await pool.query("update companion_private.owner_visits set last_at = now() - interval '2 hours'"); // so that today's visit is due to be written down
+    const noWrites = new URL(connectionString);
+    noWrites.searchParams.set("options", "-c default_transaction_read_only=on");
+    const readOnlyPool = createPgPool(noWrites.href);
+    const { error } = console;
+    const lines: string[] = [];
+    console.error = (line: string) => { lines.push(line); };
+    try {
+      const readOnly = await listen(createSupabaseMobileHttpServer({ pool: readOnlyPool, supabaseUrl: project, publishableKey }));
+      const ask = async (path: string, method = "GET", body?: unknown) => (await fetch(`${readOnly}/${path}`, { method,
+        headers: { authorization: "Bearer token-a", "content-type": "application/json", "idempotency-key": randomUUID() }, ...(body ? { body: JSON.stringify(body) } : {}) }));
+      for (const path of ["account/standing", "identity-context", "legal", "companions", "chats", `chats/${chat.data.id}`, "features", "badges", "wallet",
+        `community/feed?actorKind=OWNER&actorId=${A.id}`, `companions/${aiA.id}/persona`, `companions/${aiA.id}/memories`, ...pages]) {
+        assert.deepEqual([path, (await ask(`v0/${path}`)).status], [path, 200]);
+      }
+      assert.equal((await ask(`v0/chats/${chat.data.id}/messages/${randomUUID()}/audio`)).status, 404, "a voice message is looked for");
+      assert.deepEqual(lines, []);
+      assert.equal((await ask(`v0/chats/${chat.data.id}/messages`, "POST", { body: "在吗" })).status, 503, "and a write may be tried again later");
+      assert.equal((await ask("v0/export")).status, 503, "an export too: it is put on record");
+      assert.match(lines[0]!, /"sqlState":"25006"/);
+      const health = await (await ask("healthz")).json() as Record<string, unknown>;
+      assert.deepEqual([health.ok, health.database, health.signIn], [true, "READ_ONLY", "UP"]);
+    } finally {
+      console.error = error;
+      await readOnlyPool.end();
+    }
+    console.log("Account integration 4b2: a database without writes lets everybody read what they have");
 
     // ---- closing the account (migration 0083): kept on file, signed out for good, gone for everyone else ----
     // A sign-in token says when the password was last typed (`amr`); the Auth double accepts these two for the new user.
@@ -227,6 +267,23 @@ try {
       [`avatar/${randomUUID()}.jpg`, subject]);
     await uploadAvatar();
 
+    // A phone registered for notifications knows its sign-in, until that is ended somewhere else (a password changed on another phone).
+    const phone = "phone-lost-0001", signIn = (await pool.query("insert into auth.sessions(user_id) values ($1) returning id", [subject])).rows[0].id as string;
+    const lost = `e30.${Buffer.from(JSON.stringify({ sub: subject, session_id: signIn })).toString("base64url")}.signature`;
+    stubUsers.set(lost, subject);
+    const registered = async () => (await pool.query("select session_id, companion_private.push_signed_in(session_id) as signed_in from companion_private.push_devices where installation_id = $1", [phone])).rows;
+    const register = (token: string) => fetch(`${base}/v0/push-devices/${phone}`, { method: "PUT", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify({ platform: "ios", token: "ExponentPushToken[lost]" }) }).then(response => response.status);
+    assert.equal(await register("token-new"), 204, "a token that names no sign-in");
+    assert.deepEqual(await registered(), [{ session_id: null, signed_in: true }], "is sent to as before");
+    assert.equal(await register(lost), 204);
+    assert.deepEqual(await registered(), [{ session_id: signIn, signed_in: true }]);
+    await pool.query("delete from auth.sessions where id = $1", [signIn]);
+    assert.deepEqual(await registered(), [{ session_id: signIn, signed_in: false }]);
+    assert.equal(await register("token-new"), 204);
+    assert.deepEqual(await registered(), [{ session_id: null, signed_in: true }], "registered again without naming a sign-in, as an older server does: not held to the one before");
+    await assert.rejects(asSubject("select public.push_device_session($1, null)", [phone]), (error: unknown) => (error as { code?: string }).code === "42501", "only the server says which sign-in it was");
+
     // The password must have been typed within ten minutes: an older sign-in, or a token that does not say, is sent back.
     for (const token of [stale, "token-new"]) {
       const sentBack = await call<{ code: string }>(token, "account", "DELETE");
@@ -240,13 +297,14 @@ try {
     const taken = async (email: string) => (await pool.query(`select (select count(*)::int from auth.identities where email = lower($1))
       + (select count(*)::int from auth.users where lower(email) = lower($1)) as n`, [email])).rows[0].n;
     assert.equal(await taken(address), 2, "while the account is open its address is taken: by the user and by its identity");
-    // Voices cloned for this Owner (0133): one usable, one whose cloning never finished.
+    // Voices cloned for this Owner (0133): one usable, two whose cloning never finished, one of which the provider was asked for (0152).
     await pool.query(`insert into companion_private.owner_voices(id, owner_id, name, status, provider, provider_voice, consented_at) values
-      ('own-aaaaaaaaaaaa', $1, '我的声音', 'READY', 'minimax', 'pv-ready', now()), ('own-bbbbbbbbbbbb', $1, '没做完的', 'CLONING', null, null, now())`, [closing]);
+      ('own-aaaaaaaaaaaa', $1, '我的声音', 'READY', 'minimax', 'pv-ready', now()), ('own-bbbbbbbbbbbb', $1, '没做完的', 'CLONING', null, null, now()),
+      ('own-cccccccccccc', $1, '没回音的', 'CLONING', 'minimax', 'pv-maybe', now())`, [closing]);
     const closed = await call<{ closed: boolean }>(fresh, "account", "DELETE");
     assert.deepEqual([closed.status, closed.data], [200, { closed: true }], "no day: nothing goes by itself");
-    assert.deepEqual((await pool.query("select id, status, removed_at is not null as dated from companion_private.owner_voices where owner_id = $1", [closing])).rows,
-      [{ id: "own-aaaaaaaaaaaa", status: "REMOVED", dated: true }], "its voices are left marked, to be deleted at the provider; an unfinished one had made nothing there");
+    assert.deepEqual((await pool.query("select id, status, removed_at is not null as dated from companion_private.owner_voices where owner_id = $1 order by id", [closing])).rows,
+      [{ id: "own-aaaaaaaaaaaa", status: "REMOVED", dated: true }, { id: "own-cccccccccccc", status: "REMOVED", dated: true }], "its voices are left marked, to be deleted at the provider; one it was never asked for is nothing there");
     const after = (await pool.query(`select o.status, o.closed_at is not null as dated, u.banned_until > now() + interval '99 years' as banned,
         (select count(*)::int from auth.sessions s where s.user_id = u.id) as sessions,
         (select count(*)::int from companion_private.companion_connections x where x.companion_id = $2) as connections,
@@ -258,17 +316,19 @@ try {
     assert.deepEqual(after, { status: "DELETED", dated: true, banned: true, sessions: 0, connections: 0, keys: 0, audited: 1, posts: 1, companions: 1 },
       "signed out and its keys destroyed; what it wrote and made is kept on file");
     // No way back in, not even with the token that closed it; nobody else is touched.
-    for (const token of [fresh, stale, "token-new"]) {
+    for (const [token, status, code] of [[fresh, 403, "FORBIDDEN"], [stale, 403, "FORBIDDEN"], ["token-new", 401, "INVALID_TOKEN"]] as const) {
       const refused = await call<{ code: string }>(token, "identity-context");
-      assert.deepEqual([refused.status, refused.data.code], [403, "FORBIDDEN"]);
+      assert.deepEqual([refused.status, refused.data.code], [status, code], "the last is no token of Supabase's, and so does not say whose it is");
     }
-    assert.equal((await call(fresh, "account", "DELETE")).status, 403);
+    // What an app that is open asks for says that its sign-in is over, so it goes back to the sign-in page.
+    for (const [path, method] of [["account", "DELETE"], ["chats", "GET"], ["support", "GET"]] as const) {
+      assert.deepEqual([(await call(fresh, path, method)).status, path], [401, path]);
+    }
     assert.equal((await call(tokenA, "identity-context")).status, 200);
     await assert.rejects(uploadAvatar(), (error: unknown) => (error as { code?: string }).code === "42501", "a closed account uploads nothing");
-    // The one thing its sign-in still learns is that it is closed, and since when.
+    // The one thing its sign-in still learns, on whatever phone, is that it is closed, and since when.
     const standing = await call<{ status: string; since: string }>(fresh, "account/standing");
     assert.deepEqual([standing.status, Object.keys(standing.data).sort(), standing.data.status, Date.now() - Date.parse(standing.data.since) < 60_000], [200, ["since", "status"], "CLOSED", true]);
-    assert.equal((await call(fresh, "support")).status, 403, "unlike a suspended one");
     // Gone from the community: the profile, the post, the search.
     assert.deepEqual([(await community(tokenA, A, `profile/${mine.data.id}`)).status, (await community(tokenA, A, `posts/${said.data.id}`)).status, await finds()],
       [404, 404, false]);

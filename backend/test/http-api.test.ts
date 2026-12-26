@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { MvpApiBoundary, ApiAuthenticationError, type MvpHttpRequest, type OwnerApiPort } from "../src/http/index.ts";
+import type { ControlsResource, ImportReview, ProjectionResult } from "../../contracts/owner.ts";
+import { MvpApiBoundary } from "../src/http/mvp-api.ts";
+import { ApiAuthenticationError, type MvpHttpRequest, type OwnerApiPort } from "../src/http/types.ts";
 import { PostgresPersistenceError } from "../src/persistence/postgres/index.ts";
 import { Buckets, RequestLimits } from "../src/http/limits.ts";
 import { signedInAt } from "../src/http/supabase-owner-session.ts";
@@ -81,23 +83,23 @@ class OwnerPort implements OwnerApiPort {
     this.calls.push({ name: "life-read-all", input: before });
     return { read: 3 };
   }
-  async getControls(companionId: string) {
+  async getControls(companionId: string): Promise<ControlsResource> {
     this.calls.push({ name: "controls-get", input: companionId });
-    return { companionId, schemaVersion: 1 as const, revision: 1, settings: { socialTwinVisibility: "PRIVATE" as const, socialAutonomyMode: "QUIET" as const, memorySharingScope: "PERMISSION_GATED_SOCIAL_ONLY" as const, notificationsEnabled: true }, supported: { socialTwinVisibility: ["PRIVATE","FRIENDS","PUBLIC"] as const, socialAutonomyMode: ["QUIET","NORMAL","ACTIVE","CUSTOM"] as const, memorySharingScope: ["PERMISSION_GATED_SOCIAL_ONLY"] as const, notificationsEnabled: true as const } };
+    return { companionId, schemaVersion: 1 as const, revision: 1, settings: { socialTwinVisibility: "PRIVATE" as const, socialAutonomyMode: "QUIET" as const, memorySharingScope: "PERMISSION_GATED_SOCIAL_ONLY" as const, notificationsEnabled: true }, supported: { socialTwinVisibility: ["PRIVATE","FRIENDS","PUBLIC"], socialAutonomyMode: ["QUIET","NORMAL","ACTIVE","CUSTOM"], memorySharingScope: ["PERMISSION_GATED_SOCIAL_ONLY"], notificationsEnabled: true as const } };
   }
-  async updateControls(input: Parameters<OwnerApiPort["updateControls"]>[0]) {
+  async updateControls(input: Parameters<OwnerApiPort["updateControls"]>[0]): Promise<ControlsResource> {
     this.calls.push({ name: "controls-patch", input });
-    return { companionId: input.companionId, schemaVersion: 1 as const, revision: input.ifMatch + 1, settings: { socialTwinVisibility: input.patch.socialTwinVisibility ?? "PRIVATE", socialAutonomyMode: input.patch.socialAutonomyMode ?? "QUIET", memorySharingScope: "PERMISSION_GATED_SOCIAL_ONLY" as const, notificationsEnabled: input.patch.notificationsEnabled ?? true }, supported: { socialTwinVisibility: ["PRIVATE","FRIENDS","PUBLIC"] as const, socialAutonomyMode: ["QUIET","NORMAL","ACTIVE","CUSTOM"] as const, memorySharingScope: ["PERMISSION_GATED_SOCIAL_ONLY"] as const, notificationsEnabled: true as const } };
+    return { companionId: input.companionId, schemaVersion: 1 as const, revision: input.ifMatch + 1, settings: { socialTwinVisibility: input.patch.socialTwinVisibility ?? "PRIVATE", socialAutonomyMode: input.patch.socialAutonomyMode ?? "QUIET", memorySharingScope: "PERMISSION_GATED_SOCIAL_ONLY" as const, notificationsEnabled: input.patch.notificationsEnabled ?? true }, supported: { socialTwinVisibility: ["PRIVATE","FRIENDS","PUBLIC"], socialAutonomyMode: ["QUIET","NORMAL","ACTIVE","CUSTOM"], memorySharingScope: ["PERMISSION_GATED_SOCIAL_ONLY"], notificationsEnabled: true as const } };
   }
-  async createCompanionImport(input: Parameters<OwnerApiPort["createCompanionImport"]>[0]) {
+  async createCompanionImport(input: Parameters<OwnerApiPort["createCompanionImport"]>[0]): Promise<ImportReview> {
     this.calls.push({ name: "import-create", input });
-    return { id: id("50"), status: "REVIEWABLE" as const, statusHistory: ["UPLOADED","QUARANTINED","REVIEWABLE"] as const, originalSha256: input.originalSha256, byteLength: input.byteLength, parserVersion: input.parserVersion, policyVersion: input.policyVersion, sourceFormat: input.sourceFormat, draft: input.draft, findings: input.findings };
+    return { id: id("50"), status: "REVIEWABLE" as const, statusHistory: ["UPLOADED","QUARANTINED","REVIEWABLE"], originalSha256: input.originalSha256, byteLength: input.byteLength, parserVersion: input.parserVersion, policyVersion: input.policyVersion, sourceFormat: input.sourceFormat, draft: input.draft as NonNullable<ImportReview["draft"]>, findings: [...input.findings] };
   }
-  async getCompanionImportReview(importId: string) {
+  async getCompanionImportReview(importId: string): Promise<ImportReview> {
     this.calls.push({ name: "import-review", input: importId });
-    return { id: importId, status: "REVIEWABLE" as const, statusHistory: ["UPLOADED","QUARANTINED","REVIEWABLE"] as const, originalSha256: "a".repeat(64), byteLength: 40, parserVersion: "import-parser/1", policyVersion: "import-policy/1", sourceFormat: "LEGACY_CHARACTER_JSON" as const, draft: { candidates: [{ id: "candidate-displayName", field: "displayName" as const, value: "SampleCompanion", sourcePath: "$.name", sourceTrust: "EXTERNAL_UNTRUSTED" as const, approvable: true, blockedByFindingIds: [] }], excludedLegacyMetadataPaths: [] }, findings: [] };
+    return { id: importId, status: "REVIEWABLE" as const, statusHistory: ["UPLOADED","QUARANTINED","REVIEWABLE"], originalSha256: "a".repeat(64), byteLength: 40, parserVersion: "import-parser/1", policyVersion: "import-policy/1", sourceFormat: "LEGACY_CHARACTER_JSON" as const, draft: { candidates: [{ id: "candidate-displayName", field: "displayName" as const, value: "SampleCompanion", sourcePath: "$.name", sourceTrust: "EXTERNAL_UNTRUSTED" as const, approvable: true, blockedByFindingIds: [] }], excludedLegacyMetadataPaths: [] }, findings: [] };
   }
-  async projectAndActivateSocialTwin(input: Parameters<OwnerApiPort["projectAndActivateSocialTwin"]>[0]) {
+  async projectAndActivateSocialTwin(input: Parameters<OwnerApiPort["projectAndActivateSocialTwin"]>[0]): Promise<ProjectionResult> {
     this.calls.push({ name: "social-project", input });
     return {
       persona: { id: id("60"), companionId: input.companionId, version: 1, handle: input.handle, displayName: "SampleCompanion", profileVisibility: input.profileVisibility },
@@ -105,6 +107,7 @@ class OwnerPort implements OwnerApiPort {
     };
   }
   twinOpen = true;
+  importRefused?: (parserVersion: string, code: string) => Promise<void>;
   async chatLogTwinOpen() { return this.twinOpen; }
   async legalStatus() {
     this.calls.push({ name: "legal-status", input: undefined });
@@ -235,6 +238,49 @@ describe("server-only MVP HTTP/API boundary", () => {
     assert.equal(input.handle, "sample_companion_social");
     assert.equal(input.companionId, id("52"));
     assert.deepEqual(input.selections, [{ sourceField: "displayName", targetField: "displayName" }]);
+    assert.ok(!("bio" in input), "left out: what is public stays");
+  });
+
+  it("takes the public introduction the Owner wrote: 1 to 200 characters, null to take it away", async () => {
+    const { api, owner } = harness();
+    const put = (bio: unknown) => api.handle(request("PUT", `/v0/companions/${id("52")}/social-persona`, { sourceIdentityVersionId: id("51"), handle: "xiaoman",
+      profileVisibility: "PUBLIC", autonomyMode: "QUIET", selections: [{ sourceField: "displayName", targetField: "displayName" }], bio }, { "idempotency-key": "social-persona-key-0002" }));
+    const hashes = new Set<string>();
+    for (const [bio, stored] of [[" 慢热的猫\r\n爱喝粥 ", "慢热的猫\n爱喝粥"], ["🐾".repeat(200), "🐾".repeat(200)], [null, ""]] as const) {
+      assert.equal((await put(bio)).status, 200);
+      const input = owner.calls.at(-1)!.input as Parameters<OwnerApiPort["projectAndActivateSocialTwin"]>[0];
+      assert.equal(input.bio, stored);
+      hashes.add(input.requestHash);
+    }
+    assert.equal(hashes.size, 3, "part of what a retry is compared with");
+    const calls = owner.calls.length;
+    for (const bad of ["", "   ", "长".repeat(201), 5, ["x"], "a\u0007b"]) assert.equal((await put(bad)).status, 400, JSON.stringify(bad).slice(0, 20));
+    assert.equal(owner.calls.length, calls);
+  });
+
+  it("takes back public fields by name, and no others", async () => {
+    const { api, owner } = harness();
+    const put = (remove: unknown, more: object = {}) => api.handle(request("PUT", `/v0/companions/${id("52")}/social-persona`, { sourceIdentityVersionId: id("51"), handle: "xiaoman",
+      profileVisibility: "PUBLIC", autonomyMode: "QUIET", selections: [{ sourceField: "displayName", targetField: "displayName" }], remove, ...more }, { "idempotency-key": "social-persona-key-0003" }));
+    assert.equal((await put(["publicTraits", "publicBoundaries"])).status, 200);
+    assert.deepEqual((owner.calls.at(-1)!.input as { remove?: string[] }).remove, ["publicTraits", "publicBoundaries"]);
+    const calls = owner.calls.length;
+    for (const bad of [[], ["bio"], ["displayName"], ["secret"], "publicTraits", null, [1], Array(5).fill("publicVoice")]) assert.equal((await put(bad)).status, 400, JSON.stringify(bad));
+    assert.equal((await put(["publicTraits"], { selections: [{ sourceField: "displayName", targetField: "displayName" }, { sourceField: "personaTraits", targetField: "publicTraits" }] })).status, 400);
+    assert.equal(owner.calls.length, calls);
+  });
+
+  it("says that an account name is used and that the day's reports are used up, not that something changed", async () => {
+    const { api, owner } = harness();
+    for (const [failure, status, code] of [
+      [new PostgresPersistenceError("CONFLICT", "Social handle is already in use", "23505"), 409, "HANDLE_TAKEN"],
+      [new PostgresPersistenceError("CONFLICT", "stale Controls revision", "23505"), 409, "REQUEST_CONFLICT"],
+      [new PostgresPersistenceError("INVALID_STATE", "report limit reached", "55000"), 429, "REPORT_LIMIT"],
+    ] as const) {
+      owner.failure = failure;
+      const answer = await api.handle(request("GET", "/v0/identity-context"));
+      assert.deepEqual([answer.status, (answer.body as { code: string }).code], [status, code]);
+    }
   });
 
   it("lists only the authenticated Owner's Companion roster", async () => {
@@ -474,10 +520,12 @@ describe("server-only MVP HTTP/API boundary", () => {
     const letter = await post("letter", { text: "【名字】小满\n【性格】慢热\n【要记得的事】\n- 你怕黑\n- 你爱喝粥", name: "备用" });
     assert.equal(letter.status, 201);
     const read = letter.body as { parserVersion: string; draft: { candidates: { field: string; value: unknown }[] } };
-    assert.equal(read.parserVersion, "letter/0.1.0");
-    assert.deepEqual(read.draft.candidates.filter(candidate => candidate.field !== "body").map(candidate => candidate.value), ["小满", "主人怕黑", "主人爱喝粥"]);
+    assert.equal(read.parserVersion, "letter/0.2.0");
+    assert.deepEqual(read.draft.candidates.filter(candidate => candidate.field !== "body").map(candidate => candidate.value), ["备用", "主人怕黑", "主人爱喝粥"]);
 
     const calls = owner.calls.length;
+    const counted: string[][] = [];
+    owner.importRefused = async (...refusal) => { counted.push(refusal); if (counted.length > 2) throw new Error("the count is down"); };
     const refused = async (path: string, body: unknown) => {
       const response = await post(path, body);
       return [response.status, (response.body as { code: string }).code];
@@ -492,6 +540,7 @@ describe("server-only MVP HTTP/API boundary", () => {
     assert.deepEqual(await refused("letter", { text: "【性格】慢热" }), [400, "IMPORT_NAME_REQUIRED"]);
     assert.deepEqual(await refused("letter", { text: (asked.body as { text: string }).text, name: "小满" }), [400, "LETTER_UNREADABLE"]);
     assert.equal((await api.handle(request("POST", "/v0/companion-imports/letter", { text: "x" }))).status, 400, "an Idempotency-Key is needed");
+    assert.deepEqual(counted, [["ai-chat/0.1.0", "CHAT_LOG_TOO_SHORT"], ["letter/0.2.0", "IMPORT_NAME_REQUIRED"], ["letter/0.2.0", "LETTER_UNREADABLE"]], "what the Owner's text was refused for is counted by its code, not a request the app got wrong");
     assert.equal(owner.calls.length, calls);
   });
 
@@ -551,11 +600,10 @@ describe("server-only MVP HTTP/API boundary", () => {
     assert.equal(((await api.handle(request("GET", "/v0/identity-context"))).body as { code: string }).code, "INVALID_STATE");
   });
 
-  it("lets a suspended Owner read why and use feedback, and nothing else", async () => {
+  it("lets a suspended Owner read why and write to the team, and nothing else", async () => {
     const owner = new OwnerPort();
     const sent: string[] = [];
-    const chat = { feedback: async () => { sent.push("feedback"); return { items: [] }; },
-      support: async () => { sent.push("support"); return { items: [], unread: 0, nextCursor: null }; } };
+    const chat = { support: async () => { sent.push("support"); return { items: [], unread: 0, nextCursor: null }; } };
     const standing = { status: "SUSPENDED" as const, since: "2026-11-29T00:00:00.000Z", reason: "多次发布广告" };
     const api = new MvpApiBoundary({
       sessions: { resolve: async (token) => token === "owner-token" ? { ownerId, owner, standing, chat: chat as never }
@@ -567,11 +615,9 @@ describe("server-only MVP HTTP/API boundary", () => {
     const refused = await api.handle(request("GET", "/v0/identity-context"));
     assert.deepEqual([refused.status, (refused.body as { code: string }).code], [403, "ACCOUNT_SUSPENDED"]);
     assert.equal((await api.handle(request("GET", "/v0/community/feed?actorKind=OWNER&actorId=" + ownerId))).status, 403);
-    assert.equal((await api.handle(request("GET", "/v0/feedbackx"))).status, 403, "only the feedback routes themselves");
-    const threads = await api.handle(request("GET", "/v0/feedback"));
-    assert.deepEqual([threads.status, sent], [200, ["feedback"]]);
-    assert.equal((await api.handle(request("GET", "/v0/support"))).status, 200, "nor the conversation with the team");
-    assert.deepEqual(sent, ["feedback", "support"]);
+    assert.equal((await api.handle(request("GET", "/v0/supportx"))).status, 403, "only the routes themselves");
+    assert.equal((await api.handle(request("GET", "/v0/support"))).status, 200);
+    assert.deepEqual(sent, ["support"]);
     const active = await api.handle(request("GET", "/v0/account/standing", undefined, { authorization: "Bearer other" }));
     assert.deepEqual([active.status, active.body], [200, { status: "ACTIVE" }]);
   });

@@ -22,7 +22,7 @@ test("each way promises what really comes along, and no more", () => {
   // backend/src/companion-import/ai-chat.ts: habits, examples, and a few things the user said of themselves.
   assert.match(ways.export.note, /带得来：说话方式、几段真实对话，还有你提过的少数几件事.*带不来：聊过的全部内容/);
   // contracts/chat.ts, ConnectionInput: what an address of the user's own is sent.
-  for (const sent of ["近期聊天", "称呼", "提醒", "人设"]) assert.ok(ways.external.note.includes(sent), sent);
+  for (const sent of ["近期聊天", "称呼", "日期和时间", "提醒", "人设", "那段时间的私聊"]) assert.ok(ways.external.note.includes(sent), sent);
 });
 
 test("an older server hides the letter and the exports, and every place still has a way in", () => {

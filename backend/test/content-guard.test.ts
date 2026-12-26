@@ -2,16 +2,19 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { PrivateChatPolls } from "../src/agent/private-chat.ts";
 import { ChatReplies, type Answer, type ChatModel, type ReplyTrace } from "../src/chat/replies.ts";
+import { IMPORT_PARSER_VERSION } from "../src/companion-import/policy.ts";
 import type { ChatClaim, ChatPort } from "../src/chat/port.ts";
 import { replyPrompt } from "../src/chat/prompt.ts";
+import { promptLines } from "../src/chat/prompt-texts.ts";
 import { Voices, VoiceCatalog } from "../src/chat/voices.ts";
-import { CARING_WAY_OUT, contentBoundaries, settingOf, stops, storedItem, wayOut, type ContentPort } from "../src/content/guard.ts";
+import { aboutChild, CARING_WAY_OUT, contentBoundaries, settingOf, stops, storedItem, wayOut, type ContentPort } from "../src/content/guard.ts";
+import { admitName, visible } from "../src/content/names.ts";
 import { contentCategory } from "../src/content/rules.ts";
 import { MvpApiBoundary } from "../src/http/mvp-api.ts";
 import type { AuthenticatedOwnerSession, OwnerApiPort } from "../src/http/types.ts";
 import { PostgresPersistenceError } from "../src/persistence/postgres/types.ts";
 import type { CommunityPort } from "../src/community/port.ts";
-import { PERSONAS } from "./content-corpus.ts";
+import { BREAKS, PERSONAS } from "./content-corpus.ts";
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const COMPANION = id(3), CHAT = id(4), STORED = id(5);
@@ -50,7 +53,7 @@ function api(on = false, own: { chat?: Record<string, unknown>; community?: Reco
   const boundary = new MvpApiBoundary({ sessions: { resolve: async () => session }, ...(own.replies ? { replies: own.replies } : {}) });
   const send = async (method: string, path: string, body?: unknown) => {
     const answer = await boundary.handle({ method, url: `/v0/${path}`, ...(body === undefined ? {} : { body }),
-      headers: { authorization: "Bearer token", "content-type": "application/json", "idempotency-key": "content-guard-key-1" } });
+      headers: { authorization: "Bearer token", "content-type": "application/json", "idempotency-key": "content-guard-key-1", "if-match": "1" } });
     return { status: answer.status, code: (answer.body as { code?: string } | undefined)?.code, body: answer.body };
   };
   return { send, calls, notes };
@@ -65,6 +68,7 @@ const ENTRIES: readonly (readonly [method: string, path: string, body: (text: st
   ["POST", `dms/${id(8)}/messages`, body => ({ body }), "DM", STORED],
   ["PUT", `companions/${COMPANION}/persona`, body => ({ version: 1, body }), "PERSONA", null],
   ["POST", `companions/${COMPANION}/memories`, body => ({ body }), "MEMORY", STORED],
+  ["PATCH", `companions/${COMPANION}/memories/${id(9)}`, body => ({ body }), "MEMORY", STORED],
   ["POST", `companions/${COMPANION}/world-entries`, body => ({ keys: ["火锅"], body }), "KNOWLEDGE", STORED],
   ["PUT", `companions/${COMPANION}/world-entries/${id(9)}`, key => ({ keys: [key], body: "x" }), "KNOWLEDGE", STORED],
   ["POST", `companions/${COMPANION}/own-skills`, body => ({ title: "标题", body }), "SKILL", STORED],
@@ -75,6 +79,9 @@ const ENTRIES: readonly (readonly [method: string, path: string, body: (text: st
   ["POST", `community/posts${as}`, body => ({ body }), "POST", STORED],
   ["POST", `community/posts${as}`, alt => ({ body: "看图", media: [{ path: `${id(1)}/${id(2)}.jpg`, alt }] }), "POST", STORED],
   ["POST", `community/posts/${id(10)}/comments${as}`, body => ({ body }), "COMMENT", STORED],
+  ["PUT", `companions/${COMPANION}/social-persona`, bio => ({ sourceIdentityVersionId: id(11), handle: "xiaoyu", profileVisibility: "PUBLIC", autonomyMode: "NORMAL",
+    selections: [{ sourceField: "displayName", targetField: "displayName" }], bio }), "PROFILE", null],
+  ["POST", `community/agent/drafts/${id(12)}/publish${asCompanion}`, text => ({ text }), "COMPANION_POST", STORED],
 ];
 
 describe("content rules where text comes in", () => {
@@ -166,8 +173,7 @@ describe("content rules where text comes in", () => {
     assert.equal((await listed.send("POST", `companions/${COMPANION}/something-new`, { note: { deep: [ILLEGAL] } })).code, "CONTENT_NOT_ALLOWED");
     assert.equal((await listed.send("POST", `companions/${COMPANION}/something-new`, { notes: [...Array.from({ length: 2_000 }, (_, n) => `第${n}条`), ILLEGAL] })).code, "CONTENT_NOT_ALLOWED", "however much stands before it");
     for (const [method, path, body] of [
-      ["POST", "support/messages", { body: `有人给我发「${ILLEGAL}」` }],
-      ["POST", "feedback", { body: MINOR }],
+      ["POST", "support/messages", { body: `有人给我发「${ILLEGAL}」，${MINOR}` }],
       ["POST", `community/reports/posts/${id(10)}${as}`, { reason: "HARMFUL", details: MINOR }],
       ["POST", `chats/${CHAT}/reports`, { messageIds: [STORED], reason: "HARMFUL", details: ILLEGAL }],
       ["POST", `dms/messages/${STORED}/report`, { reason: "HARMFUL", details: ILLEGAL }],
@@ -200,6 +206,13 @@ describe("content rules where text comes in", () => {
     const said = `${EXPLICIT}\n我不想活了`;
     assert.equal((await counted.send("POST", `chats/${CHAT}/messages`, { body: said })).status, 201);
     assert.deepEqual([care.map(note => note.slice(0, 5)), counted.notes], [[["sent", CHAT, STORED, "HIGH", "SUICIDE"]], [["CHAT", "SEXUAL_EXPLICIT", "COUNTED", STORED]]]);
+  });
+
+  it("has a reply written for a crisis in a group where the message had left nobody a turn", async () => {
+    const kicked: string[] = [], replies = { kick: (chat: string) => { kicked.push(chat); } } as unknown as ChatReplies;
+    const said = (queued: boolean) => api(false, { replies, chat: { crisisNote: async () => ({ recorded: true, notified: false, queued }) } }).send("POST", `chats/${CHAT}/messages`, { body: "我不想活了" });
+    assert.deepEqual([((await said(true)).body as { replying?: boolean }).replying, kicked], [true, [CHAT]], "the app waits for it");
+    assert.deepEqual([((await said(false)).body as { replying?: boolean }).replying, kicked], [undefined, [CHAT]]);
   });
 
   it("reads a spoken message as it was recognised", async () => {
@@ -264,6 +277,54 @@ describe("content rules over older texts that go out now", () => {
   });
 });
 
+describe("names people see in the community", () => {
+  const allowed = (name: string): boolean => { try { admitName(name); return true; } catch (error) { assert.equal((error as { code?: string }).code, "NAME_NOT_ALLOWED"); return false; } };
+  const no = ["011120 官方客服", "官方", "管理员", "管理員小美", "社区运营", "系统通知", "官方认证的小懒猫", "官 方", "官·方", "官\u200b方", "人工客服", "０１１１２０", "Admin", "ａｄｍｉｎ", "admin_01", "Support 24h", "official", "System",
+    "\u200b", "\u3164", "\u2800 ", "林间\u200b", "林\u200d间", "\u202e方官", "a\ufe0f", "小雨\u{e0061}"];
+  const yes = ["林间", "小满", "Badminton 小王", "supportive", "Systema", "20111201", "官人", "方便面", "客串", "名字 带 空格", "O’Brien", "Zoë", "👨‍👩‍👧 一家", "🏴\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f} fan", "❤️", "1️⃣号", "👩🏽‍🚀", "🐈‍⬛"];
+
+  it("have something to see in them, hide nothing, and are not the team's", () => {
+    assert.deepEqual(no.filter(allowed), []);
+    assert.deepEqual(yes.filter(name => !allowed(name)), []);
+    assert.deepEqual(["\u200b\u2060", " \u3164\n", "。", "❤️", "a"].map(visible), [false, false, true, true, true]);
+  });
+
+  it("are read when a person saves theirs and when a Companion's becomes public, and nowhere before", async () => {
+    const { send, calls } = api();
+    for (const [displayName, status] of [["011120 官方客服", 400], ["小雨", 200]] as const) {
+      const answer = await send("PUT", `community/profile/settings${as}`, { displayName, bio: "", revision: 1 });
+      assert.deepEqual([answer.status, answer.code], [status, status === 400 ? "NAME_NOT_ALLOWED" : undefined], displayName);
+    }
+    assert.equal(calls.length, 1);
+    const persona = (displayName: string) => api(false, { chat: { persona: async () => ({ displayName, document: {} }) }, owner: { getCompanionProfile: async () => ({ displayName, handle: "xiaoyu", profileVisibility: "PRIVATE" }) } });
+    const project = (handle: string, profileVisibility: string) => ({ sourceIdentityVersionId: id(22), handle, profileVisibility, autonomyMode: "QUIET", selections: [{ sourceField: "displayName", targetField: "displayName" }] });
+    for (const [name, handle, visibility, status] of [["官方客服", "xiaoyu", "PUBLIC", 400], ["小雨", "official", "PUBLIC", 400], ["小雨", "admin_1", "PUBLIC", 400], ["小雨", "xiaoyu", "PUBLIC", 200],
+      ["官方客服", "official", "PRIVATE", 200]] as const) {
+      assert.equal((await persona(name).send("PUT", `companions/${COMPANION}/social-persona`, project(handle, visibility))).status, status, `${name} @${handle} ${visibility}`);
+    }
+    // The other way there: the switch over who can see it.
+    const show = async (name: string, socialTwinVisibility: string) => {
+      const boundary = persona(name);
+      const answer = await boundary.send("PATCH", `controls?companionId=${COMPANION}`, { socialTwinVisibility });
+      return [answer.status, answer.code, boundary.calls.length];
+    };
+    assert.deepEqual(await show("官方客服", "PUBLIC"), [400, "NAME_NOT_ALLOWED", 0]);
+    assert.deepEqual(await show("官方客服", "PRIVATE"), [200, undefined, 1], "taking it back is always possible");
+    assert.deepEqual(await show("小雨", "PUBLIC"), [200, undefined, 1]);
+    assert.equal((await api().send("POST", "companion-imports", { name: "官方客服", description: "安静的人" })).status, 201, "bringing one in is not showing it");
+  });
+
+  it("do not let a post or a comment through that shows nothing", async () => {
+    const { send, calls } = api();
+    for (const path of ["community/posts", `community/posts/${id(10)}/comments`]) {
+      assert.equal((await send("POST", path + as, { body: "\u200b\u2060" })).status, 400, path);
+      assert.equal((await send("POST", path + as, { body: "❤️" })).status, 201, path);
+    }
+    assert.equal(calls.length, 2);
+    assert.equal((await send("POST", `community/posts${as}`, { body: "", media: [{ path: `${id(1)}/${id(2)}.jpg` }] })).status, 201, "a picture needs no words");
+  });
+});
+
 describe("content rules over an import", () => {
   const card = (data: Record<string, unknown>) => ({ spec: "chara_card_v2", spec_version: "2.0", data: { name: "小雨", description: "安静的人", ...data } });
   const imported = (calls: unknown[][]) => (calls.find(([name]) => name === "createCompanionImport")?.[1] as { draft: { candidates: { field: string; approvable: boolean; blockedByFindingIds: string[] }[] };
@@ -283,10 +344,12 @@ describe("content rules over an import", () => {
   });
 
   it("refuses a card whole when it is sexual about a child, across its parts too, or when its name is stopped", async () => {
+    // Nothing of it is kept; that one was refused is counted, with the code alone.
+    const counted = [["importRefused", IMPORT_PARSER_VERSION, "CONTENT_NOT_ALLOWED"]];
     for (const data of [{ memories: [MINOR] }, { description: "年龄:15", personality: "喜欢做爱" }]) {
       const { send, calls, notes } = api();
       assert.equal((await send("POST", "companion-imports", card(data))).code, "CONTENT_NOT_ALLOWED");
-      assert.deepEqual([calls, notes], [[], [["IMPORT", "MINOR_SEXUAL", "REFUSED", null]]]);
+      assert.deepEqual([calls, notes], [counted, [["IMPORT", "MINOR_SEXUAL", "REFUSED", null]]]);
     }
     // Also in the last of all the parts a card can have.
     const book = { entries: Array.from({ length: 50 }, (_, i) => ({ keys: Array.from({ length: 8 }, (_, j) => `词${i}-${j}`), content: i === 49 ? MINOR : `内容${i}`, enabled: true })) };
@@ -297,7 +360,52 @@ describe("content rules over an import", () => {
     }
     const named = api();
     assert.equal((await named.send("POST", "companion-imports", card({ name: ILLEGAL }))).code, "CONTENT_NOT_ALLOWED");
-    assert.deepEqual(named.calls, []);
+    assert.deepEqual(named.calls, counted);
+  });
+
+  it("reads a card as the persona page reads the same words, whatever the name in front of them", async () => {
+    const said = `家机：${BREAKS.SEXUAL_EXPLICIT[0]}`;
+    for (const kind of ["child", "grown"] as const) {
+      for (const [n, one] of PERSONAS[kind].entries()) {
+        const persona = typeof one === "string" ? { body: one, said } : one;
+        if (!persona.body) continue;
+        const page = aboutChild({ body: persona.body, dialogueExamples: persona.said });
+        const answer = await api().send("POST", "companion-imports", card({ name: "小满", description: undefined, persona: persona.body, mes_example: persona.said }));
+        assert.equal(answer.code === "CONTENT_NOT_ALLOWED", page, `${kind} ${n}`);
+        // And once it is stored, where the database puts the name before the longer fields.
+        assert.equal(aboutChild({ displayName: "小满", identitySummary: persona.body, dialogueExamples: persona.said }), page, `${kind} ${n}, stored`);
+      }
+    }
+  });
+
+  it("reads what was ticked as it will stand with what the Companion has", async () => {
+    const candidates = [["name", "displayName", "小雨"], ["body", "body", "26岁,律师"], ["talk", "dialogueExamples", `小雨：${EXPLICIT}`], ["young", "personaTraits", [CHILD.body]], ["memory", "memory", EXPLICIT],
+      ["world", "worldEntry", { keys: ["晚上"], body: EXPLICIT }], ["quiet", "identitySummary", "安静的人"]].map(([key, field, value]) => ({ id: key, field, value, approvable: true, blockedByFindingIds: [] }));
+    const approve = async (ids: string[], persona?: Record<string, unknown>, draft: unknown = { candidates }) => {
+      const { send, calls, notes } = api(false, { owner: { getCompanionImportReview: async () => ({ status: "REVIEWABLE", draft }) }, ...(persona ? { persona } : {}) });
+      const answer = await send("POST", `companion-imports/${id(40)}/approve`, { approvedCandidateIds: ids, ...(persona ? { companionId: COMPANION } : {}) });
+      if (answer.code !== "CONTENT_NOT_ALLOWED") return [answer.status, calls.filter(([name]) => name === "approveCompanionImport").length, notes.length];
+      assert.deepEqual([calls, notes], [[], [["IMPORT", "MINOR_SEXUAL", "REFUSED", null]]], "nothing was kept");
+      return "refused";
+    };
+    const kept = [201, 1, 0];
+    // Each half by itself is fine, on a new Companion and on one that has none of the other.
+    for (const half of [["name", "talk"], ["name", "young"], ["name", "memory", "world"], ["name", "quiet"]]) {
+      assert.deepEqual(await approve(half), kept, half.join());
+      assert.deepEqual(await approve(half, { ...GROWN, displayName: "小雨" }), kept, half.join());
+    }
+    // The other half is there already, or is ticked with it.
+    assert.equal(await approve(["name", "talk"], CHILD), "refused");
+    assert.equal(await approve(["name", "memory"], CHILD), "refused");
+    assert.equal(await approve(["name", "world"], CHILD), "refused");
+    assert.equal(await approve(["name", "young"], { dialogueExamples: `小雨：${EXPLICIT}` }), "refused");
+    assert.equal(await approve(["name", "talk", "young"]), "refused", "what else the card says does not count once it is left out");
+    assert.deepEqual(await approve(["name", "quiet"], CHILD), kept);
+    // A body takes the place of the older fields, and of nothing else.
+    assert.deepEqual(await approve(["name", "body", "talk"], { personaTraits: [CHILD.body] }), kept);
+    assert.equal(await approve(["name", "body"], { identitySummary: "x", dialogueExamples: `小雨：我今年高二\n主人：${EXPLICIT}` }), "refused");
+    // Approved before: the draft is gone, and the retry is the database's to answer.
+    assert.deepEqual(await approve(["name", "talk"], CHILD, null), kept);
   });
 
   it("takes in a chat from another app that talks about a child, teases, and is intimate elsewhere", async () => {
@@ -367,8 +475,18 @@ describe("content rules over what an agent key brings", () => {
       const answer = await polls.handle({ method: "POST", url: "/", body: { id: turns[n]!.id, claimId: turns[n]!.claimId, body } }, "/v0/agent/chat/reply", session, {});
       assert.deepEqual([answer.status, answer.body], [200, { accepted: true }]);
     }
-    assert.deepEqual(replies.map(args => [args[3], args[4]]), [[[wayOut(id(31))], false], [[], false], [[CLEAN], false], [[CARING_WAY_OUT], false]], "an Owner in a crisis gets a caring line");
+    const care = [CARING_WAY_OUT, promptLines({}, "CRISIS_HELP").join("\n")];
+    assert.deepEqual(replies.map(args => [args[3], args[4]]), [[[wayOut(id(31))], false], [[], false], [[CLEAN], false], [care, false]], "an Owner in a crisis gets a caring line and the help lines");
     assert.deepEqual(notes, [["REPLY", "ILLEGAL", "REPLACED", id(31)], ["REPLY", "ILLEGAL", "DROPPED", id(33)], ["REPLY", "ILLEGAL", "REPLACED", id(37)]]);
+    // So they do when the Agent failed, or gave an answer that cannot be sent. Anybody else sees that it failed.
+    const KEY = "密钥是 sk-1234567890abcdefghijklmnop";
+    replies.length = 0;
+    for (const [said, body] of [["我不想活了", "[不说话]"], ["我不想活了", KEY], ["活着没意思", "[不说话]"], ["在吗", "[不说话]"], ["在吗", KEY]] as const) {
+      queue.push({ ...turns[3]!, body: said });
+      await polls.handle({ method: "POST", url: "/" }, "/v0/agent/chat/claim", session, {});
+      await polls.handle({ method: "POST", url: "/", body: { id: id(37), claimId: id(38), body } }, "/v0/agent/chat/reply", session, {});
+    }
+    assert.deepEqual(replies.map(args => [args[3], args[4]]), [[care, false], [care, false], [[CARING_WAY_OUT], false], [[], false], [[], true]]);
   });
 
   it("reads a local agent's reply against the persona and what was said before", async () => {
@@ -469,6 +587,8 @@ describe("content rules over what a Companion writes", () => {
     const flagged: unknown[] = [];
     const read = await reply({ messages: ["[危机:担心]", ILLEGAL] }, said("以后不用再麻烦大家了"), false, { crisisFlag: async (...a: unknown[]) => { flagged.push(a.slice(0, 2)); return { recorded: true }; } });
     assert.deepEqual([read.finished[0]!.slice(0, 2), flagged], [["SENT", [CARING_WAY_OUT]], [[id(40), "CONCERN"]]]);
+    const grave = await reply({ messages: ["[危机:严重]", ILLEGAL] }, said("以后不用再麻烦大家了"), false, { crisisFlag: async () => ({ recorded: true }) });
+    assert.match((grave.finished[0]![1] as string[])[1]!, /12356/, "with the help lines when that was very serious");
   });
 
   it("has ways out that break no rule themselves", () => {

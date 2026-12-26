@@ -1,11 +1,14 @@
 # The admin console on Fly.io, reachable only inside the Tailscale network (docs/manual/ADMIN_CONSOLE.md).
 # The machine has no public address: tailscaled joins the tailnet, and `tailscale serve` passes
 # http://companion-admin/ to the console on 127.0.0.1, naming the person who asks.
+# One exact version of both, so that two deploys of one commit are the same.
+FROM docker.io/tailscale/tailscale:v1.104.7 AS tailscale
+
 FROM node:24.24.0-slim
 WORKDIR /app
 ENV NODE_ENV=production
 
-COPY --from=docker.io/tailscale/tailscale:stable /usr/local/bin/tailscaled /usr/local/bin/tailscale /usr/local/bin/
+COPY --from=tailscale /usr/local/bin/tailscaled /usr/local/bin/tailscale /usr/local/bin/
 
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force

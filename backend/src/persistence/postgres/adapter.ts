@@ -1,18 +1,8 @@
-import type { CompanionIdentity, ImportReview } from "../../companion-import/types.ts";
 import type {
-  ActiveIdentityContextView,
-  CompanionProfileView,
-  ControlsResourceView,
-  LifeContinuityCollectionView,
-  LifeContinuityItemView,
-  LifeEventInboxCollectionView,
-  LifeEventInboxItemView,
-  OwnerApiPort,
-  OwnerCompanionSummaryView,
-  ProjectionResultView,
-  WorldCollectionView,
-  WorldItemView,
-} from "../../http/types.ts";
+  ActiveIdentityContext, CompanionIdentity, CompanionProfile, ControlsResource, ImportReview, LifeContinuityCollection, LifeContinuityItem,
+  LifeEventInboxCollection, LifeEventInboxItem, OwnerCompanionSummary, ProjectionResult, WorldCollection, WorldItem,
+} from "../../../../contracts/owner.ts";
+import type { OwnerApiPort } from "../../http/types.ts";
 import { LEGAL_VERSIONS, type LegalVersions } from "../../legal.ts";
 import type { LegalStatus } from "../../../../contracts/legal.ts";
 import { PostgresPersistenceError, persistenceError, type SqlExecutor } from "./types.ts";
@@ -45,10 +35,10 @@ async function one(executor: SqlExecutor, sql: string, values: readonly unknown[
   return result[0]!;
 }
 
-const page = <T, C>(items: readonly T[], limit: number, cursor: (last: T) => C) => {
+const page = <T, C>(items: T[], limit: number, cursor: (last: T) => C) => {
   const last = items.at(-1);
   const nextCursor = items.length === limit && last !== undefined ? cursor(last) : null;
-  return { items: Object.freeze(items), nextCursor };
+  return { items, nextCursor };
 };
 
 export class PostgresOwnerAdapter implements OwnerApiPort {
@@ -60,35 +50,35 @@ export class PostgresOwnerAdapter implements OwnerApiPort {
 
   async getIdentityContext(
     input?: Parameters<OwnerApiPort["getIdentityContext"]>[0],
-  ): Promise<ActiveIdentityContextView> {
+  ): Promise<ActiveIdentityContext> {
     const r = await one(this.#executor, "select * from public.get_active_identity_context($1,$2)", [
       input?.activeSubjectKind ?? "OWNER", input?.activeSubjectId ?? null,
     ]);
-    return json<ActiveIdentityContextView>(r, "payload");
+    return json<ActiveIdentityContext>(r, "payload");
   }
 
-  async listOwnerCompanions(): Promise<readonly OwnerCompanionSummaryView[]> {
+  async listOwnerCompanions(): Promise<readonly OwnerCompanionSummary[]> {
     const result = await rows(this.#executor, "select * from public.list_owner_companions()", []);
-    return Object.freeze(result.map((r) => json<OwnerCompanionSummaryView>(r, "item")));
+    return Object.freeze(result.map((r) => json<OwnerCompanionSummary>(r, "item")));
   }
 
-  async listWorldItems(limit: number, beforeCreatedAt?: string): Promise<WorldCollectionView> {
+  async listWorldItems(limit: number, beforeCreatedAt?: string): Promise<WorldCollection> {
     const result = await rows(this.#executor, "select * from public.list_world_items($1,$2)", [
       limit, beforeCreatedAt ?? null,
     ]);
-    return page(result.map((r) => json<WorldItemView>(r, "item")), limit, (last) => last.publishedAt);
+    return page(result.map((r) => json<WorldItem>(r, "item")), limit, (last) => last.publishedAt);
   }
 
   async listLifeContinuity(
     limit: number,
     viewer?: Parameters<OwnerApiPort["listLifeContinuity"]>[1],
     before?: Parameters<OwnerApiPort["listLifeContinuity"]>[2],
-  ): Promise<LifeContinuityCollectionView> {
+  ): Promise<LifeContinuityCollection> {
     const result = await rows(this.#executor, "select * from public.list_life_continuity($1,$2,$3,$4,$5)", [
       viewer?.activeSubjectKind ?? "OWNER", viewer?.activeSubjectId ?? null, limit,
       before?.occurredAt ?? null, before?.id ?? null,
     ]);
-    return page(result.map((r) => json<LifeContinuityItemView>(r, "item")), limit, (last) => ({
+    return page(result.map((r) => json<LifeContinuityItem>(r, "item")), limit, (last) => ({
       beforeOccurredAt: last.occurredAt,
       beforeId: last.id,
     }));
@@ -97,47 +87,47 @@ export class PostgresOwnerAdapter implements OwnerApiPort {
   async getCompanionProfile(
     companionId: string,
     viewer?: Parameters<OwnerApiPort["getCompanionProfile"]>[1],
-  ): Promise<CompanionProfileView | undefined> {
+  ): Promise<CompanionProfile | undefined> {
     const r = await first(this.#executor, "select * from public.get_companion_profile($1,$2,$3)", [
       companionId, viewer?.activeSubjectKind ?? "OWNER", viewer?.activeSubjectId ?? null,
     ]);
-    return r && json<CompanionProfileView>(r, "payload");
+    return r && json<CompanionProfile>(r, "payload");
   }
 
   async listLifeEventInbox(
     limit: number,
     before?: Parameters<OwnerApiPort["listLifeEventInbox"]>[1],
-  ): Promise<LifeEventInboxCollectionView> {
+  ): Promise<LifeEventInboxCollection> {
     const result = await rows(this.#executor, "select * from public.list_life_event_inbox($1,$2,$3)", [
       limit, before?.createdAt ?? null, before?.id ?? null,
     ]);
-    return page(result.map((r) => json<LifeEventInboxItemView>(r, "item")), limit, (last) => ({
+    return page(result.map((r) => json<LifeEventInboxItem>(r, "item")), limit, (last) => ({
       beforeCreatedAt: last.createdAt,
       beforeId: last.id,
     }));
   }
 
-  async acknowledgeLifeEvent(itemId: string): Promise<LifeEventInboxItemView | undefined> {
+  async acknowledgeLifeEvent(itemId: string): Promise<LifeEventInboxItem | undefined> {
     const r = await first(this.#executor, "select * from public.ack_life_event_inbox_item($1)", [itemId]);
-    return r && json<LifeEventInboxItemView>(r, "item");
+    return r && json<LifeEventInboxItem>(r, "item");
   }
 
   async readLifeEventInbox(before: string | null): Promise<{ readonly read: number }> {
     return json(await one(this.#executor, "select public.read_life_event_inbox($1) as payload", [before]), "payload");
   }
 
-  async getControls(companionId: string): Promise<ControlsResourceView | undefined> {
+  async getControls(companionId: string): Promise<ControlsResource | undefined> {
     const r = await first(this.#executor, "select * from public.get_companion_controls($1)", [companionId]);
-    return r && json<ControlsResourceView>(r, "payload");
+    return r && json<ControlsResource>(r, "payload");
   }
 
   async updateControls(
     input: Parameters<OwnerApiPort["updateControls"]>[0],
-  ): Promise<ControlsResourceView | undefined> {
+  ): Promise<ControlsResource | undefined> {
     const r = await first(this.#executor, "select * from public.update_companion_controls($1,$2,$3,$4,$5)", [
       input.companionId, input.ifMatch, input.patch, input.idempotencyKeyHash, input.requestHash,
     ]);
-    return r && json<ControlsResourceView>(r, "payload");
+    return r && json<ControlsResource>(r, "payload");
   }
 
   async createCompanionImport(input: Parameters<OwnerApiPort["createCompanionImport"]>[0]): Promise<ImportReview> {
@@ -151,6 +141,10 @@ export class PostgresOwnerAdapter implements OwnerApiPort {
       : await one(this.#executor, "select * from public.create_twin_import($11,$1,$2,$3,$4,$5,$6,$7::jsonb,$8::jsonb,$9,$10)",
         [...values, input.twinStatementVersion]);
     return json<ImportReview>(r, "payload");
+  }
+
+  async importRefused(parserVersion: string, code: string): Promise<void> {
+    await one(this.#executor, "select public.companion_import_refused($1,$2)", [parserVersion, code]);
   }
 
   async chatLogTwinOpen(): Promise<boolean> {
@@ -172,16 +166,16 @@ export class PostgresOwnerAdapter implements OwnerApiPort {
 
   async projectAndActivateSocialTwin(
     input: Parameters<OwnerApiPort["projectAndActivateSocialTwin"]>[0],
-  ): Promise<ProjectionResultView> {
+  ): Promise<ProjectionResult> {
     const r = await one(
       this.#executor,
-      "select * from public.project_and_activate_social_twin($1,$2,$3,$4,$5,$6::jsonb,$7,$8)",
+      "select * from public.project_and_activate_social_twin($1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9,$10::text[])",
       [
         input.companionId, input.sourceIdentityVersionId, input.handle, input.profileVisibility, input.autonomyMode,
-        JSON.stringify(input.selections), input.idempotencyKeyHash, input.requestHash,
+        JSON.stringify(input.selections), input.idempotencyKeyHash, input.requestHash, input.bio ?? null, input.remove ?? null,
       ],
     );
-    return json<ProjectionResultView>(r, "payload");
+    return json<ProjectionResult>(r, "payload");
   }
 
   async approveCompanionImport(

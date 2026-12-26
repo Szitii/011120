@@ -124,6 +124,9 @@ values
   ('00000000-0000-0000-0000-0000000011a1', '00000000-0000-0000-0000-0000000001a1', '00000000-0000-0000-0000-0000000002a1', '00000000-0000-0000-0000-0000000010a1', 'Encounter complete'),
   ('00000000-0000-0000-0000-0000000011b1', '00000000-0000-0000-0000-0000000001b1', '00000000-0000-0000-0000-0000000002b1', '00000000-0000-0000-0000-0000000010b1', 'Encounter complete');
 
+-- No role reads a table (checked for all of them at the end). The policies behind that still hold if one is ever handed out.
+begin;
+grant select on public.owners, public.companions, public.life_events, public.life_event_inbox, public.compute_transactions to authenticated;
 set role authenticated;
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000a1', false);
 select public.test_assert((select count(*) from public.companions) = 1, 'Owner A must see only its Companion');
@@ -153,6 +156,7 @@ select public.test_assert((select count(*) from public.companions) = 0, 'unrelat
 select public.test_assert((select count(*) from public.life_events) = 0, 'unrelated Owner must see no Life Events');
 select public.test_assert((select count(*) from public.life_event_inbox) = 0, 'unrelated Owner must see no Inbox items');
 reset role;
+rollback;
 
 set role anon;
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000a1', false);
@@ -454,9 +458,9 @@ select public.test_assert(
 -- Revalidated World / Life / Profile semantics remain explicit and viewer-scoped.
 select public.test_assert(
   not has_table_privilege('authenticated','public.social_feed_items','SELECT')
-  and has_function_privilege('authenticated','public.list_world_items(integer,timestamptz)'::regprocedure,'EXECUTE')
-  and has_function_privilege('authenticated','public.list_life_continuity(text,uuid,integer,timestamptz,uuid)'::regprocedure,'EXECUTE')
-  and has_function_privilege('authenticated','public.get_companion_profile(uuid,text,uuid)'::regprocedure,'EXECUTE'),
+  and has_function_privilege('companion_api','public.list_world_items(integer,timestamptz)'::regprocedure,'EXECUTE')
+  and has_function_privilege('companion_api','public.list_life_continuity(text,uuid,integer,timestamptz,uuid)'::regprocedure,'EXECUTE')
+  and has_function_privilege('companion_api','public.get_companion_profile(uuid,text,uuid)'::regprocedure,'EXECUTE'),
   'social feed storage must stay hidden behind viewer-authorized read functions'
 );
 
@@ -469,7 +473,7 @@ insert into public.social_feed_items(
   '00000000-0000-0000-0000-0000000008e1','PUBLIC','PUBLISHED'
 );
 
-set role authenticated;
+set role companion_api;
 select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000a1',false);
 select public.test_assert(
   (select count(*)=1 from public.list_world_items(20,null)
@@ -501,7 +505,7 @@ select public.test_assert(
 );
 reset role;
 
-set role authenticated;
+set role companion_api;
 select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000c1',false);
 select public.test_assert(
   (select count(*)=1 from public.list_world_items(20,null)
@@ -518,18 +522,18 @@ reset role;
 -- Social Persona projection stays Owner-scoped and cannot be used to activate another Owner's Companion.
 select public.test_assert(
   has_function_privilege(
-    'authenticated',
-    'public.project_and_activate_social_twin(uuid,uuid,text,text,text,jsonb,text,text)'::regprocedure,
+    'companion_api',
+    'public.project_and_activate_social_twin(uuid,uuid,text,text,text,jsonb,text,text,text,text[])'::regprocedure,
     'EXECUTE'
   ) and not has_function_privilege(
     'anon',
-    'public.project_and_activate_social_twin(uuid,uuid,text,text,text,jsonb,text,text)'::regprocedure,
+    'public.project_and_activate_social_twin(uuid,uuid,text,text,text,jsonb,text,text,text,text[])'::regprocedure,
     'EXECUTE'
   ),
-  'only authenticated Owner sessions may request Social Persona projection'
+  'only the API server may request Social Persona projection'
 );
 
-set role authenticated;
+set role companion_api;
 select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000c1',false);
 do $cross_owner$ begin
   begin
@@ -552,7 +556,7 @@ reset role;
 
 -- Controls visibility takes effect: PRIVATE hides Owner B's Companion from Owner C at once.
 select coalesce((select revision from public.companion_controls where companion_id = '00000000-0000-0000-0000-0000000002b1'), 1) as b_rev \gset
-set role authenticated;
+set role companion_api;
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000c1', false);
 select public.test_assert((select count(*) = 1 from public.get_companion_profile('00000000-0000-0000-0000-0000000002b1', 'OWNER', null)),
   'a PUBLIC Companion profile is visible to another Owner');
@@ -569,7 +573,7 @@ select public.test_assert((select p.profile_visibility = 'PRIVATE' and p.superse
 
 -- Re-projecting cannot lift an operator's suspension.
 update public.social_twins set status = 'SUSPENDED' where id = '00000000-0000-0000-0000-0000000005b1';
-set role authenticated;
+set role companion_api;
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000b1', false);
 select public.project_and_activate_social_twin('00000000-0000-0000-0000-0000000002b1', '00000000-0000-0000-0000-0000000003b1',
   'companion_b', 'PUBLIC', 'QUIET', '[{"sourceField":"displayName","targetField":"displayName"}]'::jsonb, repeat('73', 32), repeat('74', 32));
@@ -581,7 +585,7 @@ update public.social_twins set status = 'ACTIVE', active_social_persona_id = '00
 where id = '00000000-0000-0000-0000-0000000005b1';
 update public.companion_controls set social_twin_visibility = 'PUBLIC' where companion_id = '00000000-0000-0000-0000-0000000002b1';
 
--- RPCs that trust the API server's own checks are not callable through Supabase's REST API roles.
+-- The two that were the API server's before all the others were (0036).
 select public.test_assert(
   not has_function_privilege('authenticated', 'public.create_companion_import(text,text,integer,text,text,text,jsonb,jsonb,text,text)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('authenticated', 'public.claim_owner()'::regprocedure, 'EXECUTE')
@@ -592,7 +596,7 @@ select public.test_assert(
   has_function_privilege('companion_api', 'public.create_companion_import(text,text,integer,text,text,text,jsonb,jsonb,text,text)'::regprocedure, 'EXECUTE')
   and has_function_privilege('companion_api', 'public.claim_owner()'::regprocedure, 'EXECUTE')
   and pg_has_role('companion_api', 'authenticated', 'USAGE'),
-  'the API server role keeps everything authenticated has plus the server-trusted RPCs'
+  'the API server role has the server-trusted RPCs, and through authenticated the pictures'' functions'
 );
 set role authenticated;
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000c1', false);
@@ -621,33 +625,34 @@ select public.test_assert(
   'chat tables are reachable only through the chat functions'
 );
 select public.test_assert(
-  not has_function_privilege('authenticated', 'public.chat_claim(uuid)'::regprocedure, 'EXECUTE')
+  not has_function_privilege('authenticated', 'public.chat_claim(uuid,boolean)'::regprocedure, 'EXECUTE')
+  and has_function_privilege('companion_api', 'public.chat_claim(uuid,boolean)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('authenticated', 'public.chat_finish(uuid,uuid,text,text[],jsonb,text,jsonb,jsonb)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('authenticated', 'public.chat_activity_set(uuid,uuid,jsonb)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('anon', 'public.chat_send(uuid,text,uuid[],text,jsonb,jsonb)'::regprocedure, 'EXECUTE')
   and has_function_privilege('companion_api', 'public.chat_finish(uuid,uuid,text,text[],jsonb,text,jsonb,jsonb)'::regprocedure, 'EXECUTE')
   and has_function_privilege('companion_api', 'public.chat_activity_set(uuid,uuid,jsonb)'::regprocedure, 'EXECUTE')
-  and has_function_privilege('authenticated', 'public.chat_send(uuid,text,uuid[],text,jsonb,jsonb)'::regprocedure, 'EXECUTE')
-  and has_function_privilege('authenticated', 'public.chat_act(uuid,text,text)'::regprocedure, 'EXECUTE')
+  and has_function_privilege('companion_api', 'public.chat_send(uuid,text,uuid[],text,jsonb,jsonb)'::regprocedure, 'EXECUTE')
+  and has_function_privilege('companion_api', 'public.chat_act(uuid,text,text)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('anon', 'public.chat_act(uuid,text,text)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('authenticated', 'public.chat_voice_left()'::regprocedure, 'EXECUTE')
   and has_function_privilege('companion_api', 'public.chat_voice_left()'::regprocedure, 'EXECUTE')
   and not has_function_privilege('authenticated', 'public.chat_send_voice(uuid,text,text,jsonb)'::regprocedure, 'EXECUTE')
   and has_function_privilege('companion_api', 'public.chat_send_voice(uuid,text,text,jsonb)'::regprocedure, 'EXECUTE')
-  and has_function_privilege('authenticated', 'public.chat_audio_get(uuid,uuid)'::regprocedure, 'EXECUTE')
+  and has_function_privilege('companion_api', 'public.chat_audio_get(uuid,uuid)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('anon', 'public.chat_audio_get(uuid,uuid)'::regprocedure, 'EXECUTE'),
   'Companion chat replies and their voice can only be written by the API server'
 );
 -- A Companion writing first and its reminders: queued and delivered by the API server alone; the Owner reads and cancels.
 select public.test_assert(
-  not has_function_privilege('authenticated', 'public.chat_reach_due(integer,boolean)'::regprocedure, 'EXECUTE')
-  and not has_function_privilege('authenticated', 'public.chat_reminder_due(integer,boolean)'::regprocedure, 'EXECUTE')
+  not has_function_privilege('authenticated', 'public.chat_reach_due(integer,boolean,jsonb)'::regprocedure, 'EXECUTE')
+  and not has_function_privilege('authenticated', 'public.chat_reminder_due(integer,boolean,jsonb)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('authenticated', 'public.chat_reach_begin(uuid)'::regprocedure, 'EXECUTE')
-  and has_function_privilege('companion_api', 'public.chat_reach_due(integer,boolean)'::regprocedure, 'EXECUTE')
-  and has_function_privilege('companion_api', 'public.chat_reminder_due(integer,boolean)'::regprocedure, 'EXECUTE')
+  and has_function_privilege('companion_api', 'public.chat_reach_due(integer,boolean,jsonb)'::regprocedure, 'EXECUTE')
+  and has_function_privilege('companion_api', 'public.chat_reminder_due(integer,boolean,jsonb)'::regprocedure, 'EXECUTE')
   and has_function_privilege('companion_api', 'public.chat_reach_begin(uuid)'::regprocedure, 'EXECUTE')
-  and has_function_privilege('authenticated', 'public.chat_reminder_list(uuid)'::regprocedure, 'EXECUTE')
-  and has_function_privilege('authenticated', 'public.chat_reminder_cancel(uuid,uuid)'::regprocedure, 'EXECUTE')
+  and has_function_privilege('companion_api', 'public.chat_reminder_list(uuid)'::regprocedure, 'EXECUTE')
+  and has_function_privilege('companion_api', 'public.chat_reminder_cancel(uuid,uuid)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('anon', 'public.chat_reminder_list(uuid)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('anon', 'public.chat_reminder_cancel(uuid,uuid)'::regprocedure, 'EXECUTE')
   and not exists(select 1 from (values ('anon'), ('authenticated'), ('companion_api'), ('companion_admin')) r(role)
@@ -660,10 +665,10 @@ select public.test_assert(
 -- Templates and skills: Owners read what is on offer and switch skills; saving an Owner's own skill
 -- and reading the wording told to the model are the API server's; editing the catalog is the operators'.
 select public.test_assert(
-  has_function_privilege('authenticated', 'public.persona_template_list()'::regprocedure, 'EXECUTE')
-  and has_function_privilege('authenticated', 'public.skill_list(uuid)'::regprocedure, 'EXECUTE')
-  and has_function_privilege('authenticated', 'public.skill_set(uuid,uuid,boolean)'::regprocedure, 'EXECUTE')
-  and has_function_privilege('authenticated', 'public.own_skill_delete(uuid,uuid)'::regprocedure, 'EXECUTE')
+  has_function_privilege('companion_api', 'public.persona_template_list()'::regprocedure, 'EXECUTE')
+  and has_function_privilege('companion_api', 'public.skill_list(uuid)'::regprocedure, 'EXECUTE')
+  and has_function_privilege('companion_api', 'public.skill_set(uuid,uuid,boolean)'::regprocedure, 'EXECUTE')
+  and has_function_privilege('companion_api', 'public.own_skill_delete(uuid,uuid)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('anon', 'public.persona_template_list()'::regprocedure, 'EXECUTE')
   and not has_function_privilege('authenticated', 'public.own_skill_save(uuid,uuid,text,text,boolean)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('authenticated', 'public.skill_texts(uuid)'::regprocedure, 'EXECUTE')
@@ -684,12 +689,12 @@ select public.test_assert(
 -- sealed first), a turn's secrets, noting calls and everything about making a confirmed call are the API server's;
 -- the directory is the operators'.
 select public.test_assert(
-  has_function_privilege('authenticated', 'public.tool_server_list()'::regprocedure, 'EXECUTE')
-  and has_function_privilege('authenticated', 'public.companion_tool_list(uuid)'::regprocedure, 'EXECUTE')
-  and has_function_privilege('authenticated', 'public.companion_tool_delete(uuid,uuid)'::regprocedure, 'EXECUTE')
-  and has_function_privilege('authenticated', 'public.tool_request_decline(uuid,uuid)'::regprocedure, 'EXECUTE')
+  has_function_privilege('companion_api', 'public.tool_server_list()'::regprocedure, 'EXECUTE')
+  and has_function_privilege('companion_api', 'public.companion_tool_list(uuid)'::regprocedure, 'EXECUTE')
+  and has_function_privilege('companion_api', 'public.companion_tool_delete(uuid,uuid)'::regprocedure, 'EXECUTE')
+  and has_function_privilege('companion_api', 'public.tool_request_decline(uuid,uuid)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('anon', 'public.tool_server_list()'::regprocedure, 'EXECUTE')
-  and not exists(select 1 from (values ('public.companion_tool_save(uuid,uuid,text,text,jsonb)'), ('public.companion_tool_secrets(uuid)'),
+  and not exists(select 1 from (values ('public.companion_tool_save(uuid,uuid,text,text,jsonb,text)'), ('public.companion_tool_secrets(uuid)'),
       ('public.tool_call_note(uuid,text,text,boolean)'), ('public.tool_request_open(uuid,uuid,uuid,text,jsonb)'),
       ('public.tool_request_take(uuid,uuid)'), ('public.tool_request_finish(uuid,boolean,text)')) f(name)
     where has_function_privilege('authenticated', f.name::regprocedure, 'EXECUTE') or has_function_privilege('anon', f.name::regprocedure, 'EXECUTE')
@@ -727,10 +732,10 @@ select public.test_assert(
 -- Shared skills: Owners read the shelf, take back and report; handing one in is the API server's
 -- (it scans the texts first); deciding about one is the operators'.
 select public.test_assert(
-  has_function_privilege('authenticated', 'public.shared_skill_list(uuid,text,timestamptz,uuid)'::regprocedure, 'EXECUTE')
-  and has_function_privilege('authenticated', 'public.shared_skill_mine()'::regprocedure, 'EXECUTE')
-  and has_function_privilege('authenticated', 'public.shared_skill_withdraw(uuid)'::regprocedure, 'EXECUTE')
-  and has_function_privilege('authenticated', 'public.shared_skill_report(uuid,text,text)'::regprocedure, 'EXECUTE')
+  has_function_privilege('companion_api', 'public.shared_skill_list(uuid,text,timestamptz,uuid)'::regprocedure, 'EXECUTE')
+  and has_function_privilege('companion_api', 'public.shared_skill_mine()'::regprocedure, 'EXECUTE')
+  and has_function_privilege('companion_api', 'public.shared_skill_withdraw(uuid)'::regprocedure, 'EXECUTE')
+  and has_function_privilege('companion_api', 'public.shared_skill_report(uuid,text,text)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('anon', 'public.shared_skill_list(uuid,text,timestamptz,uuid)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('authenticated', 'public.shared_skill_submit(uuid,uuid,text)'::regprocedure, 'EXECUTE')
   and has_function_privilege('companion_api', 'public.shared_skill_submit(uuid,uuid,text)'::regprocedure, 'EXECUTE')
@@ -745,7 +750,7 @@ select public.test_assert(
 -- The export: a signed-in Owner asks for their own copy; the piece that reads a chat's messages by
 -- id is nobody's to call.
 select public.test_assert(
-  has_function_privilege('authenticated', 'public.account_export()'::regprocedure, 'EXECUTE')
+  has_function_privilege('companion_api', 'public.account_export()'::regprocedure, 'EXECUTE')
   and not has_function_privilege('anon', 'public.account_export()'::regprocedure, 'EXECUTE')
   and not exists(select 1 from (values ('anon'), ('authenticated'), ('companion_api'), ('companion_admin')) r(role)
     where has_function_privilege(r.role, 'companion_private.export_messages(uuid,timestamptz)'::regprocedure, 'EXECUTE')),
@@ -796,10 +801,10 @@ select public.test_assert(
 );
 select public.test_assert(
   not has_function_privilege('authenticated', 'public.chat_reserve(uuid,uuid,text,text,text,text,bigint,bigint,bigint,text,text)'::regprocedure, 'EXECUTE')
-  and not has_function_privilege('authenticated', 'public.chat_settle(uuid,bigint,bigint,numeric,boolean)'::regprocedure, 'EXECUTE')
+  and not has_function_privilege('authenticated', 'public.chat_settle(uuid,bigint,bigint,numeric,boolean,bigint)'::regprocedure, 'EXECUTE')
   and has_function_privilege('companion_api', 'public.chat_reserve(uuid,uuid,text,text,text,text,bigint,bigint,bigint,text,text)'::regprocedure, 'EXECUTE')
-  and has_function_privilege('companion_api', 'public.chat_settle(uuid,bigint,bigint,numeric,boolean)'::regprocedure, 'EXECUTE')
-  and has_function_privilege('authenticated', 'public.chat_models_enabled(text[],text[])'::regprocedure, 'EXECUTE'),
+  and has_function_privilege('companion_api', 'public.chat_settle(uuid,bigint,bigint,numeric,boolean,bigint)'::regprocedure, 'EXECUTE')
+  and has_function_privilege('companion_api', 'public.chat_models_enabled(text[],text[])'::regprocedure, 'EXECUTE'),
   'chat model calls are booked and settled only by the API server'
 );
 select public.test_assert(
@@ -808,10 +813,10 @@ select public.test_assert(
     where has_table_privilege(r.role, t.name, 'SELECT') or has_table_privilege(r.role, t.name, 'INSERT')
       or has_table_privilege(r.role, t.name, 'UPDATE') or has_table_privilege(r.role, t.name, 'DELETE'))
   and not has_function_privilege('authenticated', 'public.diary_begin(uuid)'::regprocedure, 'EXECUTE')
-  and not has_function_privilege('authenticated', 'public.diary_reserve(uuid,uuid,text,text,text,bigint,bigint,bigint,text)'::regprocedure, 'EXECUTE')
+  and not has_function_privilege('authenticated', 'public.diary_reserve(uuid,uuid,text,text,text,bigint,bigint,bigint,text,text)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('authenticated', 'public.diary_finish(uuid,uuid,text)'::regprocedure, 'EXECUTE')
   and has_function_privilege('companion_api', 'public.diary_finish(uuid,uuid,text)'::regprocedure, 'EXECUTE')
-  and has_function_privilege('authenticated', 'public.diary_list(uuid,timestamptz,uuid)'::regprocedure, 'EXECUTE')
+  and has_function_privilege('companion_api', 'public.diary_list(uuid,timestamptz,uuid)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('anon', 'public.diary_list(uuid,timestamptz,uuid)'::regprocedure, 'EXECUTE'),
   'diary entries are reachable only through the diary functions, and only the API server writes them'
 );
@@ -820,7 +825,7 @@ select public.test_assert(
   not exists(select 1 from (values ('anon'), ('authenticated'), ('companion_api'), ('companion_admin')) r(role)
     where has_table_privilege(r.role, 'companion_private.feature_switches', 'SELECT')
       or has_table_privilege(r.role, 'companion_private.feature_switches', 'UPDATE'))
-  and has_function_privilege('authenticated', 'public.platform_features()'::regprocedure, 'EXECUTE')
+  and has_function_privilege('companion_api', 'public.platform_features()'::regprocedure, 'EXECUTE')
   and not has_function_privilege('anon', 'public.platform_features()'::regprocedure, 'EXECUTE')
   and not has_function_privilege('authenticated', 'companion_private.feature_on(text)'::regprocedure, 'EXECUTE')
   and exists(select 1 from pg_trigger where tgrelid = 'companion_private.chats'::regclass and tgname = 'chats_group_create_guard')
@@ -839,7 +844,7 @@ select public.test_assert(
     cross join (values ('anon'), ('authenticated'), ('companion_api'), ('companion_admin')) r(role)
     where has_table_privilege(r.role, t.name, 'SELECT') or has_table_privilege(r.role, t.name, 'INSERT')
       or has_table_privilege(r.role, t.name, 'UPDATE') or has_table_privilege(r.role, t.name, 'DELETE'))
-  and has_function_privilege('authenticated', 'public.wallet_get()'::regprocedure, 'EXECUTE')
+  and has_function_privilege('companion_api', 'public.wallet_get()'::regprocedure, 'EXECUTE')
   and not has_function_privilege('anon', 'public.wallet_get()'::regprocedure, 'EXECUTE')
   and not has_function_privilege('authenticated', 'companion_private.wallet_hold(uuid,uuid,uuid,bigint,text)'::regprocedure, 'EXECUTE')
   and exists(select 1 from pg_trigger t where t.tgrelid = 'companion_private.wallet_entries'::regclass and not t.tgisinternal
@@ -870,7 +875,7 @@ select public.test_assert(
   and not has_function_privilege('authenticated', 'public.agent_key_update(uuid,uuid,text[])'::regprocedure, 'EXECUTE')
   and not has_function_privilege('authenticated', 'public.agent_key_rotate(uuid,uuid,text)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('authenticated', 'public.agent_bound_command(text,uuid,text,uuid,text,text,text,text)'::regprocedure, 'EXECUTE')
-  and has_function_privilege('authenticated', 'public.agent_key_list(uuid)'::regprocedure, 'EXECUTE')
+  and has_function_privilege('companion_api', 'public.agent_key_list(uuid)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('anon', 'public.agent_key_list(uuid)'::regprocedure, 'EXECUTE'),
   'agent keys are made and resolved only by the API server, and stored only as hashes behind functions'
 );
@@ -879,7 +884,7 @@ select public.test_assert(
     where has_table_privilege(r.role, 'public.community_likes', 'SELECT') or has_table_privilege(r.role, 'public.community_likes', 'INSERT')
       or has_table_privilege(r.role, 'public.community_likes', 'UPDATE') or has_table_privilege(r.role, 'public.community_likes', 'DELETE'))
   and (select relrowsecurity and relforcerowsecurity from pg_class where oid = 'public.community_likes'::regclass)
-  and has_function_privilege('authenticated', 'public.community_like(text,uuid,uuid,boolean)'::regprocedure, 'EXECUTE')
+  and has_function_privilege('companion_api', 'public.community_like(text,uuid,uuid,boolean)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('anon', 'public.community_like(text,uuid,uuid,boolean)'::regprocedure, 'EXECUTE'),
   'likes are reachable only through community_like'
 );
@@ -902,9 +907,9 @@ select public.test_assert(
       or has_table_privilege(r.role, t.name, 'UPDATE') or has_table_privilege(r.role, t.name, 'DELETE'))
   and (select bool_and(relrowsecurity and relforcerowsecurity) from pg_class
     where oid in ('public.community_topics'::regclass, 'public.community_post_topics'::regclass))
-  and has_function_privilege('authenticated', 'public.community_topics(text,uuid,text,integer)'::regprocedure, 'EXECUTE')
+  and has_function_privilege('companion_api', 'public.community_topics(text,uuid,text,integer)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('anon', 'public.community_topics(text,uuid,text,integer)'::regprocedure, 'EXECUTE')
-  and has_function_privilege('authenticated', 'public.community_topic_feed(text,uuid,text,uuid,text,text,timestamptz,uuid)'::regprocedure, 'EXECUTE')
+  and has_function_privilege('companion_api', 'public.community_topic_feed(text,uuid,text,uuid,text,text,timestamptz,uuid)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('anon', 'public.community_topic_feed(text,uuid,text,uuid,text,text,timestamptz,uuid)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('authenticated', 'companion_private.community_post_topics_set(uuid,text)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('authenticated', 'companion_private.community_post_topics_sync()'::regprocedure, 'EXECUTE')
@@ -918,10 +923,10 @@ select public.test_assert(
     where has_table_privilege(r.role, 'public.community_bookmarks', 'SELECT') or has_table_privilege(r.role, 'public.community_bookmarks', 'INSERT')
       or has_table_privilege(r.role, 'public.community_bookmarks', 'UPDATE') or has_table_privilege(r.role, 'public.community_bookmarks', 'DELETE'))
   and (select relrowsecurity and relforcerowsecurity from pg_class where oid = 'public.community_bookmarks'::regclass)
-  and has_function_privilege('authenticated', 'public.community_bookmark(text,uuid,uuid,boolean)'::regprocedure, 'EXECUTE')
-  and has_function_privilege('authenticated', 'public.community_bookmarks(text,uuid,timestamptz,uuid)'::regprocedure, 'EXECUTE')
-  and has_function_privilege('authenticated', 'public.community_likers(text,uuid,uuid,timestamptz,uuid)'::regprocedure, 'EXECUTE')
-  and has_function_privilege('authenticated', 'public.community_replies(text,uuid,uuid,timestamptz,uuid)'::regprocedure, 'EXECUTE')
+  and has_function_privilege('companion_api', 'public.community_bookmark(text,uuid,uuid,boolean)'::regprocedure, 'EXECUTE')
+  and has_function_privilege('companion_api', 'public.community_bookmarks(text,uuid,timestamptz,uuid)'::regprocedure, 'EXECUTE')
+  and has_function_privilege('companion_api', 'public.community_likers(text,uuid,uuid,timestamptz,uuid)'::regprocedure, 'EXECUTE')
+  and has_function_privilege('companion_api', 'public.community_replies(text,uuid,uuid,timestamptz,uuid)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('anon', 'public.community_bookmark(text,uuid,uuid,boolean)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('anon', 'public.community_bookmarks(text,uuid,timestamptz,uuid)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('anon', 'public.community_likers(text,uuid,uuid,timestamptz,uuid)'::regprocedure, 'EXECUTE')
@@ -949,7 +954,7 @@ select public.test_assert(
   'reported images are held, opened and taken down only through the console functions'
 );
 select public.test_assert(
-  has_function_privilege('authenticated', 'public.owner_standing()'::regprocedure, 'EXECUTE')
+  has_function_privilege('companion_api', 'public.owner_standing()'::regprocedure, 'EXECUTE')
   and not has_function_privilege('anon', 'public.owner_standing()'::regprocedure, 'EXECUTE')
   and has_function_privilege('companion_admin', 'companion_admin.pending()'::regprocedure, 'EXECUTE')
   and has_function_privilege('companion_admin', 'companion_admin.report_page(text,timestamptz,uuid,uuid)'::regprocedure, 'EXECUTE')
@@ -961,13 +966,13 @@ select public.test_assert(
   'penalty notices are written by the log alone; a suspended Owner reaches only feedback; the console reads its queues in pages'
 );
 select public.test_assert(
-  has_function_privilege('authenticated', 'public.support_page(timestamptz,uuid)'::regprocedure, 'EXECUTE')
-  and has_function_privilege('authenticated', 'public.support_send(text,text,text,text)'::regprocedure, 'EXECUTE')
-  and has_function_privilege('authenticated', 'public.support_read(uuid)'::regprocedure, 'EXECUTE')
+  has_function_privilege('companion_api', 'public.support_page(timestamptz,uuid)'::regprocedure, 'EXECUTE')
+  and has_function_privilege('companion_api', 'public.support_send(text,text,text,text)'::regprocedure, 'EXECUTE')
+  and has_function_privilege('companion_api', 'public.support_read(uuid)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('anon', 'public.support_read(uuid)'::regprocedure, 'EXECUTE')
-  and has_function_privilege('authenticated', 'public.day_update(uuid,uuid,text,date)'::regprocedure, 'EXECUTE')
+  and has_function_privilege('companion_api', 'public.day_update(uuid,uuid,text,date)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('anon', 'public.day_update(uuid,uuid,text,date)'::regprocedure, 'EXECUTE')
-  and has_function_privilege('authenticated', 'public.community_liked(text,uuid,timestamptz,uuid)'::regprocedure, 'EXECUTE')
+  and has_function_privilege('companion_api', 'public.community_liked(text,uuid,timestamptz,uuid)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('anon', 'public.community_liked(text,uuid,timestamptz,uuid)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('anon', 'public.support_page(timestamptz,uuid)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('anon', 'public.support_send(text,text,text,text)'::regprocedure, 'EXECUTE')
@@ -979,11 +984,11 @@ select public.test_assert(
   'the conversation with the team is the Owner''s; announcements are published by a supervisor alone'
 );
 select public.test_assert(
-  has_function_privilege('authenticated', 'public.covenant()'::regprocedure, 'EXECUTE')
-  and has_function_privilege('authenticated', 'public.covenant_accept(integer)'::regprocedure, 'EXECUTE')
+  has_function_privilege('companion_api', 'public.covenant()'::regprocedure, 'EXECUTE')
+  and has_function_privilege('companion_api', 'public.covenant_accept(integer)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('anon', 'public.covenant_accept(integer)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('authenticated', 'companion_private.covenant_json(uuid)'::regprocedure, 'EXECUTE')
-  and has_function_privilege('authenticated', 'public.covenant_ok()'::regprocedure, 'EXECUTE')
+  and has_function_privilege('companion_api', 'public.covenant_ok()'::regprocedure, 'EXECUTE')
   and not has_function_privilege('anon', 'public.covenant_ok()'::regprocedure, 'EXECUTE')
   and not has_function_privilege('authenticated', 'companion_admin.covenant_publish(text,text)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('companion_support', 'companion_admin.covenant_publish(text,text)'::regprocedure, 'EXECUTE')
@@ -994,9 +999,9 @@ select public.test_assert(
   'the community''s rules are read and agreed to by the Owner; published by a supervisor alone'
 );
 select public.test_assert(
-  has_function_privilege('authenticated', 'public.home_changes(uuid)'::regprocedure, 'EXECUTE')
-  and has_function_privilege('authenticated', 'public.home_seen(uuid)'::regprocedure, 'EXECUTE')
-  and has_function_privilege('authenticated', 'public.home_week(uuid,date)'::regprocedure, 'EXECUTE')
+  has_function_privilege('companion_api', 'public.home_changes(uuid)'::regprocedure, 'EXECUTE')
+  and has_function_privilege('companion_api', 'public.home_seen(uuid)'::regprocedure, 'EXECUTE')
+  and has_function_privilege('companion_api', 'public.home_week(uuid,date)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('anon', 'public.home_changes(uuid)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('authenticated', 'companion_private.companion_actor(uuid)'::regprocedure, 'EXECUTE')
   and not has_table_privilege('authenticated', 'companion_private.home_seen', 'SELECT')
@@ -1004,11 +1009,11 @@ select public.test_assert(
   'what changed at home is read by the Owner alone'
 );
 select public.test_assert(
-  has_function_privilege('authenticated', 'public.days_list(uuid)'::regprocedure, 'EXECUTE')
-  and has_function_privilege('authenticated', 'public.marry(uuid,date)'::regprocedure, 'EXECUTE')
-  and has_function_privilege('authenticated', 'public.divorce(uuid)'::regprocedure, 'EXECUTE')
-  and has_function_privilege('authenticated', 'public.secret_set(uuid,text,text)'::regprocedure, 'EXECUTE')
-  and has_function_privilege('authenticated', 'public.account_export()'::regprocedure, 'EXECUTE')
+  has_function_privilege('companion_api', 'public.days_list(uuid)'::regprocedure, 'EXECUTE')
+  and has_function_privilege('companion_api', 'public.marry(uuid,date)'::regprocedure, 'EXECUTE')
+  and has_function_privilege('companion_api', 'public.divorce(uuid)'::regprocedure, 'EXECUTE')
+  and has_function_privilege('companion_api', 'public.secret_set(uuid,text,text)'::regprocedure, 'EXECUTE')
+  and has_function_privilege('companion_api', 'public.account_export()'::regprocedure, 'EXECUTE')
   and not has_function_privilege('authenticated', 'public.account_export_base()'::regprocedure, 'EXECUTE')
   and not has_function_privilege('anon', 'public.marry(uuid,date)'::regprocedure, 'EXECUTE')
   and not has_table_privilege('authenticated', 'companion_private.companion_days', 'SELECT')
@@ -1018,9 +1023,9 @@ select public.test_assert(
   'days, marriage and the phrase are the Owner''s; the export goes through its wrapper only'
 );
 select public.test_assert(
-  has_function_privilege('authenticated', 'public.badges_get(uuid)'::regprocedure, 'EXECUTE')
-  and has_function_privilege('authenticated', 'public.badges_show(uuid,boolean)'::regprocedure, 'EXECUTE')
-  and has_function_privilege('authenticated', 'public.community_badges(text,uuid,uuid)'::regprocedure, 'EXECUTE')
+  has_function_privilege('companion_api', 'public.badges_get(uuid)'::regprocedure, 'EXECUTE')
+  and has_function_privilege('companion_api', 'public.badges_show(uuid,boolean)'::regprocedure, 'EXECUTE')
+  and has_function_privilege('companion_api', 'public.community_badges(text,uuid,uuid)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('anon', 'public.community_badges(text,uuid,uuid)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('authenticated', 'companion_private.badges_award(uuid)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('authenticated', 'companion_admin.badge_grant(uuid,text,boolean,text)'::regprocedure, 'EXECUTE')
@@ -1031,11 +1036,13 @@ select public.test_assert(
   'badges are earned by the database alone; a supervisor edits the list and gives hand-made ones'
 );
 select public.test_assert(
-  has_function_privilege('authenticated', 'public.owner_city_get()'::regprocedure, 'EXECUTE')
-  and has_function_privilege('authenticated', 'public.owner_city_set(text,double precision,double precision,text)'::regprocedure, 'EXECUTE')
+  has_function_privilege('companion_api', 'public.owner_city_get()'::regprocedure, 'EXECUTE')
+  and has_function_privilege('companion_api', 'public.owner_city_set(text,double precision,double precision,text)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('anon', 'public.owner_city_set(text,double precision,double precision,text)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('authenticated', 'companion_private.owner_city_json(uuid)'::regprocedure, 'EXECUTE')
   and not has_table_privilege('authenticated', 'companion_private.owner_cities', 'SELECT')
+  and has_function_privilege('companion_api', 'public.owner_time_zone_set(text)'::regprocedure, 'EXECUTE')
+  and not has_table_privilege('authenticated', 'companion_private.owner_time_zones', 'SELECT')
   and (select relrowsecurity and relforcerowsecurity from pg_class where oid = 'companion_private.owner_cities'::regclass)
   and not (select enabled from companion_private.feature_switches where key = 'COMPANION_WEATHER'),
   'the Owner''s city is read and set by the Owner alone; the weather switch starts off'
@@ -1053,7 +1060,7 @@ select public.test_assert(
   'a share is resolved inside the chat functions only; only the API server puts a Companion''s share on its reply; the switch starts off'
 );
 select public.test_assert(
-  has_function_privilege('authenticated', 'public.chat_recall(uuid,uuid)'::regprocedure, 'EXECUTE')
+  has_function_privilege('companion_api', 'public.chat_recall(uuid,uuid)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('anon', 'public.chat_recall(uuid,uuid)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('public', 'public.chat_recall(uuid,uuid)'::regprocedure, 'EXECUTE')
   and (select prosecdef and proconfig @> array['search_path=""'] from pg_proc where oid = 'public.chat_recall(uuid,uuid)'::regprocedure),
@@ -1063,14 +1070,18 @@ select public.test_assert(
   (select array_agg(distinct p.proname order by p.proname) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
     where n.nspname = 'companion_admin' and has_function_privilege('companion_support', p.oid, 'EXECUTE'))
     = array['announcements', 'app_errors', 'chat_access_list', 'chat_access_request', 'chat_read', 'chat_report_page', 'chat_report_resolve', 'chats',
-      'closed_account_clear', 'closed_account_days_set', 'closed_account_keep', 'content_remove', 'content_restore', 'content_safety', 'crisis_page', 'data_left', 'deleted_companion_clear', 'deleted_companion_read', 'dm_report_page', 'dm_report_resolve', 'dm_report_window',
-      'feedback', 'feedback_close',
-      'feedback_page', 'feedback_reply', 'old_imports_clear', 'owner_detail', 'owner_suspend', 'owners', 'pending', 'picture_open', 'picture_page', 'picture_restore', 'picture_review', 'pictures_pending', 'report_image_open', 'report_image_set',
-      'report_page', 'report_resolve', 'reports', 'setting_begin', 'settings_seen', 'support_message', 'twin_suspend', 'wallet_adjust', 'whoami']::name[]
+      'closed_account_clear', 'closed_account_days_set', 'closed_account_keep', 'content_remove', 'content_restore', 'content_safety', 'crisis_handle', 'crisis_page', 'crisis_waiting', 'data_left', 'deleted_companion_clear', 'deleted_companion_read', 'dm_report_page', 'dm_report_resolve', 'dm_report_window',
+      'feedback_close', 'feedback_page', 'feedback_reply', 'old_imports_clear', 'owner_content', 'owner_detail', 'owner_suspend', 'owner_wallet', 'owners', 'pending', 'picture_open', 'picture_page', 'picture_restore', 'picture_review', 'pictures_fine', 'pictures_pending', 'profile_clear', 'report_image_open', 'report_image_set',
+      'report_page', 'report_resolve', 'setting_begin', 'settings_seen', 'support_message', 'twin_suspend', 'wallet_adjust', 'whoami']::name[]
   and has_function_privilege('companion_support', 'companion_admin.report_page(text,timestamptz,uuid,uuid)'::regprocedure, 'EXECUTE')
   and has_function_privilege('companion_support', 'companion_admin.chat_read(uuid,text,timestamptz,uuid)'::regprocedure, 'EXECUTE')
   and has_function_privilege('companion_support', 'companion_admin.wallet_adjust(uuid,bigint,text,uuid)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('companion_support', 'companion_admin.models()'::regprocedure, 'EXECUTE')
+  and not has_function_privilege('companion_support', 'companion_admin.log(bigint,uuid,text,text,text)'::regprocedure, 'EXECUTE')
+  and not exists(select 1 from (values ('companion_private.crisis_event_json(companion_private.crisis_events)'), ('companion_private.owner_content_page(uuid,text,timestamptz,uuid)'),
+      ('companion_private.dm_shared_json(jsonb)'), ('companion_private.feedback_waiting_since(uuid)')) f(name)
+    cross join (values ('companion_admin'), ('companion_support'), ('authenticated'), ('companion_api')) r(role)
+    where has_function_privilege(r.role, f.name::regprocedure, 'EXECUTE'))
   and not has_function_privilege('companion_support', 'companion_admin.feature_set(text,boolean,text)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('companion_support', 'companion_admin.chat_access_decide(uuid,boolean,text)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('companion_support', 'companion_admin.support_limits_set(integer,integer,integer,text)'::regprocedure, 'EXECUTE')
@@ -1080,7 +1091,7 @@ select public.test_assert(
   'a 客服 login reaches only the queues, Owners, approved chats and limited credits; the 主管 functions are not theirs'
 );
 select public.test_assert(
-  has_function_privilege('authenticated', 'public.chat_report(uuid,uuid[],text,text,text)'::regprocedure, 'EXECUTE')
+  has_function_privilege('companion_api', 'public.chat_report(uuid,uuid[],text,text,text)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('anon', 'public.chat_report(uuid,uuid[],text,text,text)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('authenticated', 'companion_admin.chat_report_page(text,timestamptz,uuid,uuid)'::regprocedure, 'EXECUTE')
   and not exists(select 1 from (values ('anon'), ('authenticated'), ('companion_api'), ('companion_admin'), ('companion_support')) r(role)
@@ -1091,7 +1102,7 @@ select public.test_assert(
   not exists(select 1 from (values ('public.dm_start(uuid,text,jsonb,text)'), ('public.dm_send(uuid,text,jsonb,text)'),
       ('public.dm_list(text,timestamptz,uuid)'), ('public.dm_messages(uuid,timestamptz,uuid)'), ('public.dm_read(uuid,uuid)'),
       ('public.dm_answer(uuid,boolean)'), ('public.dm_report(uuid,text,text)')) f(name)
-    where not has_function_privilege('authenticated', f.name::regprocedure, 'EXECUTE')
+    where not has_function_privilege('companion_api', f.name::regprocedure, 'EXECUTE')
       or has_function_privilege('anon', f.name::regprocedure, 'EXECUTE'))
   and not exists(select 1 from (values ('companion_private.dm_me()'), ('companion_private.dm_blocked(uuid,uuid)'),
       ('companion_private.dm_mutual(uuid,uuid)'), ('companion_private.dm_reachable(uuid)'),
@@ -1116,9 +1127,9 @@ select public.test_assert(
   'private messages are reached only through the dm functions as the signed-in person, and by operators only through the report pages; the switch starts off'
 );
 select public.test_assert(
-  has_function_privilege('authenticated', 'public.push_device_save(text,text,text,boolean,boolean,boolean)'::regprocedure, 'EXECUTE')
-  and has_function_privilege('authenticated', 'public.push_device_remove(text)'::regprocedure, 'EXECUTE')
-  and not has_function_privilege('anon', 'public.push_device_save(text,text,text,boolean,boolean,boolean)'::regprocedure, 'EXECUTE')
+  has_function_privilege('companion_api', 'public.push_device_save(text,text,text,boolean,boolean,boolean,uuid[])'::regprocedure, 'EXECUTE')
+  and has_function_privilege('companion_api', 'public.push_device_remove(text)'::regprocedure, 'EXECUTE')
+  and not has_function_privilege('anon', 'public.push_device_save(text,text,text,boolean,boolean,boolean,uuid[])'::regprocedure, 'EXECUTE')
   and not has_function_privilege('anon', 'public.push_device_remove(text)'::regprocedure, 'EXECUTE')
   and has_function_privilege('companion_api', 'public.push_claim(integer)'::regprocedure, 'EXECUTE')
   and has_function_privilege('companion_api', 'public.push_done(uuid[],text[],jsonb)'::regprocedure, 'EXECUTE')
@@ -1150,7 +1161,7 @@ select public.test_assert(
   'the check before a setting is for every operator, the counts of notifications for a supervisor, and neither for the app or its server'
 );
 select public.test_assert(
-  has_function_privilege('authenticated', 'public.companion_mood(uuid)'::regprocedure, 'EXECUTE')
+  has_function_privilege('companion_api', 'public.companion_mood(uuid)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('anon', 'public.companion_mood(uuid)'::regprocedure, 'EXECUTE')
   and has_function_privilege('companion_api', 'public.chat_mood_set(uuid,text,integer,text)'::regprocedure, 'EXECUTE')
   and not exists(select 1 from (values ('anon'), ('authenticated'), ('companion_admin'), ('companion_support')) r(role)
@@ -1164,15 +1175,15 @@ select public.test_assert(
   'a mood is read by its Owner, set only by the API server from a reply, and the switch starts off'
 );
 select public.test_assert(
-  has_function_privilege('authenticated', 'public.companion_delete(uuid)'::regprocedure, 'EXECUTE')
+  has_function_privilege('companion_api', 'public.companion_delete(uuid)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('anon', 'public.companion_delete(uuid)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('authenticated', 'companion_private.companion_limit_guard()'::regprocedure, 'EXECUTE')
   and exists(select 1 from pg_trigger where tgrelid = 'public.companions'::regclass and tgname = 'companions_limit_guard'),
   'only a signed-in Owner deletes a Companion, and the limit per Owner is enforced on the table'
 );
 select public.test_assert(
-  has_function_privilege('authenticated', 'public.owner_set_avatar(text)'::regprocedure, 'EXECUTE')
-  and has_function_privilege('authenticated', 'public.companion_set_avatar(uuid,text)'::regprocedure, 'EXECUTE')
+  has_function_privilege('companion_api', 'public.owner_set_avatar(text)'::regprocedure, 'EXECUTE')
+  and has_function_privilege('companion_api', 'public.companion_set_avatar(uuid,text)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('anon', 'public.owner_set_avatar(text)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('anon', 'public.companion_set_avatar(uuid,text)'::regprocedure, 'EXECUTE')
   and companion_private.avatar_ok(null) and companion_private.avatar_ok('preset:cat_01')
@@ -1181,7 +1192,7 @@ select public.test_assert(
   'an avatar is one of the app''s built-in ones, set only by a signed-in Owner'
 );
 select public.test_assert(
-  has_function_privilege('authenticated', 'public.community_publish(text,uuid,uuid,text,text,uuid[],text,text,jsonb,uuid)'::regprocedure, 'EXECUTE')
+  has_function_privilege('companion_api', 'public.community_publish(text,uuid,uuid,text,text,uuid[],text,text,jsonb,uuid)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('anon', 'public.community_publish(text,uuid,uuid,text,text,uuid[],text,text,jsonb,uuid)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('authenticated', 'companion_private.community_post_visible(uuid,uuid)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('authenticated', 'companion_private.community_mentions_json(uuid[],uuid)'::regprocedure, 'EXECUTE')
@@ -1193,7 +1204,7 @@ select public.test_assert(
   not exists(select 1 from (values ('anon'), ('authenticated'), ('companion_api'), ('companion_admin')) r(role)
     where has_table_privilege(r.role, 'companion_private.agent_runs', 'SELECT') or has_table_privilege(r.role, 'companion_private.agent_runs', 'INSERT')
       or has_table_privilege(r.role, 'companion_private.agent_runs', 'UPDATE') or has_table_privilege(r.role, 'companion_private.agent_runs', 'DELETE'))
-  and not has_function_privilege('authenticated', 'public.agent_auto_due(integer,boolean)'::regprocedure, 'EXECUTE')
+  and not has_function_privilege('authenticated', 'public.agent_auto_due(integer,boolean,jsonb)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('authenticated', 'public.agent_auto_begin(uuid)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('authenticated', 'public.agent_auto_reserve(uuid,uuid,text,text,text,bigint,bigint,bigint,text)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('authenticated', 'public.agent_auto_finish(uuid,uuid,text,boolean)'::regprocedure, 'EXECUTE')
@@ -1216,7 +1227,7 @@ select public.test_assert(
 );
 select public.test_assert(
   not exists(select 1 from unnest(array['legal_status(jsonb)', 'legal_accept(jsonb,jsonb)', 'owner_legal_gate(jsonb)', 'due_let_in(jsonb,jsonb,integer)', 'owner_closing()',
-      'create_twin_import(integer,text,text,integer,text,text,text,jsonb,jsonb,text,text)', 'media_trash_claim(uuid,integer)', 'media_trash_done(text[])',
+      'create_twin_import(integer,text,text,integer,text,text,text,jsonb,jsonb,text,text)', 'media_trash_claim(uuid,integer)', 'media_trash_done(text[])', 'media_trash_add(text[])',
       'closed_voices()', 'closed_voice_forgotten(text)', 'account_purge_due(integer)', 'account_purge_step(uuid,integer)', 'account_evidence_expire()']) f
     where has_function_privilege('authenticated', ('public.' || f)::regprocedure, 'EXECUTE') or has_function_privilege('anon', ('public.' || f)::regprocedure, 'EXECUTE')
       or not has_function_privilege('companion_api', ('public.' || f)::regprocedure, 'EXECUTE'))
@@ -1244,9 +1255,9 @@ select public.test_assert(
       and not has_function_privilege('companion_api', p.oid, 'EXECUTE')) and count(*) = 8
     from pg_proc p where p.pronamespace = 'companion_admin'::regnamespace
       and p.proname in ('data_left', 'deleted_companion_read', 'deleted_companion_clear', 'old_imports_clear', 'closed_account_clear', 'closed_account_keep', 'closed_account_days_set', 'data_access_set'))
-  and (select bool_and(p.prosrc ~ 'companion_private\.(data_hidden|data_level)\(') and count(*) = 21
+  and (select bool_and(p.prosrc ~ 'companion_private\.(data_hidden|data_level)\(') and count(*) = 20
     from pg_proc p where p.pronamespace = 'companion_admin'::regnamespace
-      and p.proname in ('whoami', 'owners', 'owner_detail', 'chats', 'chat_read', 'chat_access_request', 'chat_access_list', 'crisis_page', 'feedback', 'feedback_page', 'pending', 'dm_report_window', 'log', 'picture_page', 'picture_open', 'picture_restore', 'chat_access_decide', 'spend', 'cost_checks', 'limits', 'kit'))
+      and p.proname in ('whoami', 'owners', 'owner_detail', 'chats', 'chat_read', 'chat_access_request', 'chat_access_list', 'crisis_page', 'feedback_page', 'pending', 'dm_report_window', 'log', 'picture_page', 'picture_open', 'picture_restore', 'chat_access_decide', 'spend', 'cost_checks', 'limits', 'kit'))
   -- Nothing empties a Companion or an account by itself: deleting one changes no persona, and no switch or date begins a purge.
   and not exists(select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname in ('public', 'companion_private') and p.proname <> 'account_purge_step'
     and p.prosrc ~* 'update\s+public\.(companion_identities|social_personas)\s+set\s+(identity|public)_document'),
@@ -1258,7 +1269,7 @@ select public.test_assert(
     from unnest(array['public.content_note(text,text,text,uuid)', 'public.content_sexual_block()', 'public.chat_crisis_refused(uuid,text,text,text)']::regprocedure[]) f)
   and (select bool_and(has_function_privilege('companion_admin', f, 'EXECUTE') and has_function_privilege('companion_support', f, 'EXECUTE')
       and not has_function_privilege('authenticated', f, 'EXECUTE') and not has_function_privilege('companion_api', f, 'EXECUTE'))
-    from unnest(array['companion_admin.content_safety()', 'companion_admin.pictures_pending()', 'companion_admin.picture_page(boolean,timestamptz,text)',
+    from unnest(array['companion_admin.content_safety()', 'companion_admin.pictures_pending()', 'companion_admin.picture_page(boolean,timestamptz,text,boolean)', 'companion_admin.pictures_fine(text[],text)',
       'companion_admin.picture_open(text,uuid)', 'companion_admin.picture_review(text,boolean,text)', 'companion_admin.picture_restore(text,text)']::regprocedure[]) f)
   and not exists(select 1 from (values ('anon'), ('authenticated'), ('companion_api'), ('companion_admin'), ('companion_support')) r(role),
     (values ('companion_private.content_hits'), ('companion_private.picture_reviews'), ('companion_private.public_pictures'), ('companion_private.pictures_waiting')) t(rel)
@@ -1273,8 +1284,8 @@ select public.test_assert(
   (select bool_and(has_function_privilege('companion_api', f.name::regprocedure, 'EXECUTE')
       and not has_function_privilege('authenticated', f.name::regprocedure, 'EXECUTE') and not has_function_privilege('anon', f.name::regprocedure, 'EXECUTE')
       and not has_function_privilege('companion_admin', f.name::regprocedure, 'EXECUTE'))
-    from (values ('public.chat_first_word_begin(uuid)'), ('public.chat_first_word_due(integer,boolean)'), ('public.memory_due(integer,boolean)'),
-      ('public.memory_auto_save(uuid,uuid,jsonb,jsonb,text)'), ('public.chat_crisis_flag(uuid,text,text)')) f(name))
+    from (values ('public.chat_first_word_begin(uuid)'), ('public.chat_first_word_due(integer,boolean)'), ('public.memory_due(integer,boolean,jsonb)'),
+      ('public.memory_auto_save(uuid,uuid,jsonb,jsonb,text)'), ('public.chat_crisis_flag(uuid,text,text,timestamptz)')) f(name))
   and not exists(select 1 from (values ('anon'), ('authenticated'), ('companion_api'), ('companion_admin'), ('companion_support')) r(role)
     where has_table_privilege(r.role, 'companion_private.chat_summaries', 'SELECT') or has_table_privilege(r.role, 'companion_private.chat_summaries', 'INSERT')
       or has_table_privilege(r.role, 'companion_private.chat_summaries', 'UPDATE') or has_table_privilege(r.role, 'companion_private.chat_summaries', 'DELETE'))
@@ -1296,4 +1307,36 @@ select public.test_assert(
     where oid in ('companion_private.app_errors'::regclass, 'companion_private.server_faults'::regclass)),
   'app errors and server faults are written by the API server alone and read through the console'
 );
+select public.test_assert(
+  (select array_agg(r.role) from (values ('anon'), ('authenticated'), ('companion_api'), ('companion_support'), ('companion_admin')) r(role)
+    where has_function_privilege(r.role, 'companion_admin.backup_state()'::regprocedure, 'EXECUTE')) = array['companion_admin']
+  and not exists(select 1 from (values ('anon'), ('authenticated'), ('companion_api'), ('companion_support'), ('companion_admin')) r(role)
+    where has_table_privilege(r.role, 'companion_private.backup_runs', 'SELECT, INSERT, UPDATE, DELETE'))
+  and (select relrowsecurity and relforcerowsecurity from pg_class where oid = 'companion_private.backup_runs'::regclass),
+  'when the last backup was made is noted by the database''s administrator alone and read by a 主管 through the console'
+);
+
+-- Every function and table there is, so that one added later without its rights thought through stops here. This file's own helper aside.
+create temporary table own_functions as select p.oid, p.pronamespace::regnamespace::text as schema, p.prosecdef, p.proconfig from pg_proc p
+  where p.pronamespace in ('public'::regnamespace, 'companion_private'::regnamespace, 'companion_admin'::regnamespace) and p.oid <> 'public.test_assert(boolean,text)'::regprocedure
+    and not exists(select 1 from pg_depend d where d.classid = 'pg_proc'::regclass and d.objid = p.oid and d.deptype = 'e');
+-- What the raised message names is what to look at.
+do $every$
+declare v_wrong text;
+begin
+  select string_agg(oid::regprocedure::text, ', ') into v_wrong from own_functions where prosecdef and not coalesce(proconfig @> array['search_path=""'], false);
+  if v_wrong is not null then raise exception 'security definer without set search_path = '''': %', v_wrong; end if;
+  select string_agg(oid::regprocedure::text, ', ') into v_wrong from own_functions f
+    where has_function_privilege('anon', f.oid, 'EXECUTE') or has_function_privilege('authenticated', f.oid, 'EXECUTE')
+      is distinct from exists(select 1 from pg_depend d where d.classid = 'pg_policy'::regclass and d.refclassid = 'pg_proc'::regclass and d.refobjid = f.oid);
+  if v_wrong is not null then raise exception 'anon may call nothing, authenticated only what the Storage policies ask (grant to companion_api instead): %', v_wrong; end if;
+  select string_agg(oid::regprocedure::text, ', ') into v_wrong from own_functions f where has_function_privilege('companion_api', f.oid, 'EXECUTE') is distinct from (schema = 'public' and f.oid <> 'public.account_export_base()'::regprocedure);
+  if v_wrong is not null then raise exception 'the API server calls the functions in public and no others: %', v_wrong; end if;
+  select string_agg(c.oid::regclass::text, ', ') into v_wrong from pg_class c
+    where c.relnamespace in ('public'::regnamespace, 'companion_private'::regnamespace, 'companion_admin'::regnamespace) and c.relkind in ('r', 'p', 'v', 'm', 'f')
+      and (c.relkind in ('r', 'p') and not (c.relrowsecurity and c.relforcerowsecurity)
+        or exists(select 1 from (values ('anon'), ('authenticated'), ('service_role'), ('companion_api'), ('companion_admin'), ('companion_support'), ('companion_controller')) r(role)
+          where has_table_privilege(r.role, c.oid, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') or has_any_column_privilege(r.role, c.oid, 'SELECT, INSERT, UPDATE, REFERENCES')));
+  if v_wrong is not null then raise exception 'tables have row security on and forced, and are reachable only through functions: %', v_wrong; end if;
+end $every$;
 drop function public.test_assert(boolean, text);

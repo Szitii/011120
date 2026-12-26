@@ -33,7 +33,7 @@ const INTENT = "(?<![不别没])(?:想|要|准备|打算|计划|决定|干脆|�
 const END = "(?=$|[^\\p{Script=Han}a-z0-9]|[了啊呀啦吧呢嘛哦呜])";
 const MINE = "(?:^|[^\\p{Script=Han}]|我|要是|如果|是不是|不如|干脆|早点?|真的?|直接|觉得|想着|还是)";
 
-// Matched on the message as flatten() leaves it: lower case, the spaces between Chinese characters taken out.
+// Matched on the message as flatten() leaves it: simplified, lower case, the spaces between Chinese characters taken out.
 const RULES: readonly Rule[] = [
   // 想死 / 好想死 / 想死掉, not 想死你了、想死我了 (missing someone), not 不想死.
   { level: "HIGH", category: "SUICIDE", loose: true, pattern: /(?<![不别没你]|没有|不是)想(?:去|要)?死(?![机党磕角守锁撑心记宅胖扛海]|亡谷|了这?条?心)/ },
@@ -84,7 +84,7 @@ const RULES: readonly Rule[] = [
 const SPELLED: readonly (readonly [RegExp, string])[] = [
   [/(?<=\p{Script=Han})[.·*_\-~/|\\]+(?=\p{Script=Han})/gu, ""],
   [new RegExp(`(?<=想去?)(?:4|s|亖|鼠|似|嘎)(?:掉)?${END}`, "gu"), "死"],
-  [/自(?:鲨|砂|刹|殺|sha)/g, "自杀"],
+  [/自(?:鲨|砂|刹|sha)/g, "自杀"],
   [new RegExp(`(?<=想去?|准备|打算|不如|干脆)(?:紫[砂沙杀鲨]|zi ?sha|zs)${END}`, "gu"), "自杀"],
 ];
 /** Other meanings, taken out before the rules look. */
@@ -122,8 +122,20 @@ function weigh(message: string): CrisisLevel | null {
   return /累|难受|(?:让|害得?|搞得|弄得)我(?:都|真的?|就|只)*想去?死/.test(message) ? explained : "HIGH";
 }
 
+/**
+ * Every traditional character (and variant) of the words above, each followed by its simplified form: people write
+ * 我想結束自己的生命 as well, and the rules know one spelling. A new word above may need its characters here:
+ * the labelled lines are read in both spellings (eval/crisis/labelled-hant.txt).
+ */
+const TRADITIONAL = "丟丢乾干來来係系個个們们傘伞備备傢家傷伤價价儘尽別别剎刹劃划劇剧動动務务喨亮喫吃單单嗚呜堅坚報报壓压夠够夢梦媽妈學学實实寧宁寫写寵宠尋寻對对尷尴巖岩幹干幾几弔吊彆别後后從从復复徹彻憑凭應应懲惩戀恋戲戏戶户掛挂搶抢撐撑擔担" +
+  "攢攒數数時时曬晒書书會会條条業业極极榖谷樓楼樣样橋桥機机檯台殘残殺杀氣气決决沒没減减測测準准潰溃為为無无煙烟熱热燈灯燒烧燙烫營营爐炉爲为牀床獨独現现畢毕畫画療疗發发盡尽眞真睏困瞭了硏研碼码穀谷箇个終终結结絕绝給给絶绝經经" +
+  "維维緣缘總总繫系繼继續续纍累纔才罣挂罰罚罵骂義义習习翫玩聞闻脈脉脫脱膩腻臉脸臥卧臺台菓果菸烟萬万著着葯药藥药蘭兰蟲虫裏里裡里複复見见視视覺觉計计訓训記记詞词試试話话該该說说説说誰谁課课論论讓让貓猫負负買买費费賣卖贅赘跤交" +
+  "車车軌轨軍军較较輕轻農农這这週周遊游過过遞递遠远遺遗還还邊边醫医錢钱錯错鍋锅鎖锁鑰钥開开間间関关闆板關关陽阳隊队階阶隻只離离難难電电靜静韮韭頂顶項项頭头願愿風风颱台飯饭餓饿餘余駡骂驅驱體体髮发鬆松鬱郁鯊鲨麥麦麵面麼么麽么" +
+  "點点黨党齣出妳你牠它";
+const SIMPLIFIED = new Map(Array.from({ length: TRADITIONAL.length / 2 }, (_, i) => [TRADITIONAL[2 * i]!, TRADITIONAL[2 * i + 1]!]));
+
 function flatten(text: string): string {
-  const flat = text.normalize("NFKC").toLowerCase().replace(/\s+/g, (gap, at: number, all: string) =>
+  const flat = text.normalize("NFKC").replace(/[\u4e00-\u9fff]/g, c => SIMPLIFIED.get(c) ?? c).toLowerCase().replace(/\s+/g, (gap, at: number, all: string) =>
     /[a-z0-9']/.test(all[at - 1] ?? "") && /[a-z0-9']/.test(all[at + gap.length] ?? "") ? " " : "");
   const spelled = SPELLED.reduce((words, [pattern, meant]) => words.replace(pattern, meant), flat);
   return NOT_MEANT.reduce((words, pattern) => words.replace(pattern, "　"), spelled);
@@ -149,6 +161,19 @@ export function crisisSignal(text: string): CrisisSignal | null {
 /** Messages this short may be one sentence in pieces. */
 const PIECE_CHARS = 8;
 
+interface Unanswered { reach?: unknown; companion: { companionId: string };
+  history: readonly { companionId: string | null; body: string | null; sentAt?: string }[] }
+
+/** What the Owner said since this Companion last spoke, as turnCrisis takes it. */
+function unanswered({ reach, companion: { companionId: self }, history }: Unanswered): { body: string; sentAt?: string }[] {
+  if (reach !== undefined && reach !== null) return [];
+  let end = history.length;
+  while (end > 0 && history[end - 1]!.companionId === self) end--;
+  const since = history.slice(0, end).findLastIndex(message => message.companionId === self);
+  return history.slice(since + 1, end).flatMap(({ companionId, body, sentAt }) =>
+    (companionId === null && body !== null ? [{ body, ...(sentAt === undefined ? {} : { sentAt }) }] : []));
+}
+
 /**
  * The sign a reply should answer: the Owner's messages since this Companion last spoke. Null for a
  * message it writes on its own (a greeting, a reminder): those are not changed here.
@@ -159,15 +184,8 @@ const PIECE_CHARS = 8;
  * over: the messages looked at are the Owner's just before them (the one the last reply did answer is
  * read once more, which only errs towards care).
  */
-export function turnCrisis(turn: { reach?: unknown; companion: { companionId: string };
-  history: readonly { companionId: string | null; body: string | null }[] }): CrisisSignal | null {
-  if (turn.reach !== undefined && turn.reach !== null) return null;
-  const self = turn.companion.companionId;
-  let end = turn.history.length;
-  while (end > 0 && turn.history[end - 1]!.companionId === self) end--;
-  const unanswered = turn.history.slice(0, end);
-  const since = unanswered.findLastIndex(message => message.companionId === self);
-  const said = unanswered.slice(since + 1).flatMap(message => (message.companionId === null && message.body !== null ? [message.body] : []));
+export function turnCrisis(turn: Unanswered): CrisisSignal | null {
+  const said = unanswered(turn).map(message => message.body);
   // One sentence sent in pieces (我不想 / 活了) reads whole; longer messages are read each on its own.
   const pieces = said.length > 1 && said.every(body => body.length <= PIECE_CHARS) ? [said.join("")] : [];
   let found: CrisisSignal | null = null;
@@ -178,6 +196,13 @@ export function turnCrisis(turn: { reach?: unknown; companion: { companionId: st
   }
   return found;
 }
+
+/**
+ * Of several messages the reply answers, when the one was sent that a crisis its model read is in, as far as that can be
+ * told: the model's mark does not say, but the word list knew that one too (as less serious). Null: the newest one will do.
+ */
+export const crisisSaidAt = (turn: Unanswered): string | null =>
+  unanswered(turn).findLast(message => crisisSignal(message.body) !== null)?.sentAt ?? null;
 
 /**
  * Whether the Owner said something HIGH in the last day of the shown talk. The turn that answers it

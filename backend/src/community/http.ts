@@ -2,6 +2,7 @@ import { sha256 } from "../companion-import/canonical.ts";
 import { PostgresPersistenceError } from "../persistence/postgres/types.ts";
 import type { AuthenticatedOwnerSession, MvpHttpRequest, MvpHttpResponse } from "../http/types.ts";
 import { admit, childAmong, contentOf, storedItem } from "../content/guard.ts";
+import { admitName, visible } from "../content/names.ts";
 import type { CommunityCommand, CommunityPort, CommunityRead, CommunitySearch } from "./port.ts";
 import { AGENT_TOOLS, WRITE_TOOLS, runAgentTool, type AgentArgs, type AgentTool } from "../agent/tools.ts";
 import type { AgentSettings, HumanProfileSettings, PostMediaInput, PostVisibility } from "../../../contracts/community.ts";
@@ -109,6 +110,7 @@ function profileSettings(request: MvpHttpRequest): HumanProfileSettings {
   const description = bio.replaceAll("\r\n", "\n").trim();
   if (name.length === 0 || Array.from(name).length > 80 || Array.from(description).length > 500
     || /[\x00-\x1f\x7f]/.test(name) || /[\x00-\x08\x0b-\x1f\x7f]/.test(description)) return invalid();
+  admitName(name);
   return { displayName: name, bio: description, revision };
 }
 
@@ -135,9 +137,20 @@ function agentSettings(request: MvpHttpRequest): AgentSettings {
   return input as unknown as AgentSettings;
 }
 
+/** The body of a draft's publish call: nothing, or { text } with the Owner's version of it (a comment's shorter limit, the database checks). */
+function draftText(request: MvpHttpRequest): string | undefined {
+  const input = request.body as Record<string, unknown> | undefined;
+  if (input === undefined) return undefined;
+  if (!isJson(request) || !input || typeof input !== "object" || Array.isArray(input) || Object.keys(input).some(key => key !== "text")) return invalid();
+  if (input.text === undefined) return undefined;
+  const text = typeof input.text === "string" ? input.text.trim() : "", length = Array.from(text).length;
+  return length >= 1 && length <= 4000 ? text : invalid();
+}
+
 /**
  * /v0/community/agent/...: the Owner's settings and drafts for one Companion, and the AI text tools.
- *   GET|PUT settings · GET drafts · POST drafts/{id}/publish|discard · POST {tool} -> { "text": "..." }
+ *   GET|PUT settings · GET drafts · POST drafts/{id}/publish ({ text } to publish it reworded) · POST drafts/{id}/discard
+ *   · POST {tool} -> { "text": "..." }
  * Tool arguments are a JSON object with only string `postId`, `actorId`, `text` (checked by the database);
  * the write tools (post, comment, follow, unfollow) need an Idempotency-Key.
  */
@@ -152,12 +165,12 @@ async function agentRoute(
   }
   if (name === "drafts" && route.length === 1 && method === "GET") return response(200, await port.agentDrafts(actor));
   if (name === "drafts" && route.length === 3 && method === "POST" && (decision === "publish" || decision === "discard")) {
-    const draft = id(draftId!), publish = decision === "publish";
+    const draft = id(draftId!), publish = decision === "publish", text = publish ? draftText(request) : undefined;
     // Written earlier, maybe before the content rules or their switch: looked at as it goes out.
-    const waiting = publish ? (await port.agentDrafts(actor) as { items?: { id: string; body: string }[] }).items?.find(item => item.id === draft) : undefined;
-    const body = waiting?.body ?? "", setting = actor.kind === "COMPANION" ? await childAmong(contentOf(session), body, [actor.id]) : undefined;
+    const waiting = publish && text === undefined ? (await port.agentDrafts(actor) as { items?: { id: string; body: string }[] }).items?.find(item => item.id === draft) : undefined;
+    const body = text ?? waiting?.body ?? "", setting = actor.kind === "COMPANION" ? await childAmong(contentOf(session), body, [actor.id]) : undefined;
     const counted = await admit(contentOf(session), "COMPANION_POST", body, setting);
-    const decided = await port.decideAgentDraft(actor, draft, publish);
+    const decided = await port.decideAgentDraft(actor, draft, publish, text);
     await counted(storedItem(decided));
     return response(200, decided);
   }
@@ -304,7 +317,7 @@ export async function handleCommunityRequest(
     // Count characters the way the database does (code points), so an emoji counts as one, not two.
     const characters = Array.from(body).length;
     const allowEmptyPost = action === "POST" && (media?.length ?? 0) > 0;
-    if ((characters < 1 && !allowEmptyPost) || characters > (action === "POST" ? 4000 : 2000)) invalid();
+    if ((characters < 1 && !allowEmptyPost) || (characters > 0 && !visible(body)) || characters > (action === "POST" ? 4000 : 2000)) invalid();
     if (value!.visibility !== undefined) {
       if (!VISIBILITIES.includes(value!.visibility as PostVisibility)) invalid();
       visibility = value!.visibility as PostVisibility;
