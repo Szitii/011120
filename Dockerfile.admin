@@ -2,7 +2,7 @@
 # The machine has no public address: tailscaled joins the tailnet, and `tailscale serve` passes
 # http://companion-admin/ to the console on 127.0.0.1, naming the person who asks.
 # One exact version of both, so that two deploys of one commit are the same.
-FROM docker.io/tailscale/tailscale:v1.104.7 AS tailscale
+FROM docker.io/tailscale/tailscale:v1.106.6 AS tailscale
 
 FROM node:24.24.0-slim
 WORKDIR /app
