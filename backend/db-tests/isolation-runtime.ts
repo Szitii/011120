@@ -25,6 +25,8 @@ const tool = randomUUID();
 /** Parameters that name somebody's thing, by name, or as function.parameter where the name alone does not say it. */
 const byKind = (owner: Thing, companion: Thing): Theirs => (x, kind) => x[kind === "OWNER" ? owner : companion];
 const THEIRS: Record<string, Theirs> = {
+  "billing_submit.p_purchase": x => JSON.stringify({ store: "APPLE", environment: "PRODUCTION", transactionId: `purchase-${x.owner}`, chainId: `purchase-${x.owner}`, product: "credits.1000", kind: "CREDITS", quantity: 1,
+    priceMilli: 6000, refundMilli: 0, currency: "CNY", storefront: "CHN", accountToken: x.owner, purchasedAt: ago(10).toISOString(), signedAt: ago(5).toISOString() }),
   "agent_notices_seen.p_key": x => x.localKey, "media_trash_add.p_names": x => [x.loosePicture],
   p_companion: x => x.companion, p_companion_id: x => x.companion, p_companions: x => [x.companion], p_chat: x => x.chat, p_message: x => x.said, p_messages: x => [x.answered], p_reply: x => x.writing,
   p_id: byKind("owner", "companion"), p_actor: byKind("owner", "companion"), p_subject_id: byKind("owner", "companion"), p_active_subject_id: byKind("owner", "companion"),
@@ -105,6 +107,7 @@ const localAgent = async (x: Person) => {
 };
 const forget = async (table: string, x: Person) => { await db.query(`delete from companion_private.${table} where owner_id = $1`, [x.owner]); };
 const FIRST: Record<string, (x: Person) => Promise<void>> = {
+  billing_submit: async () => { await db.query("insert into companion_private.billing_products(code, kind, credits, on_sale) values ('credits.1000', 'CREDITS', 1000, true) on conflict do nothing"); },
   agent_notices_seen: localKey,
   agent_key_rotate: localKey, agent_key_update: localKey, local_agent_chat_ready: localAgent, local_agent_claim: localAgent, local_agent_reply: localAgent, local_agent_setting: localAgent,
   chat_claim: async x => { await db.query("update companion_private.chat_messages set claim_id = null, claimed_at = null where id = $1", [x.writing]); },
@@ -119,6 +122,7 @@ const SERVER: Record<string, string> = {
   agent_auto_due: TIMER, chat_first_word_due: TIMER, chat_reach_due: TIMER, chat_reminder_due: TIMER, diary_due: TIMER, due_let_in: TIMER, life_due: TIMER, memory_due: TIMER,
   push_claim: PUSH, push_done: PUSH, push_receipts_done: PUSH, push_receipts_due: PUSH, agent_key_resolve: TOKEN, agent_key_session: TOKEN,
   model_keys: "the platform's own model keys", model_key_report: "the platform's own model keys", server_faults_add: "the server's own faults",
+  billing_notice: "a notice the store has signed",
 };
 
 /** Nobody can do these with what is their own, so the call by the person the ids belong to proves nothing here. */
@@ -140,6 +144,8 @@ const MEETS: Record<string, readonly string[]> = {
   push_device_save: ["companion_private.push_devices"],
   // The installation's number is known to that phone alone, whoever is signed in on it.
   push_device_remove: ["companion_private.push_devices"],
+  // A purchase names whose it is, and the store has signed it: it is booked for them whoever brings it.
+  billing_submit: ["companion_private.billing_events", "companion_private.billing_purchases", "companion_private.wallet_entries", "companion_private.wallets"],
   shared_skill_report: ["companion_private.skill_reports", "audit_events"], skill_set: ["companion_private.companion_skills", "audit_events"],
   // The server says which of the things it has just looked at a rule found something in.
   content_note: ["companion_private.content_hits"],

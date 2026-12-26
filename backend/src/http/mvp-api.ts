@@ -7,6 +7,7 @@ import type { Connections } from "../connections/model.ts";
 import type { Tools } from "../tools/box.ts";
 import type { ChatCatalog } from "../chat/models.ts";
 import { ChatReplies } from "../chat/replies.ts";
+import type { BillingDoor } from "../billing/http.ts";
 import { handleCommunityRequest, readBefore } from "../community/http.ts";
 import { canonicalJson, contentHash, sha256 } from "../companion-import/canonical.ts";
 import { parseCharacterCard, parserMetadata } from "../companion-import/parser.ts";
@@ -658,6 +659,7 @@ export class MvpApiBoundary {
   readonly #heartbeats = new Heartbeats();
   readonly #limits: RequestLimits;
   readonly #mcp: McpDoor;
+  readonly #billing: BillingDoor | undefined;
 
   constructor(input: {
     readonly sessions: OwnerSessionResolver;
@@ -670,6 +672,8 @@ export class MvpApiBoundary {
     readonly connections?: Connections;
     /** Tool servers; without it, connecting one and confirming a call answer 501. */
     readonly tools?: Tools;
+    /** Buying credits and memberships; without it those routes are not there. */
+    readonly billing?: BillingDoor;
     /** How many requests one caller may make; tests pass a stricter one. */
     readonly limits?: RequestLimits;
   }) {
@@ -680,6 +684,7 @@ export class MvpApiBoundary {
     this.#catalog = input.catalog;
     this.#connections = input.connections;
     this.#tools = input.tools;
+    this.#billing = input.billing;
     this.#limits = input.limits ?? new RequestLimits();
   }
 
@@ -725,6 +730,9 @@ export class MvpApiBoundary {
       this.#limits.costly(who, method, pathname);
       const request = sent.read === undefined ? sent : { ...sent, body: await sent.read(who) };
       if (session.agent !== undefined) return await handleAgentRequest(request, session, traceId, this.#heartbeats, this.#privateChatPolls);
+      // No words of anybody in it, so nothing for the content rules to read.
+      const billing = await this.#billing?.handle(request, session, traceId);
+      if (billing) return billing;
       const stored = await admitRequest(request, contentOf(session));
       const community = await handleCommunityRequest(request, session, traceId);
       if (community) return await stored(community);
