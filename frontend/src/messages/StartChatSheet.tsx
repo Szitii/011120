@@ -7,6 +7,7 @@ import type { Chat } from "../../../contracts/chat";
 import type { ActorContext } from "../../../contracts/community";
 import type { OwnerCompanionSummary } from "../contracts";
 import type { CommunityClient } from "../community/client";
+import { ownCompanion } from "../community/social-display";
 import { BottomSheet } from "../components/BottomSheet";
 import { DewdropLoader } from "../components/DewdropLoader";
 import { GlassEmptyState } from "../components/GlassEmptyState";
@@ -96,8 +97,7 @@ function FriendList({ client, viewer, companions, search, onFriend }: {
     return () => { active = false; };
   }, [client, viewer, state, page]);
 
-  const ownIds = new Set(companions.flatMap(item => [item.companionId, item.socialTwinId]));
-  const visibleFriends = page.rows.filter(({ actor }) => !ownIds.has(actor.id)
+  const visibleFriends = page.rows.filter(({ actor }) => !ownCompanion(companions, actor)
     && `${actor.displayName} ${actor.handle ?? ""}`.toLowerCase().includes(search));
   return <>
       <Text accessibilityRole="header" style={styles.section}>互相关注 · 查看主页</Text>

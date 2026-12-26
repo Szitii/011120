@@ -183,8 +183,9 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   section: { width: "100%", padding: CHROME.screenInset, gap: 7, backgroundColor: ui.background[0], borderRadius: RADIUS.bubble },
   sectionTitle: { fontSize: 14, fontWeight: "700", color: ui.ink, textAlign: "left" },
   sectionText: { fontSize: 14, lineHeight: 23, color: ui.ink, textAlign: "left" },
-  profile: { width: "100%", alignSelf: "stretch", minWidth: 0, alignItems: "center", gap: 8, paddingVertical: 10, backgroundColor: "transparent" },
-  compactProfile: { gap: 6, paddingVertical: 4 },
+  profile: { width: "100%", alignSelf: "stretch", minWidth: 0, alignItems: "center", gap: 8, paddingVertical: 10, paddingHorizontal: CHROME.screenInset, backgroundColor: "transparent" },
+  // It stands in a page that has its margins already.
+  compactProfile: { gap: 6, paddingVertical: 4, paddingHorizontal: 0 },
   compactActions: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", justifyContent: "center", gap: CHROME.gridGap },
   compactStats: { gap: CHROME.gridGap, marginVertical: 0 },
   editProfileWrap: { borderRadius: RADIUS.pill, borderWidth: 0.5, overflow: "hidden", backgroundColor: "transparent" },

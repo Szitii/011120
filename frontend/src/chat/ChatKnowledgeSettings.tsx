@@ -15,7 +15,7 @@ import { RADIUS, SPACING } from "../theme/layoutTokens";
 import { useSkin } from "../theme/SkinProvider";
 import { ownerWordNote } from "../onboarding/import-card";
 import type { ChatClient } from "./client";
-import { knowledgeCapacity, skillSummary, WORLD_TEXT_LIMIT, worldEntryInput, worldTriggers } from "./settings-details";
+import { knowledgeCapacity, OWN_SKILL_LIMIT, skillLimitMessage, skillSummary, WORLD_TEXT_LIMIT, worldEntryInput, worldTriggers } from "./settings-details";
 import { SettingsEditPage } from "./SettingsEditPage";
 import type { SettingsResource } from "./useSettingsResource";
 
@@ -27,6 +27,8 @@ type Common = {
 export type KnowledgeEdit =
   | { kind: "world"; entry?: WorldEntry }
   | { kind: "skills"; entry?: OwnSkill };
+
+const refusedState = (error: unknown) => error instanceof ApiProblemError && error.status === 409 && error.code === "INVALID_STATE";
 
 const replace = <T extends { id: string }>(items: T[], saved: T) =>
   items.some(item => item.id === saved.id) ? items.map(item => item.id === saved.id ? saved : item) : [...items, saved];
@@ -47,7 +49,7 @@ export function ChatKnowledgeSettings({ client, companionId, world, skills, kind
     pending.current = true;
     setBusy(true);
     try { await operation(); }
-    catch (error) { setNotice(safeClientMessage(error).title); }
+    catch (error) { setNotice(!isWorld && refusedState(error) ? skillLimitMessage(skills.data) : safeClientMessage(error).title); }
     finally { pending.current = false; setBusy(false); }
   }
 
@@ -101,7 +103,7 @@ export function ChatKnowledgeSettings({ client, companionId, world, skills, kind
         </View>
       </GlassSettingsGroup>
     )) : catalog && <>
-      <GlassSettingsGroup title={tally ? `已开启 ${tally.enabled} / ${tally.total}` : undefined}>
+      <GlassSettingsGroup title={tally && `已开启 ${tally.enabled} / ${tally.max}`}>
         {[
           ...catalog.official.map(skill => <GlassSettingsRow kind="content" key={skill.id} label={skill.title} subtitle={skill.summary}>
             <ElasticSwitch value={skill.enabled} disabled={busy} accessibilityLabel={skill.title}
@@ -128,7 +130,7 @@ export function ChatKnowledgeSettings({ client, companionId, world, skills, kind
           </View>),
         ]}
       </GlassSettingsGroup>
-      <CommunityButton label="新增自定义技能" disabled={busy || catalog.own.length >= 10} onPress={() => onEdit({ kind: "skills" })} />
+      <CommunityButton label="新增自定义技能" disabled={busy || catalog.own.length >= OWN_SKILL_LIMIT} onPress={() => onEdit({ kind: "skills" })} />
     </>}
     {busy && !confirm && <DewdropLoader size="sm" />}
     <GlassConfirmSheet visible={!!confirm} title={isWorld ? "删除这条世界书？" : "删除这项自定义技能？"}
@@ -144,7 +146,11 @@ export function KnowledgeEditor({ client, companionId, world, skills, edit, onCl
   const isWorld = edit.kind === "world";
   const [label, setLabel] = useState(edit.kind === "world" ? edit.entry?.keys.join("\n") ?? "" : edit.entry?.title ?? "");
   const [body, setBody] = useState(edit.entry?.body ?? "");
-  const [enabled, setEnabled] = useState(edit.entry?.enabled ?? true);
+  // A new skill cannot be on when there is no place left, and would then not be saved at all.
+  const [enabled, setEnabled] = useState(() => {
+    const tally = edit.kind === "skills" ? skillSummary(skills.data) : undefined;
+    return edit.entry?.enabled ?? !(tally && tally.enabled >= tally.max);
+  });
   const bodyCount = Array.from(body.trim()).length;
   const max = isWorld ? WORLD_TEXT_LIMIT : 600;
   const kept = edit.kind === "world" ? edit.entry?.keys : undefined;
@@ -164,9 +170,7 @@ export function KnowledgeEditor({ client, companionId, world, skills, edit, onCl
   return <SettingsEditPage title={`${edit.entry ? "编辑" : "新增"}${isWorld ? "世界书条目" : "自定义技能"}`}
     onClose={onClose} onSave={valid ? save : undefined}
     errorMessage={error => {
-      if (isWorld && error instanceof ApiProblemError && error.status === 409 && error.code === "INVALID_STATE") {
-        return "世界书可能已变化或已满。请先复制输入内容，再返回检查条目。";
-      }
+      if (refusedState(error)) return isWorld ? "世界书可能已变化或已满。请先复制输入内容，再返回检查条目。" : skillLimitMessage(skills.data, !edit.entry);
       if (error instanceof ApiProblemError && error.status === 422) {
         const field = error.field === "body" ? "正文" : isWorld ? "触发词" : "技能名称";
         const reasons: Record<string, string> = { CREDENTIAL: "看起来含有密码或密钥", PRIVATE_DATA: "看起来含有邮箱或电话",

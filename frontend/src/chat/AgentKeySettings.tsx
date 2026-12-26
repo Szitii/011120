@@ -16,7 +16,7 @@ import { GlassSettingsGroup, GlassSettingsRow } from "../components/GlassSetting
 import { SPACING } from "../theme/layoutTokens";
 import type { AgentKey, AgentScope, ChatClient } from "./client";
 
-import { agentWizard, chatPermissions, communityPermissions, connectors, connectorGuide } from "./agent-wizard";
+import { agentWizard, chatPermissions, communityPermissions, connectors, connectorGuide, connectText } from "./agent-wizard";
 import { LiquidSegmentedControl } from "../components/LiquidSegmentedControl";
 import { useSkin } from "../theme/SkinProvider";
 
@@ -114,6 +114,8 @@ export function AgentKeySettings({ companionId, list, create, revoke, rotate, up
         void load();
         return;
       }
+      // "inactive" is the control centre or a call coming in: the user is still on this page.
+      if (state !== "background") return;
       secretSession.current++;
       setSecretKey(undefined);
     });
@@ -219,7 +221,7 @@ export function AgentKeySettings({ companionId, list, create, revoke, rotate, up
       setConfirm(undefined);
       setDraft(undefined);
       onChanged?.();
-      if (session === secretSession.current && AppState.currentState === "active") {
+      if (session === secretSession.current && AppState.currentState !== "background") {
         setSecretKey({ id: key.id, token: secret });
         if (replaceId) setNotice("旧密钥已失效。请用新密钥重启连接器。");
       } else {
@@ -237,7 +239,7 @@ export function AgentKeySettings({ companionId, list, create, revoke, rotate, up
       remember(key);
       setConfirm(undefined);
       onChanged?.();
-      if (session === secretSession.current && AppState.currentState === "active") setSecretKey({ id: key.id, token: secret });
+      if (session === secretSession.current && AppState.currentState !== "background") setSecretKey({ id: key.id, token: secret });
       else setNotice("专属地址只显示一次，请重新生成。");
     });
   }
@@ -302,7 +304,7 @@ export function AgentKeySettings({ companionId, list, create, revoke, rotate, up
       {expanded && communityPermissions.map(permission)}
       {expanded && <View style={group}><Text style={s.meta}>社区操作仍受家机自治设置和审核限制。</Text></View>}
     </GlassSettingsGroup>
-    <Text style={s.meta}>{items ? `私聊权限已开 ${wizard.chatCount} / 2` : "正在确认私聊权限"} · 两项都开启后才能接管私聊。</Text>
+    <Text style={s.meta}>{items ? `私聊权限已开 ${wizard.chatCount} / 2` : "正在确认私聊权限"} · 两项都开启后才能接管私聊。你发的图片，TA 看不到画面，只知道你发了一张。</Text>
     {binding && dirty && (status === "expired"
       ? <CommunityButton glass label="放弃未保存的权限更改" onPress={() => setDraft(undefined)} />
       : <CommunityButton label="保存权限" primary disabled={locked} onPress={requestSave} />)}
@@ -313,9 +315,11 @@ export function AgentKeySettings({ companionId, list, create, revoke, rotate, up
           <CommunityButton label={prevBinding ? "重新绑定" : "生成连接密钥"} primary disabled={locked} onPress={requestSave} />
           : <Text style={s.body}>{reusable ? "当前密钥可直接复用，无需重复生成" : wizard.hint}</Text>}
         {token ? <>
-          <Text style={s.meta}>密钥只显示一次，请妥善保存。运行指令后按终端提示粘贴。</Text>
+          <Text style={s.meta}>密钥只在这一次显示，切到别的 App 后就看不到了，走之前先复制。运行指令后按终端提示粘贴。</Text>
           <Text selectable style={s.body}>{token}</Text>
-          <CommunityButton primary label="复制密钥" onPress={() => void copy(token, "已复制密钥。")} />
+          {command && <CommunityButton primary label="指令和密钥一起复制" disabled={dirty}
+            onPress={() => void copy(connectText(command, token), "已复制指令和密钥，发到电脑上照着做。")} />}
+          <CommunityButton primary={!command} label="复制密钥" onPress={() => void copy(token, "已复制密钥。")} />
           <GlassSettingsRow kind="action" label="隐藏密钥" onPress={() => setSecretKey(undefined)} />
         </> : reusable && <Text style={s.meta}>修改权限不会更换密钥。原文无法再次查看，请使用已保存的密钥。</Text>}
         <LiquidSegmentedControl items={connectors} selected={agentType} onSelect={setAgentType} />

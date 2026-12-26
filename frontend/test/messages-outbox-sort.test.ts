@@ -87,7 +87,7 @@ test("mergeMixedInboxRows promotes conversation with newer failed/pending outbox
       createdAt: "2026-12-16T02:45:00.000Z",
     },
     async () => {
-      if (shouldFail) throw new TypeError("offline");
+      if (shouldFail) throw new Error("the server is busy");
       return {} as ChatSendResult;
     },
     () => "发送失败",

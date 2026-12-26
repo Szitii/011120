@@ -108,7 +108,7 @@ function ScopedAlbum({ scope, onBack }: AlbumProps) {
   const headerNode = (
     <View style={styles.headerBlock}>
       <View style={styles.headerPad}>
-        <SubPageHeader
+        <SubPageHeader inset={false}
           title="相册"
           onBack={onBack}
           right={
@@ -369,7 +369,8 @@ function AlbumPhotoCell({
                   accessibilityLabel={photoAction === "export" ? "导出中" : "下载原图"}
                   disabled={photoBusy || !photoReady}
                   onPress={() => void handleExport()}
-                  style={[styles.capsuleAction, (photoBusy || !photoReady) && styles.capsuleActionDisabled]}
+                  style={(photoBusy || !photoReady) && styles.capsuleActionDisabled}
+                  contentStyle={styles.capsuleAction}
                 >
                   <Ionicons name="download-outline" size={16} color={skin.colors.ink} />
                   <Text style={[styles.capsuleActionText, { color: skin.colors.ink }]}>
@@ -385,7 +386,8 @@ function AlbumPhotoCell({
                     accessibilityLabel={photoAction === "share" ? "分享中" : "分享图片"}
                     disabled={photoBusy || !photoReady}
                     onPress={() => void handleShare()}
-                    style={[styles.capsuleAction, (photoBusy || !photoReady) && styles.capsuleActionDisabled]}
+                    style={(photoBusy || !photoReady) && styles.capsuleActionDisabled}
+                    contentStyle={styles.capsuleAction}
                   >
                     <Ionicons name="share-outline" size={16} color={skin.colors.ink} />
                     <Text style={[styles.capsuleActionText, { color: skin.colors.ink }]}>
@@ -398,7 +400,8 @@ function AlbumPhotoCell({
                     accessibilityLabel={photoAction === "export" ? "保存中" : "保存图片"}
                     disabled={photoBusy || !photoReady}
                     onPress={() => void handleExport()}
-                    style={[styles.capsuleAction, (photoBusy || !photoReady) && styles.capsuleActionDisabled]}
+                    style={(photoBusy || !photoReady) && styles.capsuleActionDisabled}
+                    contentStyle={styles.capsuleAction}
                   >
                     <Ionicons name="download-outline" size={16} color={skin.colors.ink} />
                     <Text style={[styles.capsuleActionText, { color: skin.colors.ink }]}>

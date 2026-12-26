@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import type { ChatMessage, CompanionDays, HomeWeek } from "../../contracts/chat.ts";
-import { roomSpeech, roomReplies } from "../src/chat/homeReplies.ts";
+import { roomSpeech, roomReplies, sendRetried } from "../src/chat/homeReplies.ts";
 import { encodeChatReply, FAVORITE_STICKER_BODY } from "../src/chat/chat-content.ts";
 import { nextOccasion } from "../src/home/home-countdown.ts";
 import { homeChangeLabel, weekSummary } from "../src/home/recap.ts";
@@ -63,4 +63,24 @@ test("近况和周小结只基于已有事实，不把社区数据写成私聊",
   const week = { chatDays: 0, ownerMessages: 0, memoriesAdded: 0, diaryEntries: 0, posts: 7 } as HomeWeek;
   assert.equal(weekSummary(week), "");
   assert.equal(weekSummary({ ...week, chatDays: 2, ownerMessages: 5 }), "这周你们聊了 2 天，你发了 5 条消息。");
+});
+
+test("小家里的互动断网时试三次，被拒绝只试一次，都没送到才报失败；离开后不再试", async () => {
+  const waits: number[] = [];
+  const wait = async (ms: number) => { waits.push(ms); };
+  const attempts = async (answers: (Error | string)[], stopped = () => false) => {
+    let sent = 0;
+    const result = await sendRetried(async () => {
+      const answer = answers[sent++];
+      if (answer instanceof Error) throw answer;
+      return answer;
+    }, stopped, wait);
+    return [result, sent];
+  };
+  const offline = new TypeError("offline"), refused = Object.assign(new Error("INVALID_STATE"), { status: 409 }), down = Object.assign(new Error(), { status: 503 });
+  assert.deepEqual(await attempts([offline, down, "ok"]), ["ok", 3]);
+  assert.deepEqual(waits, [500, 1000]);
+  assert.deepEqual(await attempts([offline, offline, offline, "late"]), [undefined, 3]);
+  assert.deepEqual(await attempts([refused, "late"]), [undefined, 1]);
+  assert.deepEqual(await attempts(["ok"], () => true), [undefined, 0]);
 });

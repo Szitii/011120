@@ -114,7 +114,7 @@ export function AgentSettingsScreen({ client, viewer, onOpenDrafts, onOpenDoor, 
   }
 
   return <ScrollView style={s.page} contentContainerStyle={s.content} keyboardShouldPersistTaps="handled">
-    <SubPageHeader title="家机活动设置" />
+    <SubPageHeader title="家机活动设置" inset={false} />
     {loading && !view && <DewdropLoader size="sm" accessibilityLabel="正在加载家机设置" />}
     {message !== "" && <Text accessibilityRole="alert" style={s.meta}>{message}</Text>}
     {view && form && <>

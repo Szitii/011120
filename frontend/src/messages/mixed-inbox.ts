@@ -49,7 +49,8 @@ export function mergeMixedInboxRows(
     if (dm.state === "REQUEST" && !dm.requestedByMe) continue;
     const pref = prefs[dmPreferenceKey(dm.id)];
     const displayAt = effectiveConversationTime(dm.lastMessage?.sentAt, localActivityAt?.("dm", dm.id));
-    if (isConversationHidden(pref, displayAt ?? dm.updatedAt, dm.unread ?? 0)) continue;
+    // Hidden up to the server's last message. One of the user's own that did not go out does not bring the row back.
+    if (isConversationHidden(pref, dm.lastMessage?.sentAt ?? dm.updatedAt, dm.unread ?? 0)) continue;
     const sortAt = Date.parse(displayAt ?? "") || 0;
     const isPinned = pref?.pinned === true;
     const row: MixedMessageRow & { sortAt: number } = { kind: "dm", dm, sortAt, pinned: isPinned };
@@ -105,10 +106,4 @@ export function searchDmInbox(items: readonly DmConversation[], query: string) {
     return historyKeyword(item.other.displayName).includes(keyword)
       || historyKeyword(item.lastMessage?.body ?? "").includes(keyword);
   });
-}
-
-// Backgrounding pauses reads. Only an authoritative change may drop the DM half of the list.
-export function retainedDmFlag(previous: boolean | undefined, next: boolean | undefined, sameScope: boolean, status?: number) {
-  if (status === 401 || status === 403) return false;
-  return next ?? (sameScope ? previous : undefined);
 }

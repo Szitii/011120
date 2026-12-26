@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Animated, KeyboardAvoidingView, PanResponder, Platform, SafeAreaView, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Animated, KeyboardAvoidingView, PanResponder, Platform, ScrollView, StyleSheet, Text, View } from "react-native";
+import { SafeAreaView } from "./SafeArea";
 import { Modal } from "./AppModal";
 import { Pressable } from "./TouchTarget";
 import Ionicons from "@expo/vector-icons/Ionicons";
@@ -56,7 +57,7 @@ export function BottomSheet({
   const [keyboardInset, setKeyboardInset] = useState(0);
   const slideProgress = useRef(new Animated.Value(0)).current;
   const dragY = useRef(new Animated.Value(0)).current;
-  const Backdrop = avoidKeyboard && Platform.OS === "ios" ? KeyboardAvoidingView : View;
+  const Backdrop = avoidKeyboard && Platform.OS !== "web" ? KeyboardAvoidingView : View;
   useModalDepthRegistration(visible);
 
   const dismissCtrlRef = useRef<ReturnType<typeof createSheetDismissController> | undefined>(undefined);

@@ -11,7 +11,8 @@
     "web": "expo start --web",
     "export:web:ci": "expo export --platform web --output-dir dist-web-ci",
     "e2e": "playwright test",
-    "brand:images": "node --experimental-strip-types scripts/brand-images.ts"
+    "brand:images": "node --experimental-strip-types scripts/brand-images.ts",
+    "licences": "node --experimental-strip-types scripts/licences.ts"
   },
   "dependencies": {
     "@expo/metro-runtime": "~58.0.17",

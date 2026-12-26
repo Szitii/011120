@@ -1,19 +1,19 @@
-import { useRecentChats } from "../messages/ConversationPreview";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { Pressable } from "../components/TouchTarget";
 import type { ActorContext, CommunityActor } from "../../../contracts/community";
-import type { Chat } from "../../../contracts/chat";
 import type { OwnerCompanionSummary } from "../contracts";
 import { InlineComposerSuggestions } from "./InlineComposerSuggestions";
 import { RADIUS } from "../theme/layoutTokens";
 import { useSkin } from "../theme/SkinProvider";
 import type { CommunityClient } from "./client";
+import { ownActors } from "./own-actors";
 import { CommunityRequestScope } from "./request-scope";
 import { useCommunityStyles } from "./components";
-import { SEARCH_DEBOUNCE_MS, SEARCH_TIMEOUT_MS, searchMentionActors, searchQuery } from "./search";
+import { SEARCH_DEBOUNCE_MS, SEARCH_TIMEOUT_MS, mentionCandidates, searchMentionActors, searchQuery } from "./search";
 
 export const MAX_MENTIONS = 10;
+const NO_COMPANIONS: OwnerCompanionSummary[] = [];
 export type Mention = Pick<CommunityActor, "id" | "displayName" | "handle">;
 
 export function MentionChips({ mentions, onRemove, disabled }: {
@@ -62,8 +62,7 @@ export function MentionPicker({
   viewer,
   selfId,
   related = [],
-  ownedCompanions = [],
-  listChats,
+  ownedCompanions = NO_COMPANIONS,
   selected,
   onChange,
   input,
@@ -73,14 +72,13 @@ export function MentionPicker({
   selfId: string;
   related?: CommunityActor[];
   ownedCompanions?: OwnerCompanionSummary[];
-  listChats?: () => Promise<{ items: Chat[] }>;
   selected: Mention[];
   onChange: (mentions: Mention[], inserted?: Mention) => void;
   input: string;
 }) {
   const [matches, setMatches] = useState<{ key: string; items?: CommunityActor[]; error?: string }>();
   const [items, setItems] = useState<CommunityActor[]>([]);
-  const { items: chats = [] } = useRecentChats(listChats);
+  const [own, setOwn] = useState<CommunityActor[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
   const [next, setNext] = useState<string>();
   const scope = useRef(new CommunityRequestScope());
@@ -121,80 +119,16 @@ export function MentionPicker({
     return () => request.invalidate();
   }, [client, viewer.kind, viewer.id, next]);
 
-  const myCompanionActors = useMemo<CommunityActor[]>(() => {
-    const out: CommunityActor[] = [];
-    const seen = new Set<string>();
-    for (const item of ownedCompanions) {
-      if (!item.socialReady || !item.socialTwinId || item.socialTwinId === selfId || seen.has(item.socialTwinId)) continue;
-      seen.add(item.socialTwinId);
-      out.push({
-        id: item.socialTwinId,
-        displayName: item.displayName,
-        handle: item.handle ?? item.displayName,
-        kind: "AI",
-        bio: "",
-        avatar: item.avatar ?? null,
-      });
-    }
-    return out;
-  }, [ownedCompanions, selfId]);
+  useEffect(() => {
+    let current = true;
+    void ownActors(client, ownedCompanions).then(actors => { if (current) setOwn(actors); });
+    return () => { current = false; };
+  }, [client, ownedCompanions]);
 
-  const myCompanionIdSet = useMemo(
-    () => new Set(myCompanionActors.map(actor => actor.id)),
-    [myCompanionActors],
-  );
-
-  const recentChatActors = useMemo<CommunityActor[]>(() => {
-    const knownById = new Map<string, CommunityActor>();
-    const knownByName = new Map<string, CommunityActor>();
-    for (const actor of [...related, ...items]) {
-      if (actor.id === selfId) continue;
-      knownById.set(actor.id, actor);
-      knownByName.set(actor.displayName, actor);
-    }
-    const companionById = new Map(ownedCompanions.map(c => [c.companionId, c]));
-    const sortedChats = [...chats].sort((a, b) => {
-      const ta = Date.parse(a.activeAt) || 0;
-      const tb = Date.parse(b.activeAt) || 0;
-      return tb - ta;
-    });
-    const out: CommunityActor[] = [];
-    const seen = new Set<string>(myCompanionIdSet);
-    for (const chat of sortedChats) {
-      for (const member of chat.members) {
-        const comp = companionById.get(member.companionId);
-        const actor: CommunityActor | undefined = comp?.socialReady && comp.socialTwinId
-          ? {
-              id: comp.socialTwinId,
-              displayName: comp.displayName,
-              handle: comp.handle ?? comp.displayName,
-              kind: "AI",
-              bio: "",
-              avatar: comp.avatar ?? null,
-            }
-          : knownById.get(member.companionId) ?? knownByName.get(member.displayName);
-        if (!actor || actor.id === selfId || seen.has(actor.id)) continue;
-        seen.add(actor.id);
-        out.push(actor);
-      }
-    }
-    for (const actor of [...related, ...items]) {
-      if (actor.id === selfId || seen.has(actor.id)) continue;
-      seen.add(actor.id);
-      out.push(actor);
-    }
-    return out;
-  }, [chats, items, myCompanionIdSet, ownedCompanions, related, selfId]);
-
-  const chosen = new Set(selected.map(item => item.id));
-  const candidates = new Map<string, CommunityActor>();
-  for (const actor of [...(matching?.items ?? []), ...myCompanionActors, ...recentChatActors]) {
-    if (actor.id === selfId || chosen.has(actor.id) || selected.length >= MAX_MENTIONS) continue;
-    if (query && !(matching?.items?.includes(actor)) &&
-      ![actor.displayName, actor.handle].some(value => value.toLowerCase().includes(query.toLowerCase()))) continue;
-    candidates.set(actor.id, actor);
-  }
-  const suggestions = Array.from(candidates.values(), actor => ({
+  const candidates = selected.length >= MAX_MENTIONS ? [] : mentionCandidates({
+    query, found: matching?.items ?? [], own, others: [...related, ...items], selfId, chosen: selected,
+  });
+  const suggestions = candidates.map(actor => ({
     key: actor.id, label: `@${actor.displayName}`, onPress: () => {
       const { id, displayName, handle } = actor;
       const mention = { id, displayName, handle };

@@ -18,8 +18,6 @@ import type {
   ChatReportResult,
   ChatSettings,
   ChatVoiceInput,
-  Feedback,
-  FeedbackInput,
   SupportInput, SupportMessage, SupportPage,
   PersonaBodyInput,
   CompanionSkills, OwnSkill, OwnSkillInput, WorldEntry, WorldEntryInput, WorldEntryList,
@@ -29,7 +27,7 @@ import type {
   OwnerBirthDate, PushDeviceInput,
   ReminderList,
   VoiceList,
-  Wallet,
+  Wallet, WalletEntryPage,
   CompanionActionResult,
 } from "../../../contracts/chat.ts";
 
@@ -63,6 +61,8 @@ export interface AgentKey {
 export interface ChatClient {
   ownerBirthDate?(): Promise<OwnerBirthDate>;
   saveOwnerBirthDate?(birthDate: string): Promise<OwnerBirthDate>;
+  /** From server 0.11.0 on, like `walletEntries` and `updateMemory`. */
+  saveOwnerTimeZone?(timeZone: string): Promise<void>;
   savePushDevice?(installationId: string, input: PushDeviceInput): Promise<void>;
 
   listAgentKeys?(id: string): Promise<{ items: AgentKey[] }>;
@@ -75,6 +75,7 @@ export interface ChatClient {
   messageAudio?(chatId: string, messageId: string): Promise<AudioClip>;
   sendVoice?(chatId: string, input: ChatVoiceInput, key: string): Promise<ChatSendResult>;
   wallet?(): Promise<Wallet>;
+  walletEntries?(cursor?: string): Promise<WalletEntryPage>;
   features?(): Promise<PlatformFeatures>;
   ownerCity?(): Promise<OwnerCityView>;
   saveOwnerCity?(city: OwnerCity | null): Promise<OwnerCityView>;
@@ -86,10 +87,6 @@ export interface ChatClient {
   sendSupport?(input: SupportInput, key: string): Promise<SupportMessage>;
   /** Read up to this message; the answer is what is still unread. Without one: everything so far. */
   readSupport?(messageId?: string): Promise<{ unread: number }>;
-  listFeedback?(): Promise<{ items: Feedback[] }>;
-  createFeedback?(input: FeedbackInput, key: string): Promise<Feedback>;
-  replyFeedback?(id: string, body: string, key: string): Promise<Feedback>;
-  markFeedbackRead?(id: string): Promise<Feedback>;
   markRead?(chatId: string, messageId: string): Promise<Chat>;
   listReminders?(id: string): Promise<ReminderList>;
   cancelReminder?(id: string, reminderId: string): Promise<{ deleted: true }>;
@@ -109,6 +106,7 @@ export interface ChatClient {
   saveAnniversary?(id: string, value: Pick<Anniversary, "startDate" | "timeZone" | "revision">): Promise<Anniversary>;
   listMemories?(id: string): Promise<MemoryList>;
   addMemory?(id: string, body: string, key: string): Promise<CompanionMemory>;
+  updateMemory?(id: string, memoryId: string, body: string): Promise<CompanionMemory>;
   deleteMemory?(id: string, memoryId: string): Promise<unknown>;
   deleteCompanion?(id: string): Promise<{ deleted: true }>;
   saveAvatar?(id: string | null, avatar: string | null): Promise<AvatarChoice>;
@@ -277,6 +275,7 @@ export function createChatClient(send: SendFn, getAudio?: (path: string) => Prom
     sendVoice: (chatId, input, key) => send("POST", `/v0/chats/${encodeURIComponent(chatId)}/voice`, input, key),
     ownerBirthDate: () => send("GET", "/v0/owner/birth-date"),
     saveOwnerBirthDate: birthDate => send("PUT", "/v0/owner/birth-date", { birthDate }),
+    saveOwnerTimeZone: timeZone => send("PUT", "/v0/owner/time-zone", { timeZone }),
     savePushDevice: (id, input) => send("PUT", `/v0/push-devices/${encodeURIComponent(id)}`, input),
     async features() {
       const response = await send<Partial<PlatformFeatures> | null>("GET", "/v0/features");
@@ -299,6 +298,7 @@ export function createChatClient(send: SendFn, getAudio?: (path: string) => Prom
     saveOwnerCity: city => send("PUT", "/v0/owner/city", ownerCityInput(city)),
     searchCities: q => send("GET", `/v0/cities?${new URLSearchParams({ q })}`),
     wallet: () => send("GET", "/v0/wallet"),
+    walletEntries: cursor => send("GET", `/v0/wallet/entries${cursor ? `?${new URLSearchParams({ cursor })}` : ""}`),
     companionBadges: id => send("GET", `${companion(id)}/badges`),
     showCompanionBadges: (id, visible) => send("PUT", `${companion(id)}/badges`, { public: visible }),
     badges: () => send("GET", "/v0/badges"),
@@ -306,10 +306,6 @@ export function createChatClient(send: SendFn, getAudio?: (path: string) => Prom
     sendSupport: (input, key) => send("POST", "/v0/support/messages", input, key),
     readSupport: messageId => messageId === undefined ? send("PUT", "/v0/support/read")
       : send("PUT", "/v0/support/read", { messageId }),
-    listFeedback: () => send("GET", "/v0/feedback"),
-    createFeedback: (input, key) => send("POST", "/v0/feedback", input, key),
-    replyFeedback: (id, body, key) => send("POST", `/v0/feedback/${encodeURIComponent(id)}/messages`, { body }, key),
-    markFeedbackRead: id => send("PUT", `/v0/feedback/${encodeURIComponent(id)}/read`),
     async markRead(id, messageId) {
       const updated = await send<Chat>("PUT", `/v0/chats/${encodeURIComponent(id)}/read`, { messageId });
       inbox = undefined;
@@ -333,6 +329,7 @@ export function createChatClient(send: SendFn, getAudio?: (path: string) => Prom
     cancelReminder: (id, reminderId) => send("DELETE", `${companion(id)}/reminders/${encodeURIComponent(reminderId)}`),
     listMemories: id => send("GET", `${companion(id)}/memories`),
     addMemory: (id, body, key) => send("POST", `${companion(id)}/memories`, { body }, key),
+    updateMemory: (id, memoryId, body) => send("PATCH", `${companion(id)}/memories/${encodeURIComponent(memoryId)}`, { body }),
     deleteMemory: (id, memoryId) => send("DELETE", `${companion(id)}/memories/${encodeURIComponent(memoryId)}`),
     getConnection: id => send("GET", `${companion(id)}/connection`),
     saveConnection: (id, input) => send("PUT", `${companion(id)}/connection`, input),

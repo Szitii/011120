@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
-import { SafeAreaView, Text, View } from "react-native";
+import { Text, View } from "react-native";
+import { SafeAreaView } from "../components/SafeArea";
 import type { LegalDocument } from "../../../contracts/legal";
 import { ApiProblemError, safeClientMessage } from "../adapters/real-api";
 import { CommunityButton } from "../community/components";

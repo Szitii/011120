@@ -24,6 +24,7 @@ import {
   resolveCompanionProvenance,
   serializeCompanionProvenanceMap,
 } from "../src/onboarding/companion-provenance.ts";
+import { screen } from "./screen-source.ts";
 
 test("DM and support preferences support pinning and local hide with new-message wake-up", () => {
   const dmKey = dmPreferenceKey("dm-1");
@@ -133,7 +134,7 @@ test("companion provenance builds template persona payloads and formats creation
   assert.equal(formatCompactSourceTag(decoded.c1), "模板「温柔的倾听者」");
   assert.equal(formatCreationSourceLabel(resolveCompanionProvenance(undefined, { base: "EXTERNAL" })), "外部 HTTPS 服务");
   assert.equal(formatCreationSourceLabel(resolveCompanionProvenance(undefined, { base: "PLATFORM", local: "online" })), "本地 Agent 接入");
-  assert.equal(formatCreationSourceLabel(resolveCompanionProvenance(undefined, { base: "PLATFORM" })), "早期创建（未记录方式）");
+  assert.equal(formatCreationSourceLabel(resolveCompanionProvenance(undefined, { base: "PLATFORM" })), "这台手机上没有记录");
 });
 
 test("forward and share sheets use 用户私信, remove 真人 copy, and format Chinese short dates", () => {
@@ -155,7 +156,7 @@ test("forward and share sheets use 用户私信, remove 真人 copy, and format 
 });
 
 test("auth screen keeps full-width submit wrapper and unified password well", () => {
-  const accountGate = fs.readFileSync(path.resolve("src/auth/AccountGate.tsx"), "utf8");
+  const accountGate = screen("src/auth/AccountGate.tsx");
   assert.match(accountGate, /width:\s*"100%",\s*transform:\s*\[\{\s*translateX:\s*btnShakeAnim\s*\}\]/);
   assert.match(accountGate, /<NeumorphicWell borderRadius=\{RADIUS\.cardInner\} style=\{styles\.passwordRow\}>/);
 });

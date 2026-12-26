@@ -1,5 +1,6 @@
 import { useRef, useState, type ReactNode } from "react";
-import { Keyboard, SafeAreaView, StyleSheet, Text } from "react-native";
+import { Keyboard, StyleSheet, Text } from "react-native";
+import { SafeAreaView } from "../components/SafeArea";
 import { Modal } from "../components/AppModal";
 import { safeClientMessage } from "../adapters/real-api";
 import { DewdropLoader } from "../components/DewdropLoader";

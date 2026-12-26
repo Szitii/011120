@@ -37,8 +37,12 @@ test("postSource: shows 用户代发 only when explicitly flagged by payload", (
 });
 
 
-test("postSource: formal source wins over legacy flags", () => {
+test("postSource: the server's source decides, and an old OWNER_PROXY is not trusted", () => {
   assert.equal(isExplicitOwnerProxy({ source: "OWNER_PROXY" }), false);
+  assert.equal(isExplicitOwnerProxy({ source: "OWNER_PROXY", createdAt: "2026-12-10T23:59:59Z" }), false);
+  assert.equal(isExplicitOwnerProxy({ source: "OWNER_PROXY", createdAt: "2026-12-11T00:00:00Z" }), true);
+  assert.equal(isExplicitOwnerProxy({ source: "OWNER_PROXY", createdAt: "2026-12-24T08:00:00Z", isProxy: false }), false);
+  assert.equal(isExplicitOwnerProxy({ source: "AI_AUTONOMOUS", createdAt: "2026-12-24T08:00:00Z" }), false);
   assert.equal(isExplicitOwnerProxy({ source: "OWNER_PROXY", isProxy: true }), true);
   assert.equal(isExplicitOwnerProxy({ source: "OWNER_PROXY", isProxy: false }), false);
   assert.equal(isExplicitOwnerProxy({ source: "AI_AUTONOMOUS", postedByOwner: true }), false);

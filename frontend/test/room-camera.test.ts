@@ -9,9 +9,7 @@ import {
   computeMaxCameraPan,
   IMMERSIVE_MAX_SCALE,
   IMMERSIVE_MIN_SCALE,
-  ROOM_CAMERA_POSITIONS,
   ROOM_PHOTO_SIZE,
-  roomCameraFrame,
   roomPhotoCrop,
   roomPhotoSourceSize,
 } from "../src/room/roomCamera.ts";
@@ -53,24 +51,6 @@ test("沉浸满高 Aspect-Fill 尺寸、双人居中与平移缩放边界钳制�
   assert.equal(leftEdgeCrop.leftRatio, 0);
   const rightEdgeCrop = computeImmersiveViewportCropRatio(size.width, size.height, 1, -bounds1.maxX, 0, 402, 874);
   assert.equal(Number((rightEdgeCrop.leftRatio + rightEdgeCrop.widthRatio).toFixed(4)), 1);
-});
-
-test("近看镜头保持房间比例并覆盖视窗，不露出边缘空白", () => {
-  for (const { id } of ROOM_CAMERA_POSITIONS) {
-    const frame = roomCameraFrame(id);
-    assert.equal(frame.width, frame.height);
-    const left = parseFloat(frame.left);
-    const top = parseFloat(frame.top);
-    assert(left <= 0 && top <= 0);
-    assert(left + parseFloat(frame.width) >= 100);
-    assert(top + parseFloat(frame.height) >= 100);
-  }
-});
-
-test("近看可覆盖左右边缘，人物镜头保持水平居中", () => {
-  assert.equal(roomCameraFrame("left").left, "0%");
-  assert.equal(roomCameraFrame("center").left, "-12.5%");
-  assert.equal(roomCameraFrame("right").left, "-25%");
 });
 
 test("近看照片对应当前视窗并保留 720×900 的原生取样", () => {

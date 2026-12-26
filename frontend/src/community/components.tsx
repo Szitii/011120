@@ -18,6 +18,7 @@ import { StableAvatar } from "../components/StableAvatar";
 import { CHROME, RADIUS, SOFT_SURFACE_SHADOW, SPACING } from "../theme/layoutTokens";
 import { motionTokens, useReducedMotion } from "../theme/motionTokens";
 import { hapticImpactLight } from "../utils/haptics";
+import { useConnectionIssue } from "../state/ConnectionBanner";
 import { isExplicitOwnerProxy } from "./postSource";
 import { splitBodySegments, needsFeedPreview, unlinkedMentions } from "./topics";
 
@@ -234,6 +235,8 @@ function cachedMedia(key: string) {
   return hit;
 }
 
+const IMAGE_RETRY_MS = 4_000;
+
 export const AuthPostImage = memo(function AuthPostImage({
   path,
   alt,
@@ -262,6 +265,7 @@ export const AuthPostImage = memo(function AuthPostImage({
   const { ui } = useSkin();
   const cacheKey = JSON.stringify([cacheScope, postId, path, publicMedia]);
   const [attempt, retry] = useState(0);
+  const kept = useRef(false);
   const requestKey = JSON.stringify([cacheKey, attempt]);
   const [resolved, setResolved] = useState<{ key: string; source?: MediaSource & { cacheKey: string } } | undefined>(() => {
     const cached = cachedMedia(cacheKey);
@@ -279,6 +283,7 @@ export const AuthPostImage = memo(function AuthPostImage({
     }
     if (attempt === 0) {
       const cached = cachedMedia(cacheKey);
+      kept.current = Boolean(cached);
       if (cached) {
         setResolved({ key: requestKey, source: cached });
         onLoadStateChange?.(true);
@@ -335,6 +340,23 @@ export const AuthPostImage = memo(function AuthPostImage({
   }, [attempt, cacheKey, path, resolveMedia, requestKey, onLoadStateChange]);
 
   const current = resolved?.key === requestKey ? resolved : undefined;
+  const failed = Boolean(current && !current.source);
+  const offline = useConnectionIssue();
+  const wasOffline = useRef(offline);
+  const retriedFor = useRef("");
+  useEffect(() => {
+    const recovered = wasOffline.current && !offline;
+    wasOffline.current = offline;
+    if (!failed || offline) return;
+    if (recovered) return retry(value => value + 1);
+    // Once by itself, and only once: a picture that was deleted is not asked for again and again.
+    if (retriedFor.current === cacheKey) return;
+    const timer = setTimeout(() => {
+      retriedFor.current = cacheKey;
+      retry(value => value + 1);
+    }, IMAGE_RETRY_MS);
+    return () => clearTimeout(timer);
+  }, [cacheKey, failed, offline]);
   if (current && !current.source) {
     return (
       <View style={[{ backgroundColor: ui.background[0], alignItems: "center", justifyContent: "center" }, style]}>
@@ -363,6 +385,12 @@ export const AuthPostImage = memo(function AuthPostImage({
       style={[{ backgroundColor: ui.accentWash }, style]}
       onError={() => {
         resolvedMediaCache.delete(cacheKey);
+        // What was kept carries a sign-in that runs out after an hour: ask once more with a fresh one.
+        if (kept.current) {
+          kept.current = false;
+          retry(value => value + 1);
+          return;
+        }
         onLoadStateChange?.(false);
         setResolved(previous => previous === current ? { key: requestKey } : previous);
       }}
@@ -981,7 +1009,7 @@ export const createCommunityStyles = (ui: UiPalette) => StyleSheet.create({
     shadowColor: ui.shadow,
   },
   flatContent: { gap: 8 },
-  flatHighlight: { backgroundColor: ui.accentWash, borderRadius: RADIUS.cardInner },
+  flatHighlight: { backgroundColor: ui.accentWash, borderRadius: RADIUS.cardInner, marginHorizontal: -SPACING.concentricPadding, paddingHorizontal: SPACING.concentricPadding },
   flatFooter: { borderTopWidth: 0, paddingTop: 0 },
   feedCard: {
     marginHorizontal: CHROME.screenInset,

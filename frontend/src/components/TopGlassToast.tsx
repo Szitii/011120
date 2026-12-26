@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from "react";
-import { Animated, Easing, Platform, StyleSheet, Text, View } from "react-native";
+import { AccessibilityInfo, Animated, Easing, Platform, StyleSheet, Text, View } from "react-native";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { useSkin } from "../theme/SkinProvider";
 import { RADIUS } from "../theme/layoutTokens";
@@ -26,6 +26,14 @@ export function TopGlassToast({
   const reducedMotion = useReducedMotion();
   const anim = useRef(new Animated.Value(0)).current;
   const timerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  // Most callers pass a new function each time they draw: that is no reason to start the time over.
+  const hide = useRef(onHide);
+  hide.current = onHide;
+
+  // It is gone in two seconds. A browser reads it out by its role, a phone has to be told; queued, so that the button just pressed is not in its way.
+  useEffect(() => {
+    if (message && Platform.OS !== "web") AccessibilityInfo.announceForAccessibilityWithOptions(message, { queue: true });
+  }, [message]);
 
   useEffect(() => {
     if (timerRef.current) clearTimeout(timerRef.current);
@@ -49,7 +57,7 @@ export function TopGlassToast({
     timerRef.current = setTimeout(() => {
       if (reducedMotion) {
         anim.setValue(0);
-        onHide?.();
+        hide.current?.();
         return;
       }
       Animated.timing(anim, {
@@ -58,14 +66,14 @@ export function TopGlassToast({
         easing: Easing.in(Easing.cubic),
         useNativeDriver: native,
       }).start(({ finished }) => {
-        if (finished) onHide?.();
+        if (finished) hide.current?.();
       });
     }, noticeTime(message));
 
     return () => {
       if (timerRef.current) clearTimeout(timerRef.current);
     };
-  }, [anim, message, onHide, reducedMotion]);
+  }, [anim, message, reducedMotion]);
 
   if (!message) return null;
 
@@ -74,6 +82,7 @@ export function TopGlassToast({
   return (
     <Animated.View
       pointerEvents="none"
+      role={Platform.OS === "web" ? "alert" : undefined}
       style={[
         styles.wrap,
         {
@@ -97,7 +106,7 @@ export function TopGlassToast({
         ]}
       >
         <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
-        <Ionicons name={icon} size={14} color={ui.accentInk} />
+        <Ionicons aria-hidden name={icon} size={14} color={ui.accentInk} />
         <Text style={[styles.text, { color: ui.ink }]} numberOfLines={4}>
           {message}
         </Text>

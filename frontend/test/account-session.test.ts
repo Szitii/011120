@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createClientBootstrap } from "../src/adapters/index.ts";
 import { RealApiAdapter, ApiProblemError } from "../src/adapters/real-api.ts";
-import { STARTUP_TIMEOUT_MS } from "../src/state/request-deadline.ts";
+import { STARTUP_TIMEOUT_MS, UnreachableError } from "../src/state/request-deadline.ts";
 import { AccountSession, type AuthDriver } from "../src/auth/account-session.ts";
 import { ACCOUNT_CLOSED, requestAccountDeletion, type AccountDeletion } from "../src/auth/account-deletion.ts";
 import { versionsOf } from "../src/auth/legal-consent.ts";
@@ -95,7 +95,7 @@ test("closing an account says that what is left stays", () => {
 test("does not send deletion for a wrong password, wrong fresh identity, or a stale binding", async () => {
   const { driver, session, emit } = deletionFixture(async () => assert.fail("must not send a DELETE"));
   const original = binding(session);
-  assert.equal((await original.closeAccount!("wrong")).ok, false);
+  assert.deepEqual(await original.closeAccount!("wrong"), { ok: false, message: "当前密码不对。" });
   driver.reauthenticate = async () => ({ data: { session: account("bob") }, error: null });
   assert.match((await original.closeAccount!("fixture")).message, /注销请求未提交/);
   const reauth = Promise.withResolvers<Awaited<ReturnType<NonNullable<AuthDriver["reauthenticate"]>>>>();
@@ -411,44 +411,52 @@ test("self-service operations do not start while another account is signed in", 
   assert.equal(await binding(session).tokens.getToken(), "bob");
 });
 
-test("updatePassword requires an active session, validates length, and calls updateUser", async () => {
-  const signedOut = fixture();
-  signedOut.driver.updateUser = async () => assert.fail("must not update password when signed out");
-  assert.equal((await signedOut.session.updatePassword("new-secret")).ok, false);
+/** `driver.reauthenticate` as the service does it: "fixture" is the password in use. */
+function passwordFixture() {
+  const { driver, session, emit } = fixture(account("alice"), false);
+  driver.reauthenticate = async ({ email, password }) => {
+    assert.equal(email, "alice@example.test");
+    return password === "fixture" ? { data: { session: account("alice", "proof") }, error: null }
+      : { data: { session: null }, error: { status: 400, code: "invalid_credentials" } };
+  };
+  driver.updateUser = async () => ({ data: { user: { id: "alice" } }, error: null });
+  session.observe();
+  return { driver, session, emit };
+}
 
-  const { session, driver } = fixture(account("alice"));
+test("a new password needs the one in use, and is set with the sign-in the phone goes on with", async () => {
+  const { session, driver } = passwordFixture();
   const active = binding(session);
-  const updates: { password: string }[] = [];
-  driver.updateUser = async attributes => {
-    updates.push(attributes);
+  const updates: unknown[][] = [];
+  driver.updateUser = async (attributes, token) => {
+    updates.push([attributes, token]);
     return { data: { user: { id: "alice", email: "alice@example.test" } }, error: null };
   };
 
-  assert.equal((await active.updatePassword("12345")).ok, false);
+  assert.equal((await active.updatePassword!("fixture", "12345")).ok, false);
+  assert.deepEqual(await active.updatePassword!("", "new-secret"), { ok: false, message: "请输入当前密码。" });
+  assert.deepEqual(await active.updatePassword!("wrong", "new-secret"), { ok: false, message: "当前密码不对。" });
+  const { reauthenticate } = driver;
+  driver.reauthenticate = async () => ({ data: { session: account("bob") }, error: null });
+  assert.equal((await active.updatePassword!("fixture", "new-secret")).ok, false);
+  driver.reauthenticate = async () => ({ data: { session: null }, error: { status: 429, code: "over_request_rate_limit" } });
+  assert.deepEqual(await active.updatePassword!("fixture", "new-secret"), { ok: false, message: "操作过于频繁，请稍后再试。" });
   assert.equal(updates.length, 0);
 
-  const okResult = await active.updatePassword("new-secret");
-  assert.deepEqual(okResult, { ok: true, message: "密码已更新。" });
-  assert.deepEqual(updates, [{ password: "new-secret" }]);
+  driver.reauthenticate = reauthenticate;
+  assert.deepEqual(await active.updatePassword!("fixture", "new-secret"), { ok: true, message: "密码已更新。" });
+  assert.deepEqual(updates, [[{ password: "new-secret", current_password: "fixture" }, "alice"]]);
+  assert.equal(await active.tokens.getToken(), "alice");
 
-  driver.updateUser = async () => ({
-    data: { user: null },
-    error: { code: "same_password", status: 422 },
-  });
-  assert.deepEqual(await active.updatePassword("new-secret"), {
-    ok: false,
-    message: "新密码不能与原密码相同。",
-  });
+  driver.updateUser = async () => ({ data: { user: null }, error: { code: "same_password", status: 422 } });
+  assert.deepEqual(await active.updatePassword!("fixture", "new-secret"), { ok: false, message: "新密码不能与原密码相同。" });
 
   await session.signOut();
-  assert.deepEqual(await active.updatePassword("another-secret"), {
-    ok: false,
-    message: "登录已过期，请重新登录。",
-  });
+  assert.deepEqual(await active.updatePassword!("fixture", "another-secret"), { ok: false, message: "登录已过期，请重新登录。" });
 });
 
 test("a pending password change stays bound to the original account", async () => {
-  const { session, emit, driver } = fixture(account("alice"));
+  const { session, emit, driver } = passwordFixture();
   const old = binding(session);
   const started = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
@@ -461,12 +469,122 @@ test("a pending password change stays bound to the original account", async () =
     return { data: { user: { id: "alice" } }, error: null };
   };
 
-  const pending = old.updatePassword("fixture-password");
+  const pending = old.updatePassword!("fixture", "fixture-password");
   await started.promise;
   emit("SIGNED_IN", account("bob"));
   release.resolve();
   assert.equal((await pending).ok, false);
   assert.equal(await binding(session).tokens.getToken(), "bob");
+});
+
+test("resetting the password says which half failed, and one code is enough for a second password", async () => {
+  const { session, driver } = fixture();
+  await session.restore();
+  const checked: string[] = [], set: unknown[][] = [];
+  driver.verifyRecoveryOtp = async (_email, token) => {
+    checked.push(token);
+    return token === "123456" && checked.filter(item => item === token).length === 1 ? { data: { session: account("alice", "recovered") }, error: null }
+      : { data: { session: null }, error: { status: 403, code: "otp_expired" } };
+  };
+  let refusal: unknown = { status: 422, code: "same_password" };
+  driver.updateUser = async (attributes, token) => { set.push([attributes.password, token]); return { data: { user: { id: "alice" } }, error: refusal }; };
+  const recover = (token: string, password: string) => session.completePasswordRecovery("alice@example.test", token, password);
+
+  assert.deepEqual(await recover("654321", "new-secret"), { ok: false, message: "验证码不对或已过期，请核对后重试，或者重新获取。" });
+  assert.equal(set.length, 0);
+  assert.deepEqual(await recover("123456", "old-secret"), { ok: false, message: "新密码不能与原密码相同。" });
+  refusal = { status: 422, code: "weak_password" };
+  assert.match((await recover("123456", "password")).message, /密码强度不足/);
+  refusal = null;
+  assert.deepEqual(await recover("123456", "new-secret"), { ok: true, message: "密码已重置，请使用新密码登录。" });
+  assert.deepEqual(checked, ["654321", "123456"]);
+  assert.deepEqual(set.map(([, token]) => token), ["recovered", "recovered", "recovered"]);
+  assert.match((await recover("123456", "new-secret")).message, /验证码不对或已过期/);
+});
+
+test("what a code opened runs out, and does not outlive a new mail", async () => {
+  const { session, driver } = fixture();
+  await session.restore();
+  let checks = 0;
+  driver.verifyRecoveryOtp = async () => { checks++; return { data: { session: account("alice", "recovered") }, error: null }; };
+  driver.updateUser = async () => ({ data: { user: null }, error: { status: 401 } });
+  driver.resetPasswordForEmail = async () => ({ data: {}, error: null });
+  const recover = () => session.completePasswordRecovery("alice@example.test", "123456", "new-secret");
+  assert.deepEqual(await recover(), { ok: false, message: "验证码已失效，请重新获取。" });
+  driver.updateUser = async () => ({ data: { user: null }, error: new TypeError("offline") });
+  assert.equal((await recover()).message, "暂时无法连接认证服务，请检查网络后重试。");
+  await recover();
+  assert.equal(checks, 2);
+  await session.resetPasswordForEmail("alice@example.test");
+  await recover();
+  assert.equal(checks, 3);
+});
+
+test("a code that could not be mailed is not called a reset mail on the sign-up page", async () => {
+  const { session, driver } = fixture();
+  await session.restore();
+  for (const [error, message] of [[{ status: 422 }, "验证码没有发出去，请检查邮箱地址后重试。"], [{ status: 418 }, "验证码没有发出去，请稍后重试。"]] as const) {
+    driver.resendSignUpCode = async () => ({ error });
+    driver.resetPasswordForEmail = async () => ({ data: null, error });
+    assert.deepEqual(await session.resendSignUpCode("alice@example.test"), { ok: false, message });
+    assert.deepEqual(await session.resetPasswordForEmail("alice@example.test"), { ok: false, message });
+  }
+});
+
+test("without a network the stored sign-in opens the app; only the service's own word ends it", async () => {
+  const { session, driver } = fixture(null, false);
+  driver.getSession = async () => ({ data: { session: null }, error: new TypeError("offline") });
+  driver.storedSession = async () => account("alice", "old");
+  session.observe();
+  await session.restore();
+  const { tokens } = binding(session);
+  await assert.rejects(tokens.getToken(), UnreachableError);
+  assert.equal(session.snapshot().kind, "signed-in");
+  driver.getSession = async () => ({ data: { session: account("alice", "renewed") }, error: null });
+  assert.equal(await tokens.getToken(), "renewed");
+
+  const missing = Object.assign(new Error("Auth session missing!"), { name: "AuthSessionMissingError", status: 400 });
+  for (const error of [{ code: "session_expired", status: 403 }, { code: "user_banned", status: 403 }, { code: "user_not_found", status: 403 },
+    { code: "refresh_token_not_found", status: 400 }, missing]) {
+    const over = fixture(null, false);
+    over.driver.getSession = async () => ({ data: { session: null }, error });
+    over.driver.storedSession = async () => account("alice", "old");
+    over.session.observe();
+    await over.session.restore();
+    assert.deepEqual(over.session.snapshot(), { kind: "signed-out", message: "登录已过期，请重新登录。" });
+  }
+
+  const unreadable = fixture(null, false);
+  unreadable.driver.getSession = async () => { throw new Error("keychain"); };
+  unreadable.driver.storedSession = async () => { throw new Error("keychain"); };
+  await unreadable.session.restore();
+  assert.equal(unreadable.session.snapshot().kind, "restore-error");
+});
+
+test("a renewal that takes long does not hold the start up, and still counts when it ends", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const flush = () => new Promise<void>(resolve => setImmediate(resolve));
+  for (const revoked of [false, true]) {
+    const { session, driver, emit } = fixture(null, false);
+    const asked = Promise.withResolvers<Awaited<ReturnType<AuthDriver["getSession"]>>>();
+    driver.getSession = () => asked.promise;
+    driver.storedSession = async () => account("alice", "old");
+    session.observe();
+    await flush();
+    t.mock.timers.tick(2_999);
+    await flush();
+    assert.equal(session.snapshot().kind, "restoring");
+    t.mock.timers.tick(1);
+    await flush();
+    const opened = binding(session);
+    // auth-js tells its listeners first, then the caller.
+    if (revoked) emit("SIGNED_OUT", null);
+    else emit("TOKEN_REFRESHED", account("alice", "renewed"));
+    asked.resolve(revoked ? { data: { session: null }, error: { code: "refresh_token_not_found" } } : { data: { session: account("alice", "renewed") }, error: null });
+    await flush();
+    if (revoked) assert.deepEqual(session.snapshot(), { kind: "signed-out", message: "登录已过期，请重新登录。" });
+    else assert.equal(binding(session), opened);
+  }
 });
 
 test("restoration distinguishes a temporary error from a missing session and supports retry", async () => {

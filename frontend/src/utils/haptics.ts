@@ -33,10 +33,3 @@ export function hapticSoft(): void {
   if (Platform.OS === "web") return;
   void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Soft).catch(() => undefined);
 }
-
-export const haptics = {
-  selection: hapticSelection,
-  impactLight: hapticImpactLight,
-  impactMedium: hapticImpactMedium,
-  soft: hapticSoft,
-} as const;

@@ -1,3 +1,5 @@
+import { serverAtLeast } from "../settings/version.ts";
+
 export interface ChatLocalPreference {
   pinned?: boolean;
   muted?: boolean;
@@ -15,6 +17,18 @@ export function chatPrefsStorageKey(ownerId: string): string {
 
 export function dmPreferenceKey(dmId: string): string {
   return `dm:${dmId}`;
+}
+
+/**
+ * PushDeviceInput.mutedChats: the ids of muted chats and private conversations, at most 200. Undefined while the
+ * choices are not read yet, and for a server before 0.11.0, which refuses a field it does not know.
+ */
+export function mutedChats(prefs: ChatPreferenceMap | undefined, serverVersion: string | undefined): string[] | undefined {
+  if (!prefs || !serverAtLeast(serverVersion, "0.11.0")) return;
+  return Object.entries(prefs).flatMap(([key, pref]) => {
+    const id = key.replace(/^dm:/, "");
+    return pref.muted && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id) ? id : [];
+  }).slice(0, 200);
 }
 
 export function isConversationHidden(

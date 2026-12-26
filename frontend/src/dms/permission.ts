@@ -19,6 +19,8 @@ export function dmPermission(enabled: boolean, conversation?: DmConversation) {
   if (!enabled) return { canWrite: false, canRespond: false, reason: "私信暂未开放。" };
   if (!conversation) return { canWrite: true, canRespond: false, reason: undefined };
   if (conversation.other.closed) return { canWrite: false, canRespond: false, reason: "当前无法向这位用户发送私信。" };
+  // Said only when it was the user: that it was the other one is nobody's to tell.
+  if (conversation.blockedByMe && !conversation.canSend) return { canWrite: false, canRespond: false, reason: "你已屏蔽 TA，解除屏蔽后才能继续私信。" };
   if (conversation.state === "REQUEST" && conversation.requestedByMe && !conversation.canSend) {
     return { canWrite: false, canRespond: false, reason: "等待对方接受私信请求。" };
   }

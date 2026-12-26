@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Chat, ChatMessage } from "../../contracts/chat.ts";
 import { encodeCommunityShare } from "../src/community/share-message.ts";
-import { chatUnreadTotal, conversationSummary, incomingConversation } from "../src/messages/conversation-summary.ts";
+import { chatUnreadTotal, conversationSummary, hasReadReply, incomingConversation } from "../src/messages/conversation-summary.ts";
 
 function message(id: string, sentAt: string, overrides: Partial<ChatMessage> = {}): ChatMessage {
   return { id, sentAt, companionId: "companion", body: "你好", status: "SENT", mentions: [], failure: null, retryable: false, ...overrides };
@@ -29,7 +29,16 @@ test("conversation summaries keep shared posts and comments readable without the
 test("unread aggregates message counts and falls back to server badges for legacy data", () => {
   assert.equal(chatUnreadTotal([]), 0);
   assert.equal(chatUnreadTotal([chat("one", old, 2), chat("two", later, 3)]), 5);
+  assert.equal(chatUnreadTotal([chat("one", old, 2), chat("two", later, 3)], id => id === "two"), 2);
   assert.equal(chatUnreadTotal([{ ...chat("legacy", old), unreadCount: undefined }]), undefined);
+});
+
+test("a reply counts as read only when it is the last word and nothing is unread", () => {
+  assert.equal(hasReadReply(undefined), false);
+  assert.equal(hasReadReply([chat("one", old, 1)]), false);
+  assert.equal(hasReadReply([chat("one", message("mine", old.sentAt, { companionId: null }), 0)]), false);
+  assert.equal(hasReadReply([chat("one", message("failed", old.sentAt, { status: "FAILED", body: null }), 0)]), false);
+  assert.equal(hasReadReply([chat("one", old, 1), chat("two", later, 0)]), true);
 });
 
 test("incoming banner shows the newest unread outside the current chat and skips muted chats", () => {

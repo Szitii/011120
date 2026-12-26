@@ -15,7 +15,7 @@ const phone = ["companion:appearance:v1", "companion:appearance-dynamic:v1", "co
 const passing = (id: string) => [outboxStorageKey(id), `companion:outbox:v2:${id}:chat:c:k`, offlineKey(id, "chat"), offlineKey(id, "dm"),
   `companion:read-receipts:v1:${id}`, `companion:post-draft:v1:${id}:OWNER:${id}`, `companion:post-drafts:v2:${id}:OWNER:${id}`,
   `companion:local-agent-draft:v1:${id}`, `companion:import-review:v1:${id}:new`, `companion:recent-topics:v1:${id}`,
-  `community:recent-search:v1:${id}`, `chat:recent-emoji:v1:${id}`, `companion:account-owner:v1:auth-${id}`, `companion:something-new:v1:${id}`];
+  `community:recent-search:v1:${id}`, `chat:recent-emoji:v1:${id}`, `companion:account-owner:v1:auth-${id}`, `companion:last-identity:v1:auth-${id}`, `companion:something-new:v1:${id}`];
 const album = (id: string) => homeStorageKey({ ownerId: id, companionId: "c" }, "album:index");
 const onlyHere = (id: string) => [album(id), homeStorageKey({ ownerId: id, companionId: "c" }, "room:appearance"), favoriteEmojiStorageKey(id),
   `companion:chat-theme:v2:${JSON.stringify([id, "chat"])}`, `companion:chat-prefs:v1:${id}`, `home:library:v1:${id}`, reminderSettingsKey(id),

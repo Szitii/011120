@@ -31,6 +31,10 @@ function writePreferences(key: string, chatId: string, patch: ChatLocalPreferenc
   return writing;
 }
 
+export function saveChatPreference(ownerId: string, chatId: string, patch: ChatLocalPreference) {
+  return writePreferences(chatPrefsStorageKey(ownerId), chatId, patch);
+}
+
 export function clearChatUnreadReminder(ownerId: string, chatId: string) {
   return writePreferences(chatPrefsStorageKey(ownerId), chatId, { unreadReminder: false, hiddenAt: undefined }, true);
 }

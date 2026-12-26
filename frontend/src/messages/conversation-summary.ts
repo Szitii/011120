@@ -36,9 +36,10 @@ export function dmConversationSummary(message: DmMessage | null | undefined): st
   return "轻点开始聊聊";
 }
 
-export function chatUnreadTotal(chats: readonly Chat[]): number | undefined {
+/** A muted chat asks for nothing: only its own row says that something is unread. */
+export function chatUnreadTotal(chats: readonly Chat[], isMuted: (id: string) => boolean = () => false): number | undefined {
   if (chats.some(chat => chat.unreadCount === undefined)) return undefined;
-  return chats.reduce((total, chat) => total + (chat.unreadCount ?? 0), 0);
+  return chats.reduce((total, chat) => total + (isMuted(chat.id) ? 0 : chat.unreadCount ?? 0), 0);
 }
 
 type OpenConversation = { chatId?: string; companionId?: string };
@@ -66,4 +67,9 @@ export function incomingConversation(
     if (!latest || compareChatMessages(message, latest.message) < 0) latest = { chat, message };
   }
   return latest?.chat;
+}
+
+/** Somebody has written and been read, and nothing is being waited for: what notifications are good for is plain by now. */
+export function hasReadReply(chats: readonly Chat[] | undefined): boolean {
+  return chats?.some(({ lastMessage, unreadCount }) => !!lastMessage?.companionId && lastMessage.status === "SENT" && unreadCount === 0) === true;
 }

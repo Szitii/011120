@@ -1,11 +1,10 @@
 import { WellTextInput } from "./components/NeumorphicWell";
 import { DewdropLoader } from "./components/DewdropLoader";
-import { ElasticSwitch } from "./components/ElasticSwitch";
+import { KeyboardSafeFormView } from "./components/KeyboardSafeFormView";
 import { useThemedStyles } from "./theme/SkinProvider";
 import type { UiPalette } from "./theme/skinTokens";
-import React, { useCallback, useEffect, useRef, useState, type ComponentRef } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
-  KeyboardAvoidingView,
   Platform,
 
   ScrollView,
@@ -14,15 +13,18 @@ import {
   View,
 } from "react-native";
 import { Pressable } from "./components/TouchTarget";
+import type { CommunityProfile } from "../../contracts/community.ts";
 import type {
   ClientApi,
   ControlsPatch,
   ControlsResource,
+  EarlierPublicField,
   ProjectionResult,
   ProjectionSelection,
 } from "./contracts.ts";
 import { CommunityButton, SecondaryHeading, createCommunityStyles } from "./community/components.tsx";
-import { safeClientMessage } from "./adapters/real-api.ts";
+import { BadgeWallSettings } from "./community/BadgeWall";
+import { ApiProblemError, safeClientMessage } from "./adapters/real-api.ts";
 
 import { useCommandKeys } from "./state/useCommandKeys";
 import { DiaryFrequency } from "./diary/DiaryFrequency";
@@ -48,7 +50,7 @@ function ErrorBlock({
     <View style={styles.center}>
       <Text style={styles.h2}>{title}</Text>
       {retry && (
-        <Pressable style={styles.secondaryPill} onPress={onRetry}>
+        <Pressable accessibilityRole="button" style={styles.secondaryPill} onPress={onRetry}>
           <Text style={styles.secondaryText}>重试</Text>
         </Pressable>
       )}
@@ -56,22 +58,44 @@ function ErrorBlock({
   );
 }
 
-// The legacy values are stored by the API but do not drive the current community scheduler or notifications.
-const LEGACY_SOCIAL_CONTROLS_AVAILABLE = false;
+// There is no third choice: what was stored as FRIENDS has always been seen by nobody else either.
+const VISIBILITY_LABELS = { PRIVATE: "只给自己", PUBLIC: "公开" };
+const PRIVATE_NOTE = "别人看不到，TA 也不能发动态和评论。";
+
+const EARLIER_PUBLIC: Record<EarlierPublicField, string> = { publicTraits: "性格", publicVoice: "说话方式", publicInterests: "在意的事", publicBoundaries: "边界" };
+
+/** What an app before 0.11.0 copied from the persona to the public profile, and is still there. Not shown on TA's page, so nobody would know. */
+function useEarlierPublic(api: ClientApi, companionId: string, ask: boolean) {
+  const [fields, setFields] = useState<EarlierPublicField[]>([]);
+  useEffect(() => {
+    if (!ask) return;
+    let current = true;
+    void api.companionProfile(companionId).then(({ publicProfile }) => {
+      if (current) setFields((Object.keys(EARLIER_PUBLIC) as EarlierPublicField[]).filter(field => publicProfile[field] != null));
+    }).catch(() => undefined);
+    return () => { current = false; };
+  }, [api, companionId, ask]);
+  return { fields, names: fields.map(field => EARLIER_PUBLIC[field]).join("、"), clear: () => setFields([]) };
+}
 
 export function ControlsScreen({
   api,
   companionId,
   companionName,
   onVisibilitySaved,
+  onEditPage,
   diaryClient,
+  diaryEvenings = false,
   onChatSettings,
 }: {
   api: ClientApi;
   companionId: string;
   companionName: string;
   onVisibilitySaved: () => void;
+  /** What others read on TA's page can be changed there. */
+  onEditPage?: () => void;
   diaryClient?: DiaryClient;
+  diaryEvenings?: boolean;
   onChatSettings?: () => void;
 }) {
   const styles = useThemedStyles(createStyles);
@@ -80,7 +104,6 @@ export function ControlsScreen({
   const busyRef = useRef(false);
   const commandKeys = useCommandKeys();
   const [saveError, setSaveError] = useState<string>();
-  const [showAutonomyHelp, setShowAutonomyHelp] = useState(false);
 
   async function load() {
     setSaveError(undefined);
@@ -93,8 +116,14 @@ export function ControlsScreen({
     }
   }
 
+  const [shown, setShown] = useState<CommunityProfile | null>();
+  const earlier = useEarlierPublic(api, companionId, !!onEditPage);
   useEffect(() => {
     void load();
+    let current = true;
+    void api.community?.profile({ kind: "COMPANION", id: companionId })
+      .then(value => { if (current) setShown(value); }, () => { if (current) setShown(null); });
+    return () => { current = false; };
   }, [api, companionId]);
 
   async function patch(next: ControlsPatch) {
@@ -136,6 +165,7 @@ export function ControlsScreen({
   if (state.kind !== "success") return null;
 
   const value = state.value;
+  const visibility = value.settings.socialTwinVisibility === "PUBLIC" ? "PUBLIC" : "PRIVATE";
 
   return (
     <ScrollView style={styles.screen} contentContainerStyle={styles.page}>
@@ -145,58 +175,34 @@ export function ControlsScreen({
 
       <ControlSection title="谁能看到">
         <PillOptions
-          values={value.supported.socialTwinVisibility}
-          selected={value.settings.socialTwinVisibility}
+          values={value.supported.socialTwinVisibility.filter(item => item !== "FRIENDS")}
+          selected={visibility}
           disabled={pending}
-          labels={{ PRIVATE: "只给自己", FRIENDS: "朋友", PUBLIC: "公开" }}
+          labels={VISIBILITY_LABELS}
           onSelect={(next) => void patch({ socialTwinVisibility: next as ControlsResource["settings"]["socialTwinVisibility"] })}
         />
+        {visibility === "PRIVATE" && <Text style={styles.helpFootnote}>{PRIVATE_NOTE}</Text>}
       </ControlSection>
 
-      {LEGACY_SOCIAL_CONTROLS_AVAILABLE && <>
-      <View style={styles.section}>
-        <View style={styles.sectionTitleRow}>
-          <Text style={styles.sectionTitle}>社交主动性</Text>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="说明社交主动性"
-            style={styles.infoButton}
-            onPress={() => setShowAutonomyHelp((current) => !current)}
-          >
-            <Text style={styles.infoButtonText}>i</Text>
-          </Pressable>
+      {shown !== undefined && <ControlSection title="公开资料">
+        <View style={styles.card}>
+          {shown ? <>
+            <Text style={styles.cardTitle}>{shown.displayName}</Text>
+            <Text style={styles.micro}>@{shown.handle}</Text>
+            <Text style={styles.bodyMuted}>{shown.bio || "还没有写公开简介。"}</Text>
+            {shown.displayName !== companionName && <Text style={styles.bodyMuted}>TA 现在叫「{companionName}」，社区里还是原来的名字。</Text>}
+          </> : <Text style={styles.bodyMuted}>暂时读不到公开的名字和简介。</Text>}
+          {!!earlier.names && <Text style={styles.bodyMuted}>以前公开的{earlier.names}还在，可以在「修改公开资料」里收回。</Text>}
+          {onEditPage && <View style={styles.cardAction}><CommunityButton label="修改公开资料" onPress={onEditPage} /></View>}
         </View>
-        <PillOptions
-          values={value.supported.socialAutonomyMode.filter((mode) => mode !== "CUSTOM")}
-          selected={value.settings.socialAutonomyMode}
-          disabled={pending}
-          labels={{ QUIET: "安静点", NORMAL: "正常", ACTIVE: "多出去" }}
-          onSelect={(next) => void patch({ socialAutonomyMode: next as ControlsResource["settings"]["socialAutonomyMode"] })}
-        />
-        {showAutonomyHelp && (
-          <View style={styles.helpCard}>
-            <Text style={styles.helpLine}><Text style={styles.helpStrong}>安静点</Text> · 少主动发起，更多时候等别人来。</Text>
-            <Text style={styles.helpLine}><Text style={styles.helpStrong}>正常</Text> · 该出门就出门，不用太勤快。</Text>
-            <Text style={styles.helpLine}><Text style={styles.helpStrong}>多出去</Text> · 更愿意主动参与，但仍受权限和预算限制。</Text>
-            <Text style={styles.helpFootnote}>现在只选大概节奏，不填次数。</Text>
-          </View>
-        )}
-      </View>
+      </ControlSection>}
 
-      <ControlSection title="通知">
-        <View style={styles.toggleRow}>
-          <View>
-            <Text style={styles.cardTitle}>有事叫我</Text>
-            <Text style={styles.micro}>{value.settings.notificationsEnabled ? "开着。" : "现在很安静。"}</Text>
-          </View>
-          <ElasticSwitch accessibilityLabel="有事叫我" value={value.settings.notificationsEnabled}
-            disabled={pending} onValueChange={enabled => void patch({ notificationsEnabled: enabled })} />
-        </View>
-      </ControlSection>
-      </>}
+      {api.chat?.companionBadges && <View style={styles.section}><BadgeWallSettings compact client={api.chat} id={companionId} /></View>}
 
-      {onChatSettings && <CommunityButton label="聊天设置" onPress={onChatSettings} />}
-      {diaryClient && <DiaryFrequency key={companionId} client={diaryClient} companionId={companionId} />}
+      {(onChatSettings || diaryClient) && <View style={styles.section}>
+        {onChatSettings && <CommunityButton label="聊天设置" onPress={onChatSettings} />}
+        {diaryClient && <DiaryFrequency key={companionId} client={diaryClient} companionId={companionId} evenings={diaryEvenings} />}
+      </View>}
 
       <ControlSection title="记忆">
         <View style={styles.card}>
@@ -233,10 +239,12 @@ function PillOptions({
 }) {
   const styles = useThemedStyles(createStyles);
   return (
-    <View style={styles.pillWrap}>
+    <View accessibilityRole="radiogroup" style={styles.pillWrap}>
       {values.map((value) => (
         <Pressable
           key={value}
+          accessibilityRole="radio"
+          accessibilityState={{ checked: value === selected, disabled }}
           disabled={disabled || value === selected}
           onPress={() => onSelect(value)}
           style={[
@@ -254,19 +262,26 @@ function PillOptions({
   );
 }
 
+const MAX_PUBLIC_BIO = 200;
+
 export function SocialActivationScreen({
   api,
   companion,
+  introduction,
   onActivated,
 }: {
   api: ClientApi;
+  /** `published`: TA has a page in the community. The account name stays; what others read there can be changed. */
   companion: {
     companionId: string;
     displayName: string;
     identityId: string;
-    approvedFields: string[];
+    published?: true;
   };
-  onActivated: (result: ProjectionResult) => void;
+  /** The server takes a public introduction (from 0.11.0 on). An older one would empty the one that is there. */
+  introduction: boolean;
+  /** `stay`: something was taken back, and the user goes on with this page. */
+  onActivated: (result: ProjectionResult, stay: boolean) => void;
 }) {
   const styles = useThemedStyles(createStyles);
   const [handle, setHandle] = useState(() => {
@@ -274,15 +289,14 @@ export function SocialActivationScreen({
     const suffix = companion.companionId.replaceAll("-", "").slice(-4);
     return `${base.length >= 3 ? base.slice(0, 30 - suffix.length - 1) : "home"}_${suffix}`;
   });
-  const [visibility, setVisibility] = useState<"PRIVATE" | "FRIENDS" | "PUBLIC">("PUBLIC");
-  const [autonomy, setAutonomy] = useState<"QUIET" | "NORMAL" | "ACTIVE">("QUIET");
-  const [selectedFields, setSelectedFields] = useState<string[]>(["displayName"]);
+  const [visibility, setVisibility] = useState<"PRIVATE" | "PUBLIC">("PUBLIC");
+  const [bio, setBio] = useState("");
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
   const commandKeys = useCommandKeys();
   const [message, setMessage] = useState<string | null>(null);
-  const { companionId } = companion;
-  const [newest, setNewest] = useState(companion);
+  const { companionId, published } = companion;
+  const [newest, setNewest] = useState<{ displayName: string; identityId: string }>(companion);
   // Every saved persona is a new version, and only the newest one can go public.
   const readNewest = useCallback(async () => {
     const item = (await api.ownerCompanions()).items.find(entry => entry.companionId === companionId);
@@ -291,95 +305,83 @@ export function SocialActivationScreen({
   }, [api, companionId]);
   useEffect(() => { void readNewest().catch(() => undefined); }, [readNewest]);
 
-  const projectionTargets: Record<string, ProjectionSelection["targetField"]> = {
-    displayName: "displayName",
-    identitySummary: "bio",
-    personaTraits: "publicTraits",
-    speakingStyle: "publicVoice",
-    values: "publicInterests",
-    boundaries: "publicBoundaries",
-  };
-  const labels: Record<string, string> = {
-    identitySummary: "简介",
-    personaTraits: "性格",
-    speakingStyle: "说话方式",
-    values: "在意的事",
-    boundaries: "边界",
-  };
-  const availableFields = newest.approvedFields.filter((field) => projectionTargets[field] !== undefined);
-  const choices = availableFields.filter((field) => field !== "displayName");
+  const [page, setPage] = useState<AsyncState<CommunityProfile>>(published ? { kind: "loading" } : { kind: "empty" });
+  const readPage = useCallback(async () => {
+    setPage({ kind: "loading" });
+    try {
+      const value = await api.community!.profile({ kind: "COMPANION", id: companionId });
+      setPage({ kind: "success", value });
+      setBio(value.bio);
+    } catch (error) {
+      setPage({ kind: "error", ...safeClientMessage(error) });
+    }
+  }, [api, companionId]);
+  useEffect(() => { if (published) void readPage(); }, [published, readPage]);
+  const shown = page.kind === "success" ? page.value : undefined;
+  const earlier = useEarlierPublic(api, companionId, !!published && introduction);
 
-  async function activate() {
+  const tidy = (text: string) => text.replaceAll("\r\n", "\n").trim();
+  const bioText = tidy(bio);
+  const bioLength = Array.from(bioText).length;
+  // One taken from an old persona can be longer: it stays as long as nobody touches it.
+  const bioChanged = introduction && bioText !== tidy(shown?.bio ?? "");
+  const bioTooLong = bioChanged && bioLength > MAX_PUBLIC_BIO;
+
+  async function save(remove?: EarlierPublicField[]) {
     if (busyRef.current) return;
-    const normalized = handle.trim().toLowerCase();
+    const normalized = shown?.handle ?? handle.trim().toLowerCase();
     if (!/^[a-z0-9_]{3,30}$/.test(normalized)) {
       setMessage("社区账号名需为 3 到 30 位小写字母、数字或下划线。");
       return;
-    }
-
-    const selections: ProjectionSelection[] = selectedFields
-      .filter((field) => availableFields.includes(field))
-      .map((field) => ({
-        sourceField: field as ProjectionSelection["sourceField"],
-        targetField: projectionTargets[field]!,
-      }));
-    if (!selections.some((item) => item.sourceField === "displayName")) {
-      selections.unshift({ sourceField: "displayName", targetField: "displayName" });
     }
 
     busyRef.current = true;
     setBusy(true);
     setMessage(null);
     try {
+      // What was set elsewhere meanwhile stays as it is.
+      const [item, controls] = await Promise.all([readNewest(), published ? api.controls(companionId) : undefined]);
       const payload = {
-        sourceIdentityVersionId: (await readNewest() ?? newest).identityId,
+        sourceIdentityVersionId: (item ?? newest).identityId,
         handle: normalized,
-        profileVisibility: visibility,
-        autonomyMode: autonomy,
-        selections,
+        profileVisibility: controls?.settings.socialTwinVisibility ?? visibility,
+        autonomyMode: controls?.settings.socialAutonomyMode ?? "QUIET",
+        // The persona itself is never copied to the page: it is written for TA, and holds what is nobody else's business.
+        selections: [{ sourceField: "displayName", targetField: "displayName" } satisfies ProjectionSelection],
+        ...(remove ? { remove } : bioChanged && { bio: bioText || null }),
       };
       const key = commandKeys.forRequest("social-persona", [companion.companionId, payload]);
       const result = await api.projectSocialPersona(companion.companionId, payload, key);
       commandKeys.complete("social-persona");
-      onActivated(result);
+      onActivated(result, !!remove);
+      if (!remove) return;
+      earlier.clear();
+      setPage(previous => previous.kind === "success" ? { ...previous, value: { ...previous.value, displayName: result.persona.displayName } } : previous);
+      setMessage("已经收回，不再公开。");
     } catch (error) {
-      setMessage(safeClientMessage(error).title);
+      setMessage(error instanceof ApiProblemError && error.code === "HANDLE_TAKEN"
+        ? "这个账号名已经被用过了，换一个试试。" : safeClientMessage(error).title);
     } finally {
       busyRef.current = false;
       setBusy(false);
     }
   }
 
-  const keyboardAvoidRef = useRef<ComponentRef<typeof View>>(null);
-  const [keyboardOffset, setKeyboardOffset] = useState(Platform.OS === "ios" ? 59 : 0);
-
   return (
-    <View
-      ref={keyboardAvoidRef}
-      style={styles.activationScreen}
-      onLayout={() => {
-        keyboardAvoidRef.current?.measureInWindow((_x, y) => {
-          if (Platform.OS === "ios" && Number.isFinite(y) && y >= 0) {
-            setKeyboardOffset(Math.round(y));
-          }
-        });
-      }}
-    >
-      <KeyboardAvoidingView
-        style={styles.activationScreen}
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
-        keyboardVerticalOffset={Platform.OS === "ios" ? keyboardOffset : 0}
-      >
+      <KeyboardSafeFormView fixedContent>
         <ScrollView
           contentContainerStyle={styles.page}
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
         >
-        <SecondaryHeading title="公开到社区" />
-        <Text style={styles.bodyMuted}>设置 {companion.displayName} 的社区账号名、可见范围和展示资料。</Text>
-        <View style={styles.activationForm}>
+        <SecondaryHeading title={published ? "公开资料" : "公开到社区"} />
+        <Text style={styles.bodyMuted}>{published ? `社区里的人看到的「${shown?.displayName ?? companion.displayName}」。`
+          : `设置 ${companion.displayName} 的社区账号名、可见范围和公开资料。`}</Text>
+        {page.kind === "loading" && <View style={styles.center}><DewdropLoader size="md" label="正在读取公开资料" /></View>}
+        {page.kind === "error" && <ErrorBlock title={page.title} retry onRetry={() => void readPage()} />}
+        {(shown || !published) && <View style={styles.activationForm}>
           <Text style={styles.fieldLabel}>社区账号名（@ID）</Text>
-          <WellTextInput
+          {shown ? <Text style={styles.fieldValue}>@{shown.handle}</Text> : <WellTextInput
             accessibilityLabel="社区账号名（@ID）"
             value={handle}
             onChangeText={setHandle}
@@ -387,65 +389,56 @@ export function SocialActivationScreen({
             autoCapitalize="none"
             autoCorrect={false}
             style={styles.shortInput}
-          />
+          />}
 
-          {choices.length > 0 && <Text style={styles.fieldLabel}>主页展示资料</Text>}
-          {choices.length > 0 && <View style={styles.pillWrap}>
-            {choices.map((field) => {
-                const selected = selectedFields.includes(field);
-                return (
-                  <Pressable
-                    key={field}
-                    disabled={busy}
-                    onPress={() =>
-                      setSelectedFields((current) =>
-                        selected
-                          ? current.filter((item) => item !== field)
-                          : [...current, field],
-                      )
-                    }
-                    style={[
-                      styles.choicePill,
-                      selected && styles.choicePillSelected,
-                      busy && styles.disabled,
-                    ]}
-                  >
-                    <Text style={selected ? styles.choiceTextSelected : styles.choiceText}>
-                      {labels[field] ?? field}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-          </View>}
-          <Text style={styles.helpFootnote}>主页会展示昵称{choices.length > 0 ? "和你勾选的资料" : ""}。</Text>
+          <Text style={styles.fieldLabel}>名字</Text>
+          <Text style={styles.fieldValue}>{newest.displayName}</Text>
+          {shown && shown.displayName !== newest.displayName && <Text style={styles.helpFootnote}>
+            社区里现在还叫「{shown.displayName}」，保存后改成 TA 现在的名字。
+          </Text>}
 
+          {introduction && <>
+            <View style={styles.fieldRow}>
+              <Text style={styles.fieldLabel}>公开简介（选填）</Text>
+              <Text style={[styles.counter, bioTooLong && styles.tooLong]}>{bioLength} / {MAX_PUBLIC_BIO}</Text>
+            </View>
+            <WellTextInput
+              accessibilityLabel="公开简介"
+              value={bio}
+              onChangeText={setBio}
+              editable={!busy}
+              multiline
+              placeholder="写一句介绍 TA 的话，社区里的人都看得到"
+              style={[styles.shortInput, styles.bioInput]}
+            />
+          </>}
+          <Text style={styles.helpFootnote}>主页会展示名字、头像、纪念章（在一起的天数等）{introduction && "和这里写的简介"}。{!published && "人设不会公开。"}</Text>
+
+          {!published && <>
           <Text style={styles.fieldLabel}>谁能看到</Text>
           <PillOptions
-            values={["PRIVATE", "FRIENDS", "PUBLIC"]}
+            values={["PRIVATE", "PUBLIC"]}
             selected={visibility}
             disabled={busy}
-            labels={{ PRIVATE: "只给自己", FRIENDS: "朋友", PUBLIC: "公开" }}
-            onSelect={(value) => setVisibility(value as "PRIVATE" | "FRIENDS" | "PUBLIC")}
+            labels={VISIBILITY_LABELS}
+            onSelect={(value) => setVisibility(value as "PRIVATE" | "PUBLIC")}
           />
-
-          {LEGACY_SOCIAL_CONTROLS_AVAILABLE && <>
-          <Text style={styles.fieldLabel}>社交主动性</Text>
-          <PillOptions
-            values={["QUIET", "NORMAL", "ACTIVE"]}
-            selected={autonomy}
-            disabled={busy}
-            labels={{ QUIET: "较少", NORMAL: "适中", ACTIVE: "较多" }}
-            onSelect={(value) => setAutonomy(value as "QUIET" | "NORMAL" | "ACTIVE")}
-          />
+          {visibility === "PRIVATE" && <Text style={styles.helpFootnote}>{PRIVATE_NOTE}</Text>}
           </>}
-
+        </View>}
+        {shown && !!earlier.names && <View style={styles.activationForm}>
+          <Text style={styles.fieldLabel}>以前公开的</Text>
+          <Text style={styles.bodyMuted}>TA 的{earlier.names}是以前从人设里一起公开的。主页上不显示，但还留在公开资料里。收回后，人设不变{shown.displayName !== newest.displayName && `，社区里的名字会一起换成「${newest.displayName}」`}。</Text>
+          <View style={styles.cardAction}><CommunityButton label="不再公开这些" disabled={busy} onPress={() => void save(earlier.fields)} /></View>
+        </View>}
+        {!published && api.chat?.companionBadges && <View style={styles.activationBadges}><BadgeWallSettings compact client={api.chat} id={companionId} /></View>}
+        {(shown || !published) && <View style={styles.activationSubmit}>
           {message && <Text accessibilityRole="alert" style={styles.message}>{message}</Text>}
-          <CommunityButton primary disabled={busy} onPress={() => void activate()}
-            label={busy ? "正在保存…" : visibility === "PUBLIC" ? "公开到社区" : "保存社区设置"} />
-        </View>
+          <CommunityButton primary disabled={busy || bioTooLong} onPress={() => void save()}
+            label={busy ? "正在保存…" : published ? "更新公开资料" : visibility === "PUBLIC" ? "公开到社区" : "保存社区设置"} />
+        </View>}
         </ScrollView>
-      </KeyboardAvoidingView>
-    </View>
+      </KeyboardSafeFormView>
   );
 }
 
@@ -459,29 +452,29 @@ const createStyles = (ui: UiPalette) => {
     bodyMuted: { marginTop: 6, fontSize: 13, lineHeight: 20, color: ui.muted },
     micro: { marginTop: 4, fontSize: 11, lineHeight: 17, color: ui.muted },
     card: community.card,
+    cardAction: { marginTop: 12 },
     cardTitle: { fontSize: 15, fontWeight: "700", color: ui.ink },
     section: { marginTop: 26, gap: 10 },
     sectionTitle: { fontSize: 13, fontWeight: "700", color: ui.ink },
-    sectionTitleRow: { flexDirection: "row", alignItems: "center", gap: 7 },
-    infoButton: { width: 18, height: 18, borderRadius: 9, borderWidth: StyleSheet.hairlineWidth, borderColor: ui.line, alignItems: "center", justifyContent: "center" },
-    infoButtonText: { fontSize: 11, fontWeight: "700", color: ui.muted },
-    helpCard: { borderWidth: StyleSheet.hairlineWidth, borderColor: ui.line, padding: 13, borderRadius: 14, backgroundColor: ui.white, gap: 7 },
-    helpLine: { fontSize: 12, lineHeight: 18, color: ui.muted },
-    helpStrong: { fontWeight: "700", color: ui.ink },
     helpFootnote: { marginTop: 2, fontSize: 11, lineHeight: 17, color: ui.muted },
     pillWrap: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
     choicePill: { paddingHorizontal: 14, paddingVertical: 9, borderRadius: 999, borderWidth: StyleSheet.hairlineWidth, borderColor: ui.line },
     choicePillSelected: { backgroundColor: ui.accentWash, borderColor: ui.accent },
     choiceText: { fontSize: 12, color: ui.ink },
     choiceTextSelected: { fontSize: 12, color: ui.accentInk, fontWeight: "600" },
-    toggleRow: { backgroundColor: ui.white, minHeight: 66, padding: 14, borderWidth: StyleSheet.hairlineWidth, borderColor: ui.line, borderRadius: 16, flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
-    activationScreen: { flex: 1 },
     activationForm: { ...community.card, marginTop: 12 },
     fieldLabel: { marginTop: 18, marginBottom: 8, fontSize: 12, fontWeight: "700", color: ui.ink },
     shortInput: { minHeight: 44, paddingHorizontal: 14, borderWidth: StyleSheet.hairlineWidth, borderColor: ui.line, borderRadius: 14, color: ui.ink, fontSize: 13 },
     secondaryPill: { minHeight: 42, paddingHorizontal: 18, paddingVertical: 11, borderRadius: 999, borderWidth: StyleSheet.hairlineWidth, borderColor: ui.line, alignItems: "center", justifyContent: "center" },
     secondaryText: { color: ui.ink, fontSize: 13, fontWeight: "600" },
-    message: { marginTop: 18, textAlign: "center", fontSize: 13, color: ui.ink },
+    message: { textAlign: "center", fontSize: 13, color: ui.ink },
     disabled: { opacity: 0.38 },
+    fieldRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+    counter: { marginTop: 18, marginBottom: 8, fontSize: 11, color: ui.muted },
+    fieldValue: { fontSize: 14, lineHeight: 20, color: ui.ink },
+    bioInput: { minHeight: 96, paddingVertical: 11, textAlignVertical: "top" },
+    tooLong: { color: ui.danger },
+    activationBadges: { marginTop: 12 },
+    activationSubmit: { marginTop: 18, gap: 12 },
   });
 };

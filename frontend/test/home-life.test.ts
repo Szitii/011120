@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import type { HomeWeek } from "../../contracts/chat.ts";
+import type { HomeChanges, HomeWeek } from "../../contracts/chat.ts";
 import { createChatClient } from "../src/chat/client.ts";
-import { relationshipChanges, homeChangeLabel, hasWeekActivity, recapIsVisible } from "../src/home/recap.ts";
+import { addDiaryRead, readDiaryMarks, relationshipChanges, homeChangeLabel, hasWeekActivity, recapIsVisible, withoutReadDiary } from "../src/home/recap.ts";
 import { initialNavigationState, popRoute, pushRoute, selectTab } from "../src/state/navigation.ts";
 
 const week: HomeWeek = {
@@ -101,4 +101,27 @@ test("审核提醒不占用日记入口或增加小家待阅数", () => {
     { kind: "DRAFTS", count: 14 }, diary, { kind: "MESSAGES", count: 2, chatId: "" },
     { kind: "MEMORIES", count: 0 }, { kind: "POSTS", postId: "p", count: 3 },
   ]), [diary]);
+});
+
+test("在日记本里读过的日记，小家和近况都不再当成新的；还有没读的，只报没读的那几篇", () => {
+  const changes = (count: number, entryId = "new"): HomeChanges => ({ since: "2026-12-24T08:00:00.123456+00:00", weeklyDue: false,
+    items: [{ kind: "MESSAGES", count: 7, chatId: "c" }, { kind: "DIARY", count, entryId }] });
+  const marks = addDiaryRead([{ id: "old", writtenAt: "2026-12-23T21:00:00+00:00" }], { id: "new", writtenAt: "2026-12-24T09:00:00+00:00" });
+  const left = (count: number, entryId?: string) => withoutReadDiary(changes(count, entryId), marks).items.map(item => [item.kind, "count" in item && item.count]);
+  assert.deepEqual(left(1), [["MESSAGES", 7]]);
+  assert.deepEqual(left(2), [["MESSAGES", 7], ["DIARY", 1]]);
+  // 读过的那篇后来删掉了：新写的一篇还是新的。
+  assert.deepEqual(left(1, "newer"), [["MESSAGES", 7], ["DIARY", 1]]);
+  assert.deepEqual(withoutReadDiary(changes(3), []).items, changes(3).items);
+});
+
+test("读过的日记只记最近的，存坏了就当没有", () => {
+  let marks = readDiaryMarks(null);
+  for (let day = 1; day <= 31; day++) marks = addDiaryRead(marks, { id: `d${day}`, writtenAt: `2026-10-${String(day).padStart(2, "0")}T09:00:00Z` });
+  assert.equal(marks.length, 30);
+  assert.equal(marks[0].id, "d31");
+  assert.ok(!marks.some(mark => mark.id === "d1"));
+  assert.equal(addDiaryRead(marks, marks[5]).length, 30);
+  assert.deepEqual(readDiaryMarks(JSON.stringify(marks)), marks);
+  for (const raw of ["{", "null", "[1]", '[{"id":1}]']) assert.deepEqual(readDiaryMarks(raw), []);
 });

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Keyboard, SafeAreaView, StyleSheet, Text } from "react-native";
+import { Keyboard, StyleSheet, Text } from "react-native";
+import { SafeAreaView } from "../components/SafeArea";
 import { Modal } from "../components/AppModal";
 import type { CityCandidate, OwnerCity } from "../../../contracts/chat";
 import { ApiProblemError, safeClientMessage } from "../adapters/real-api";

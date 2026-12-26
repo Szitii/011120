@@ -9,10 +9,11 @@ import { CAPTURE_WINDOW_MS } from "./src/album/screenshot";
 import { ScreenCaptureSaveToast } from "./src/album/ScreenCaptureSaveToast";
 import { shouldListenForScreenshots } from "./src/album/album-layout";
 import { poll } from "./src/state/polling";
-import { type LoadState, createStyles, WorldScreen, EncounterScreen, LifeScreen, MyScreen, Loading, Centered, ErrorState, identityLabel } from "./src/ShellScreens";
+import { EdgeSwipeBack } from "./src/state/EdgeSwipeBack";
+import { type LoadState, createStyles, WorldScreen, LifeScreen, MyScreen, Loading, Centered, ErrorState, identityLabel } from "./src/ShellScreens";
 import { BirthDateSheet } from "./src/auth/BirthDateSheet";
 import { useBirthDate } from "./src/auth/useBirthDate";
-import { DmInbox, DmThread } from "./src/dms/DmScreens";
+import { DmThread } from "./src/dms/DmScreens";
 import { createSocialPreview } from "./src/adapters/social-preview";
 import { dmEnabled, privateUnreadCount } from "./src/dms/permission";
 import { mergeBadgeState, resolveMessagesTabBadge, unreadFor } from "./src/state/badges";
@@ -21,6 +22,8 @@ import { deferPushNavigation, localReminderDestination, openPushDestination, pus
 import { useReminderDelivery, useReminderNotices } from "./src/push/useReminderNotices";
 import { remindersChanged } from "./src/chat/reminders";
 import { ReminderQuestion } from "./src/push/ReminderQuestion";
+import { PushQuestion } from "./src/push/PushQuestion";
+import { createFreshness, OWN_DETAILS_MS } from "./src/state/freshness";
 import { usePreferences } from "./src/push/usePreferences";
 import { File as ExpoFile } from "expo-file-system";
 import { readMediaBytes } from "./src/community/imagePrep";
@@ -44,8 +47,11 @@ import {
 } from "./src/chat/readReceiptCompensation";
 import { hasConnectionIssue, subscribeToConnectionStatus } from "./src/state/connection-status";
 import { createChatDraftStore } from "./src/chat/draftStore";
-import type { Badges, PlatformFeatures } from "../contracts/chat";
+import type { Badges } from "../contracts/chat";
 import { useAppIsActive } from "./src/state/useAppIsActive";
+import { KeptPage } from "./src/state/KeptPage";
+import { useFeatures } from "./src/state/useFeatures";
+import { useTimeZoneReport } from "./src/state/useTimeZoneReport";
 import { UsageReminder } from "./src/state/UsageReminder";
 import { ConnectionBanner } from "./src/state/ConnectionBanner";
 import { ConnectionForm } from "./src/onboarding/ConnectionForm";
@@ -61,21 +67,23 @@ import {
   Animated,
   Easing,
   Keyboard,
-  KeyboardAvoidingView,
   Platform,
-  SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
   View,
 } from "react-native";
+import { KeyboardSafeFormView } from "./src/components/KeyboardSafeFormView";
+import { SafeAreaView } from "./src/components/SafeArea";
 import { Pressable } from "./src/components/TouchTarget";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { StatusBar } from "expo-status-bar";
 import { createClientBootstrap, type ClientBootstrap } from "./src/adapters";
-import { ageGateFor, ApiProblemError, RealApiAdapter, safeClientMessage } from "./src/adapters/real-api";
+import { ageGateFor, ApiProblemError, isSuspended, RealApiAdapter, safeClientMessage } from "./src/adapters/real-api";
 import { AccountGate } from "./src/auth/AccountGate";
-import type { AccountBinding, SelfServiceResult } from "./src/auth/account-session";
+import type { AccountBinding } from "./src/auth/account-session";
+import { lastIdentity, type LastIdentity } from "./src/auth/last-identity";
+import { SuspendedScreen } from "./src/auth/SuspendedScreen";
 import type { LocalDataChoice } from "./src/auth/account-data";
 import type { CommunityProfile } from "../contracts/community";
 import { clearPostMedia, CommunityButton, SecondaryHeading } from "./src/community/components";
@@ -97,19 +105,18 @@ import { AgentDraftsScreen } from "./src/community/AgentDraftsScreen";
 import { AgentSettingsScreen } from "./src/community/AgentSettingsScreen";
 import { CommunityFollowList, type FollowDirection } from "./src/community/CommunityFollowList";
 import { isAgentViewer } from "./src/community/client";
+import { forgetOwnActors } from "./src/community/own-actors";
 import { COMMUNITY_SUSPENDED, communitySuspended } from "./src/community/social-display";
 import { HumanProfileEditor } from "./src/community/HumanProfileEditor";
 import Ionicons from "@expo/vector-icons/Ionicons";
+import type { LifeEventInboxItem } from "./src/contracts";
 import type {
   ActiveIdentityContext,
   CompanionProfile,
-  EncounterDetail,
   LifeContinuityCollection,
-  LifeContinuityItem,
   OwnerCompanionCollection,
   OwnerCompanionSummary,
   WorldCollection,
-  WorldItem,
 } from "./src/contracts";
 import { ViewerSensitiveCache } from "./src/state/cache";
 import {
@@ -120,6 +127,7 @@ import {
   initialNavigationState,
   popRoute,
   openHistoryResult,
+  pushFromSettings,
   pushRoute,
   leaveBrokenPage,
   meetNewCompanion,
@@ -150,11 +158,12 @@ import { ModalDepthProvider, SpatialDepthStage } from "./src/state/modalDepth";
 import { PrivateHomeScreen } from "./src/home/PrivateHomeScreen";
 import { MessagesHeaderActions, MessagesScreen } from "./src/messages/MessagesScreen";
 import { UnifiedNotices } from "./src/messages/UnifiedNotices";
-import type { ChatPreferenceMap } from "./src/messages/chat-preferences";
+import { saveChatPreference, type ChatPreferenceMap } from "./src/messages/chat-preferences";
+import { mutedChats, type ChatLocalPreference } from "./src/messages/chat-preference-model";
+import { hideBlockedDms, hideDmWith } from "./src/messages/hide-dm";
 import { NewMessageBanner } from "./src/messages/NewMessageBanner";
-import { chatUnreadTotal, isCurrentConversation } from "./src/messages/conversation-summary";
+import { chatUnreadTotal, hasReadReply, isCurrentConversation } from "./src/messages/conversation-summary";
 import { withLocalMessages, withLocalDms } from "./src/chat/localMessages";
-import { retainedDmFlag } from "./src/messages/mixed-inbox";
 import { ConversationPreview } from "./src/messages/ConversationPreview";
 import { useConversationInbox } from "./src/messages/useConversationInbox";
 import { AlbumScreen } from "./src/album/AlbumScreen";
@@ -162,12 +171,22 @@ import { DiaryScreen } from "./src/diary/DiaryScreen";
 import { ChatScreen } from "./src/chat/ChatScreen";
 import { ChatHistorySearch } from "./src/chat/ChatHistorySearch";
 import { LegalScreen } from "./src/settings/LegalScreen";
+import { LicencesScreen } from "./src/settings/LicencesScreen";
 import { useCommunityPrivacy } from "./src/community/privacy-preferences";
 import { SettingsScreen } from "./src/settings/SettingsScreen";
+import { serverAtLeast } from "./src/settings/version";
 import { AppBoundary, LeaveBrokenPage, PageBoundary } from "./src/errors/ErrorBoundary";
 import { setErrorScreen } from "./src/errors/reporter";
 import { useErrorReports } from "./src/errors/sender";
 import { UpdatePage } from "./src/state/UpdatePage";
+
+/** How long a start waits for the server before it shows what this phone kept. */
+const LAST_IDENTITY_WAIT_MS = 3_000;
+
+const rosterState = (value: OwnerCompanionCollection, unconfirmed?: true): LoadState<OwnerCompanionCollection> =>
+  value.items.length ? { kind: "success", value, unconfirmed } : { kind: "empty" };
+/** The server's answer is still to come, and asking again may bring it. */
+const isWaiting = (state: LoadState<unknown>) => state.kind === "error" ? state.retry : state.kind === "success" && !!state.unconfirmed;
 
 export default function App() {
   return (
@@ -185,9 +204,12 @@ function StartupShell() {
   const { skinHydrated, skin } = useSkin();
   return <View style={{ flex: 1, backgroundColor: skin.background[0] }}>
     <StatusBar style={skin.isDark ? "light" : "dark"} />
-    {skinHydrated && <AppShell />}
+    {skinHydrated && <EdgeSwipeBack><AppShell /></EdgeSwipeBack>}
   </View>;
 }
+
+/** How many of the last community pages stay drawn behind the one in front. */
+const KEPT_TARGETS = 3;
 
 function AppShell() {
   const bootstrap = useMemo(() => {
@@ -230,6 +252,7 @@ function SignedInWorld({ baseUrl, supabaseUrl, publishableKey, account, onSignOu
       onCovenantRequired: () => setCovenant("write"), onLegalRequired: () => legalRefused.current?.() }) }),
     [baseUrl, supabaseUrl, publishableKey, account],
   );
+  const kept = useMemo(() => lastIdentity(AsyncStorage, account.userId), [account.userId]);
   const legal = useLegalConsent(client.api, account.userId);
   legalRefused.current = legal.refused;
   if (legal.gate) return <LegalConsentScreen consent={legal} email={account.email} client={client.api.chat}
@@ -241,7 +264,7 @@ function SignedInWorld({ baseUrl, supabaseUrl, publishableKey, account, onSignOu
       onOpenCovenant={() => setCovenant("read")}
       isMockMode={false}
       drafts={drafts}
-      account={{ signal: account.tokens.signal, generation: account.generation, email: account.email, signOut: onSignOut, updatePassword: account.updatePassword, closeAccount: account.closeAccount, closedElsewhere: account.closedElsewhere, rememberOwner: account.rememberOwner,
+      account={{ signal: account.tokens.signal, generation: account.generation, email: account.email, signOut: onSignOut, updatePassword: account.updatePassword, closeAccount: account.closeAccount, closedElsewhere: account.closedElsewhere, rememberOwner: account.rememberOwner, lastIdentity: kept,
         pendingBirthDate: account.pendingBirthDate, clearPendingBirthDate: account.clearPendingBirthDate,
         accessToken: account.tokens.getToken }}
     />
@@ -282,10 +305,11 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, drafts }: {
     email?: string;
     signal: AbortSignal;
     signOut: (localData?: LocalDataChoice) => void;
-    updatePassword?: (password: string) => Promise<SelfServiceResult>;
+    updatePassword?: AccountBinding["updatePassword"];
     closeAccount?: AccountBinding["closeAccount"];
     closedElsewhere?: AccountBinding["closedElsewhere"];
     rememberOwner?: AccountBinding["rememberOwner"];
+    lastIdentity?: ReturnType<typeof lastIdentity>;
     pendingBirthDate?: AccountBinding["pendingBirthDate"];
     clearPendingBirthDate?: AccountBinding["clearPendingBirthDate"];
     accessToken?: () => Promise<string>;
@@ -300,13 +324,11 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, drafts }: {
   const [identity, setIdentity] = useState<LoadState<ActiveIdentityContext>>({ kind: "loading" });
   const [identityRevision, setIdentityRevision] = useState(0);
   const [world, setWorld] = useState<LoadState<WorldCollection>>({ kind: "idle" });
-  const [encounterResult, setEncounterResult] = useState<{ key: string; state: LoadState<EncounterDetail> }>();
   const [profileResult, setProfileResult] = useState<{ key: string; state: LoadState<CompanionProfile> }>();
   const [life, setLife] = useState<{ key: string; state: LoadState<LifeContinuityCollection> }>();
   const lifeRequest = useRef(0);
   const [ownerCompanions, setOwnerCompanions] = useState<LoadState<OwnerCompanionCollection>>({ kind: "idle" });
   const reducedMotion = useReducedMotion();
-  const [momentMode, setMomentMode] = useState(false);
   const [identitySwitchPending, setIdentitySwitchPending] = useState(false);
   const identitySwitchBusy = useRef(false);
   const [identitySwitchError, setIdentitySwitchError] = useState<string>();
@@ -326,6 +348,8 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, drafts }: {
   const [companionDisplayName, setCompanionDisplayName] = useState("我的家机");
   const [communityRevision, setCommunityRevision] = useState(0);
   const invalidateCommunity = useCallback(() => setCommunityRevision(value => value + 1), []);
+  const [followRevision, setFollowRevision] = useState(0);
+  const followsChanged = useCallback(() => setFollowRevision(value => value + 1), []);
   const [companionDeleteRevision, setCompanionDeleteRevision] = useState(0);
   const localAgentBack = useRef<(() => void) | null>(null);
   const bringConnectionBack = useRef<(() => void) | null>(null);
@@ -340,6 +364,8 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, drafts }: {
   const [createdHome, setCreatedHome] = useState<OwnerCompanionSummary>();
   const [selectedHomeCompanionId, setSelectedHomeCompanionId] = useState<string>();
   const ownerCompanionsRequest = useRef(0);
+  const ownIdentity = useRef<ActiveIdentityContext>(undefined);
+  const stopWatching = useRef<() => void>(undefined);
   const worldScrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
 
   const route = nav.stack[nav.stack.length - 1] ?? {
@@ -350,6 +376,8 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, drafts }: {
   setErrorScreen(route.type === "root" ? route.tab : route.type);
   const leaveBroken = useCallback(() => setNav(leaveBrokenPage), []);
   const identityValue = identity.kind === "success" ? identity.value : undefined;
+  /** Opened with what the phone kept: the server has not said yet who this is. */
+  const unconfirmed = identity.kind === "success" && !!identity.unconfirmed;
   const identityId = identityValue?.activeSubject.id ?? "anonymous";
   const subject = identityValue?.activeSubject;
   const viewer = useMemo(() => subject && { kind: subject.kind, id: subject.id }, [subject?.kind, subject?.id]);
@@ -371,6 +399,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, drafts }: {
   const avatarCompanion = route.type === "avatar-settings" && route.companionId
     ? availableCompanions.find(item => item.companionId === route.companionId)
       ?? (createdHome?.companionId === route.companionId ? createdHome : undefined) : undefined;
+  const controlledCompanion = route.type === "controls" ? availableCompanions.find(item => item.companionId === route.companionId) : undefined;
   const editingOwnerProfile = route.type === "edit-human-profile"
     || (route.type === "avatar-settings" && nav.stack.at(-2)?.type === "edit-human-profile");
   const ownerId = viewer?.kind === "OWNER" && !identitySwitchPending ? identityValue?.viewer.ownerId : undefined;
@@ -393,6 +422,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, drafts }: {
     setSelectedHomeCompanionId(companionId);
     if (homeSelectionKey) void AsyncStorage.setItem(homeSelectionKey, companionId).catch(() => undefined);
   }, [homeSelectionKey, ownerId, availableCompanions, createdHome?.companionId]);
+  const rosterUnconfirmed = unconfirmed || (ownerCompanions.kind === "success" && !!ownerCompanions.unconfirmed);
   const homeCompanion = ownerId ? (
     availableCompanions.find(item => item.companionId === selectedHomeCompanionId)
     ?? (createdHome?.companionId === selectedHomeCompanionId ? createdHome : undefined)
@@ -400,13 +430,14 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, drafts }: {
     ?? createdHome
   ) : undefined;
   useEffect(() => {
-    if (!homeSelectionLoaded || !ownerId || !homeSelectionKey
+    // Only the server's list says that the chosen companion is gone.
+    if (!homeSelectionLoaded || !ownerId || !homeSelectionKey || rosterUnconfirmed
       || (ownerCompanions.kind !== "success" && ownerCompanions.kind !== "empty")) return;
     const next = homeCompanion?.companionId;
     if (selectedHomeCompanionId === next) return;
     setSelectedHomeCompanionId(next);
     void (next ? AsyncStorage.setItem(homeSelectionKey, next) : AsyncStorage.removeItem(homeSelectionKey)).catch(() => undefined);
-  }, [homeSelectionLoaded, ownerId, homeSelectionKey, ownerCompanions.kind, homeCompanion?.companionId, selectedHomeCompanionId]);
+  }, [homeSelectionLoaded, ownerId, homeSelectionKey, rosterUnconfirmed, ownerCompanions.kind, homeCompanion?.companionId, selectedHomeCompanionId]);
   const worldVisible = route.type === "root" && route.tab === "world";
   const communitySearchVisible = route.type === "community-search";
   const communitySearchInStack = nav.stack.some(item => item.type === "community-search");
@@ -416,18 +447,31 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, drafts }: {
   const skillHallRoute = nav.stack.filter(item => item.type === "skill-hall").at(-1);
   const creationPlazaRoute = nav.stack.filter(item => item.type === "creation-plaza").at(-1);
   const skillHallClient = ownerId && supportsSkillHall(client.api.chat) ? client.api.chat : undefined;
+  // Kept while pages opened from it lie on top: where the person was reading and the pictures chosen are still there.
+  // One that was never in front yet (a new Companion's, below the pages that set it up) is not opened by that.
+  const chatRoute = nav.stack.filter(item => item.type === "chat").at(-1);
+  const chatKey = chatRoute && JSON.stringify([viewer?.kind, viewer?.id, chatRoute.chatId, chatRoute.companionId]);
+  const shownChat = useRef<string>(undefined);
+  if (route === chatRoute || !chatRoute) shownChat.current = chatKey;
   const homeScope = ownerId && homeCompanion ? { ownerId, companionId: homeCompanion.companionId } : undefined;
+  /** Nobody lives here yet: the empty pages lead to bringing somebody. */
+  const noCompanion = Boolean(ownerId) && !isMockMode && ownerCompanions.kind === "empty" && !homeScope;
   const homeAppearance = useHomeAppearance(homeScope);
   const diaryClient = viewer?.kind === "OWNER" && !identitySwitchPending ? client.api.diary : undefined;
   const profileTarget = route.type === "community-target" && route.target.type === "profile" ? route.target : undefined;
-  const managedCompanion = ownerId && profileTarget?.companionId
-    ? availableCompanions.find(item => item.companionId === profileTarget.companionId)
-      ?? (createdHome?.companionId === profileTarget.companionId ? createdHome : undefined)
+  const managedBy = (target: CommunityTarget) => ownerId && target.type === "profile" && target.companionId
+    ? availableCompanions.find(item => item.companionId === target.companionId)
+      ?? (createdHome?.companionId === target.companionId ? createdHome : undefined)
     : undefined;
+  const managedCompanion = profileTarget && managedBy(profileTarget);
+  // The pages behind the one in front stay drawn, so that going back finds the place and the words that were left there.
+  const communityTargets = nav.stack.flatMap((item, depth) => item.type === "community-target" ? [{ item, depth }] : []).slice(-KEPT_TARGETS);
+  const followsRoute = nav.stack.filter(item => item.type === "community-follows").at(-1);
+  const noticesOpen = nav.stack.some(item => item.type === "notices");
+  const settingsRoute = nav.stack.filter(item => item.type === "settings").at(-1);
   const profileId = profileTarget?.companionId && !managedCompanion ? profileTarget.companionId
     : route.type === "root" && route.tab === "my" && viewer?.kind === "COMPANION" ? viewer.id
     : undefined;
-  const encounterId = route.type === "encounter" ? route.encounterId : undefined;
   const viewerKey = `${viewer?.kind}:${identityId}`;
   const [communityAuthor, setCommunityAuthor] = useState<{ viewerKey: string; profile?: CommunityProfile }>();
   const syncCommunityAuthor = useCallback((profile?: CommunityProfile) => {
@@ -437,7 +481,8 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, drafts }: {
   const sequence = useRef(0);
   const enqueue = useCallback((message: string) => {
     const item = { scope: viewerKey, message, id: ++sequence.current };
-    setNotices(current => [...current.filter(n => n.scope === viewerKey), item]);
+    setNotices(current => current.some(n => n.scope === viewerKey && n.message === message) ? current
+      : [...current.filter(n => n.scope === viewerKey), item]);
   }, [viewerKey]);
   const nextNotice = useCallback(() => setNotices(list => list.slice(1)), []);
   useLayoutEffect(() => setNotices(list => list.filter(n => n.scope === viewerKey)), [viewerKey]);
@@ -525,6 +570,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, drafts }: {
     }
     return kept.store;
   }, [kept, authenticatedOwner, checkOutboxFile, account?.signal]);
+  useEffect(() => { if (!appActive) void chatDrafts.saveDrafts(); }, [appActive, chatDrafts]);
   const posts = useMemo(() => createPostStore(
     JSON.stringify([authenticatedOwner, viewerKey, account?.generation]), viewerKey,
   ), [authenticatedOwner, viewerKey, account?.generation, client.api]);
@@ -553,56 +599,37 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, drafts }: {
   const [profileRevision, reloadOwnerProfile] = useState(0);
   const ownerProfileRequest = useRef(0);
   const [ownerProfileFailure, setOwnerProfileFailure] = useState<string>();
+  const [ownerProfileRead] = useState(() => createFreshness(OWN_DETAILS_MS));
   useEffect(() => {
     const community = client.api.community;
-    if (!appActive || !authenticatedOwner || !community) return;
+    if (!appActive || unconfirmed || !authenticatedOwner || !community || ownerProfileRead.holds(community, authenticatedOwner, profileRevision)) return;
     const request = ++ownerProfileRequest.current;
     setOwnerProfileFailure(undefined);
     void community.profile({ kind: "OWNER", id: authenticatedOwner }).then(profile => {
-      if (request === ownerProfileRequest.current) setOwnerProfile({
-        id: authenticatedOwner, name: profile.displayName.trim(), avatar: profile.avatar,
-      });
+      if (request !== ownerProfileRequest.current) return;
+      ownerProfileRead.mark(community, authenticatedOwner, profileRevision);
+      setOwnerProfile({ id: authenticatedOwner, name: profile.displayName.trim(), avatar: profile.avatar });
     }).catch(() => {
       if (request === ownerProfileRequest.current) setOwnerProfileFailure(authenticatedOwner);
     });
     return () => { ownerProfileRequest.current++; };
-  }, [appActive, authenticatedOwner, client.api, profileRevision]);
-  const [featureResult, setFeatureResult] = useState<{
-    ownerId: string; api: typeof client.api; revision: number;
-    userDms?: boolean; value?: PlatformFeatures; error?: ReturnType<typeof safeClientMessage>;
-  }>();
-  const [featureRevision, setFeatureRevision] = useState(0);
-  const refreshFeatures = useCallback(() => setFeatureRevision(value => value + 1), []);
-  useEffect(() => {
-    if (!appActive || !authenticatedOwner || !client.api.chat?.features) return;
-    let current = true;
-    const scope = { ownerId: authenticatedOwner, api: client.api, revision: featureRevision };
-    void client.api.chat.features().then(value => {
-      if (current) setFeatureResult({ ...scope, value, userDms: value.userDms });
-    }).catch(error => {
-      if (current) setFeatureResult(previous => ({ ...scope, error: safeClientMessage(error),
-        userDms: retainedDmFlag(previous?.userDms, undefined, previous?.api === scope.api &&
-          previous.ownerId === scope.ownerId, error instanceof ApiProblemError ? error.status : undefined) }));
-    });
-    return () => { current = false; };
-  }, [appActive, authenticatedOwner, client.api, featureRevision]);
-  const currentFeatureResult = featureResult && featureResult.ownerId === authenticatedOwner
-    && featureResult.api === client.api && featureResult.revision === featureRevision ? featureResult : undefined;
-  const features = appActive ? currentFeatureResult?.value : undefined;
-  const featureError = currentFeatureResult?.error;
-  const featureLoadNotice = !client.api.chat?.features || features ? undefined
-    : featureError ? `无法确认功能状态。${featureError.title}` : "正在确认功能状态…";
+  }, [appActive, unconfirmed, authenticatedOwner, client.api, profileRevision]);
+  const { value: features, error: featureError, pending: featuresPending, refresh: refreshFeatures } = useFeatures(client.api, authenticatedOwner, appActive);
+  const knowsNewRequests = serverAtLeast(features?.version, "0.11.0");
+  useTimeZoneReport(account ? client.api.chat?.saveOwnerTimeZone : undefined, appActive && !!authenticatedOwner && !unconfirmed && knowsNewRequests);
+  const featureLoadNotice = featureError ? `无法确认功能状态。${featureError.title}` : featuresPending ? "正在确认功能状态…" : undefined;
   const retryFeatures = featureError?.retry ? refreshFeatures : undefined;
   const preview = useMemo(() => isMockMode ? createSocialPreview() : undefined, [isMockMode]);
   const dmClient = client.api.dms ?? preview?.dms;
   const dms = useMemo(() => dmClient && authenticatedOwner
     ? withLocalDms(dmClient, authenticatedOwner, AsyncStorage, account?.signal) : undefined, [dmClient, authenticatedOwner, account?.signal]);
   const targetCommunity = client.api.community ?? (profileTarget?.companionId ? undefined : preview?.community);
-  const dmFlag = featureResult?.api === client.api && featureResult.ownerId === authenticatedOwner
-    ? featureResult.userDms : undefined;
-  const dmsEnabled = Boolean(dms && dmEnabled(dmFlag, viewer?.kind, isMockMode) && !identitySwitchPending);
+  const dmsEnabled = Boolean(dms && dmEnabled(features?.userDms, viewer?.kind, isMockMode) && !identitySwitchPending);
   const notifications = usePreferences(authenticatedOwner);
-  const pushStatus = usePushRegistration(account ? client.api.chat : undefined, features?.push, appActive, notifications.value);
+  const [chatPreferences, receiveChatPreferences] = useState<ChatPreferenceMap>();
+  const isChatMuted = useCallback((id: string) => chatPreferences?.[id]?.muted === true, [chatPreferences]);
+  const pushStatus = usePushRegistration(account ? client.api.chat : undefined, features?.push, appActive, notifications.value,
+    mutedChats(chatPreferences, features?.version));
   usePushUnbindCompensation(appActive, async () => {
     if (!account?.accessToken) return undefined;
     return account.accessToken().catch(() => undefined);
@@ -621,16 +648,17 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, drafts }: {
         const fallback = setTimeout(() => resolveLanding(true), 1200);
         return () => clearTimeout(fallback);
       }
-      if (availableCompanions.length) setNav(current => current === initialNav ? selectTab(current, "home") : current);
+      // Without a Companion too: the home is the page that says how to bring one.
+      if (ownerCompanions.kind !== "error") setNav(current => current === initialNav ? selectTab(current, "home") : current);
     }
     resolveLanding(true);
-  }, [landingResolved, identityValue, nav, initialNav, pendingPush, ownerId, ownerCompanions.kind, availableCompanions.length]);
+  }, [landingResolved, identityValue, nav, initialNav, pendingPush, ownerId, ownerCompanions.kind]);
   const requestedPushOwner = useRef(false);
   usePushResponses(Boolean(account && authenticatedOwner), data => {
     requestedPushOwner.current = false;
     setPendingPush(data);
   });
-  const birth = useBirthDate(account ? client.api.chat : undefined, appActive && !!authenticatedOwner,
+  const birth = useBirthDate(account ? client.api.chat : undefined, appActive && !!authenticatedOwner && !unconfirmed,
     account?.pendingBirthDate, account?.clearPendingBirthDate);
   const openBirthday = ownerId && account && client.api.chat?.ownerBirthDate && client.api.chat?.saveOwnerBirthDate
     ? () => showSheet("birthday") : undefined;
@@ -669,9 +697,6 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, drafts }: {
   useEffect(() => {
     if (route.type !== "root" || route.tab !== "messages") closeMessagesHeader();
   }, [closeMessagesHeader, route]);
-  const chatPreferences = useRef<ChatPreferenceMap>({});
-  const receiveChatPreferences = useCallback((prefs: ChatPreferenceMap) => { chatPreferences.current = prefs; }, []);
-  const isChatMuted = useCallback((id: string) => chatPreferences.current[id]?.muted === true, []);
   const currentConversation = route.type === "chat" ? route : undefined;
   const localChat = useMemo(() => {
     if (!ownerId || !client.api.chat) return;
@@ -733,7 +758,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, drafts }: {
     void chatDrafts.restoreOutbox(localChat, readMediaBytes, error => safeClientMessage(error).title);
   }, [appActive, chatDrafts, localChat, authenticatedOwner]);
   const banner = inbox.incoming && (!inbox.incoming.direct || notifications.value?.messages) && !isCurrentConversation(inbox.incoming, currentConversation) ? inbox.incoming : undefined;
-  const chatCount = useMemo(() => inbox.items ? chatUnreadTotal(inbox.items) : undefined, [inbox.items]);
+  const chatCount = useMemo(() => inbox.items ? chatUnreadTotal(inbox.items, isChatMuted) : undefined, [inbox.items, isChatMuted]);
   const [badgeRevision, setBadgeRevision] = useState(0);
   const [badgeState, setBadgeState] = useState<{ key: string; data: Badges }>();
   const badgeRequests = useMemo(() => new CommunityRequestScope(), []);
@@ -747,6 +772,14 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, drafts }: {
     setBadgeState(previous => previous?.key === identityScopeKey
       ? { ...previous, data: { ...previous.data, support: unread } } : previous);
   }, [badgeRequests, identityScopeKey, refreshBadges]);
+  // What a blocked person wrote leaves the list with them, and the community pages behind this one read again.
+  const hideBlocked = useCallback(async (personId?: string) => {
+    invalidateCommunity();
+    if (!ownerId || !dms || !dmsEnabled || !readReceipts || !(personId || knowsNewRequests)) return;
+    const deps = { client: dms, readReceipts, hide: (key: string, patch: ChatLocalPreference) => saveChatPreference(ownerId, key, patch) };
+    await (personId ? hideDmWith(personId, deps) : hideBlockedDms(deps));
+    refreshBadges();
+  }, [ownerId, dms, dmsEnabled, readReceipts, refreshBadges, invalidateCommunity, knowsNewRequests]);
   const refreshChatBadges = useCallback(() => {
     refreshBadges();
     void inbox.refresh();
@@ -814,6 +847,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, drafts }: {
   const communityUnread = Math.max(0, communityTotal - (pendingNotices?.community ?? 0));
   const chatsUnread = ownerId ? (chatCount ?? badgeData?.chats ?? 0) : 0;
   const ownerInboxUnread = ownerId ? Math.max(0, (badgeData?.ownerInbox ?? 0) - (pendingNotices?.ownerInbox ?? 0)) : 0;
+  const accountStanding = useMemo(() => client.api instanceof RealApiAdapter ? client.api.accountStanding.bind(client.api) : undefined, [client.api]);
   const supportClient = supportsSupport(client.api.chat) ? client.api.chat : undefined;
   const feedbackUnread = ownerId ? (badgeData?.support ?? 0) : 0;
   const privateUnread = privateUnreadCount(dmsEnabled, badgeData);
@@ -847,49 +881,44 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, drafts }: {
     };
   }, [appActive, authenticatedOwner, account?.signal, client.api.chat, dms, dmsEnabled, localChat, readReceipts, refreshBadges, refreshChatBadges]);
   const profileKey = profileId ? `${viewerKey}:${profileId}` : undefined;
-  const encounterKey = encounterId ? `${viewerKey}:${encounterId}` : undefined;
-  const detailScope = useRef({ profileKey, encounterKey, profileRequest: 0, encounterRequest: 0 });
+  const detailScope = useRef({ profileKey, profileRequest: 0 });
   if (detailScope.current.profileKey !== profileKey) {
     detailScope.current.profileKey = profileKey;
     detailScope.current.profileRequest++;
   }
-  if (detailScope.current.encounterKey !== encounterKey) {
-    detailScope.current.encounterKey = encounterKey;
-    detailScope.current.encounterRequest++;
-  }
   const profile: LoadState<CompanionProfile> = profileResult && profileResult.key === profileKey
     ? profileResult.state : { kind: "idle" };
-  const encounter: LoadState<EncounterDetail> = encounterResult && encounterResult.key === encounterKey
-    ? encounterResult.state : { kind: "idle" };
 
   useEffect(() => {
     let active = true;
-    let stopWatching: (() => void) | undefined;
-    void loadIdentityOwner(() => active, () => {
-      if (!(client.api instanceof RealApiAdapter)) return;
-      stopWatching = client.api.watchAgeRestriction((error, ageGate) => {
-        cache.purgeViewerSensitive();
-        ownerCompanionsRequest.current++;
-        setIdentity({ kind: "error", ...safeClientMessage(error), ageGate });
-      });
-    });
+    setIdentity({ kind: "loading" });
+    void loadIdentityOwner(() => active);
     return () => {
       active = false;
-      stopWatching?.();
+      stopWatching.current?.();
       ownerCompanionsRequest.current++;
       cache.purgeViewerSensitive();
     };
   }, [client, identityRevision]);
+  // What the pages read without a network has failed. With the server's answer they read again.
+  useEffect(() => unconfirmed ? invalidateCommunity : undefined, [unconfirmed, invalidateCommunity]);
+  // A start that got no answer goes on asking by itself: for who this is, then for the companions.
+  const identityWaiting = isWaiting(identity);
+  const rosterWaiting = identity.kind === "success" && isWaiting(ownerCompanions);
+  useEffect(() => {
+    if (!appActive || identitySwitchPending || (!identityWaiting && !rosterWaiting)) return;
+    let active = true;
+    const stop = poll(identityWaiting ? () => loadIdentityOwner(() => active) : async () => !!await loadOwnerCompanions(true), 5_000, false);
+    return () => { active = false; stop(); };
+  }, [client, appActive, identitySwitchPending, identityWaiting, rosterWaiting]);
 
   useEffect(() => {
     if (identity.kind !== "success") return;
     if (route.type === "root" && route.tab === "world" && !client.api.community) void loadWorld();
     if (profileId) void loadProfile(profileId);
-    if (route.type === "encounter") void loadEncounter(route.encounterId);
   }, [
     route.type,
     route.type === "root" ? route.tab : "",
-    route.type === "encounter" ? route.encounterId : "",
     profileId,
     viewerKey,
     client.api.community,
@@ -905,6 +934,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, drafts }: {
   function invalidateCompanionViews() {
     cache.purgeViewerSensitive();
     setProfileResult(undefined);
+    forgetOwnActors(client.api.community);
   }
 
   async function saveAvatar(companionId: string | null, avatar: string | null) {
@@ -963,18 +993,40 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, drafts }: {
     void companionProvenance.remove(companionId).catch(() => undefined);
   }
 
-  async function loadIdentityOwner(current: () => boolean, onReady: () => void) {
-    setIdentity({ kind: "loading" });
+  function watchAccountRefusal() {
+    if (!(client.api instanceof RealApiAdapter)) return;
+    stopWatching.current = client.api.watchAccountRefusal((error, ageGate) => {
+      cache.purgeViewerSensitive();
+      ownerCompanionsRequest.current++;
+      setIdentity({ kind: "error", ...safeClientMessage(error), ageGate, suspended: isSuspended(error) });
+    });
+  }
+
+  /** False when there was no answer to go by. */
+  async function loadIdentityOwner(current: () => boolean): Promise<boolean> {
+    const epoch = cache.epoch;
+    const isCurrent = () => current() && epoch === cache.epoch;
+    const kept = account?.lastIdentity?.read();
+    const openKept = (last?: LastIdentity) => {
+      if (!last || !isCurrent()) return;
+      ownIdentity.current = last.identity;
+      watchAccountRefusal();
+      setIdentity(previous => previous.kind === "success" ? previous : { kind: "success", value: last.identity, unconfirmed: true });
+      setOwnerCompanions(previous => previous.kind === "success" ? previous : rosterState(last.companions, true));
+    };
+    let asking = true;
+    const early = setTimeout(() => void kept?.then(last => { if (asking) openKept(last); }), hasConnectionIssue() ? 0 : LAST_IDENTITY_WAIT_MS);
     try {
       const value = await client.api.identityContext().catch(async error => {
         if (ageGateFor(error) !== "BIRTH_DATE_REQUIRED" || !account ||
           !await resumeRegistration(current, account.pendingBirthDate,
             client.api.chat?.saveOwnerBirthDate, account.clearPendingBirthDate)) throw error;
         return client.api.identityContext();
-      });
-      if (!current()) return;
+      }).finally(() => { asking = false; clearTimeout(early); });
+      if (!isCurrent()) return false;
       void account?.rememberOwner?.(value.viewer.ownerId).catch(() => undefined);
-      onReady();
+      ownIdentity.current = value;
+      watchAccountRefusal();
       setIdentity({ kind: "success", value });
       void loadOwnerCompanions();
       if (client.sample_companionCompanionId) {
@@ -987,16 +1039,24 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, drafts }: {
           // The Stage 1 shell can still operate without a resolved display name.
         }
       }
+      return true;
     } catch (error) {
       if (error instanceof ApiProblemError && error.code === "FORBIDDEN" && account?.closedElsewhere && client.api instanceof RealApiAdapter) {
         const standing = await client.api.accountStanding().catch(() => undefined);
-        if (!current()) return;
-        if (standing?.status === "CLOSED") return account.closedElsewhere();
+        if (!isCurrent()) return false;
+        if (standing?.status === "CLOSED") {
+          account.closedElsewhere();
+          return true;
+        }
       }
       const safe = safeClientMessage(error);
-      if (current()) setIdentity({ kind: "error", ...safe,
-        ageGate: ageGateFor(error),
-        suspended: error instanceof ApiProblemError && error.code === "ACCOUNT_SUSPENDED" });
+      const refused: LoadState<ActiveIdentityContext> = { kind: "error", ...safe, ageGate: ageGateFor(error), suspended: isSuspended(error) };
+      // Only an answer closes the app again. Without one, what the server last said stands.
+      const last = safe.retry ? await kept : undefined;
+      if (!isCurrent()) return false;
+      openKept(last);
+      setIdentity(previous => safe.retry && previous.kind === "success" ? previous : refused);
+      return !safe.retry;
     }
   }
 
@@ -1006,11 +1066,14 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, drafts }: {
     try {
       const value = await client.api.ownerCompanions();
       if (request !== ownerCompanionsRequest.current) return;
-      setOwnerCompanions(value.items.length ? { kind: "success", value } : { kind: "empty" });
+      setOwnerCompanions(rosterState(value));
+      if (ownIdentity.current) void account?.lastIdentity?.write({ identity: ownIdentity.current, companions: value }).catch(() => undefined);
       return value;
     } catch (error) {
       const safe = safeClientMessage(error);
-      if (!keepCurrentOnFailure && request === ownerCompanionsRequest.current) setOwnerCompanions({ kind: "error", ...safe });
+      if (!keepCurrentOnFailure && request === ownerCompanionsRequest.current) {
+        setOwnerCompanions(previous => previous.kind === "success" ? previous : { kind: "error", ...safe });
+      }
     }
   }
 
@@ -1060,29 +1123,6 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, drafts }: {
     }
   }
 
-  async function loadEncounter(id: string) {
-    const epoch = cache.epoch;
-    const resultKey = `${viewerKey}:${id}`;
-    if (detailScope.current.encounterKey !== resultKey) return;
-    const version = ++detailScope.current.encounterRequest;
-    const current = () => epoch === cache.epoch && detailScope.current.encounterKey === resultKey
-      && detailScope.current.encounterRequest === version;
-    const save = (state: LoadState<EncounterDetail>) => setEncounterResult({ key: resultKey, state });
-    save({ kind: "loading" });
-    try {
-      const key = `encounter:${id}`;
-      const value =
-        cache.get<EncounterDetail>(key) ?? (await client.api.encounterDetail(id));
-      if (!current()) return;
-      cache.set(key, value);
-      save({ kind: "success", value });
-    } catch (error) {
-      if (!current()) return;
-      const safe = safeClientMessage(error);
-      save({ kind: "error", ...safe });
-    }
-  }
-
   async function loadProfile(id: string) {
     const epoch = cache.epoch;
     const resultKey = `${viewerKey}:${id}`;
@@ -1115,13 +1155,10 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, drafts }: {
     | { kind: "OWNER" }
     | { kind: "COMPANION"; id: string; displayName: string }
   ) {
-    if (identitySwitchBusy.current) return;
+    if (identitySwitchBusy.current || !identityValue) return;
     identitySwitchBusy.current = true;
     hapticImpactMedium();
     setIdentitySwitchError(undefined);
-    const previousIdentity = identityValue;
-    const previousName = companionDisplayName;
-
     setSheets([]);
     setIdentityMistVisible(true);
     const native = Platform.OS !== "web";
@@ -1140,14 +1177,12 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, drafts }: {
       identityMistAnim.setValue(1);
     }
 
-    if (target.kind !== "OWNER" && (route.type === "chat" || route.type === "dm-thread" || route.type === "dm-inbox" || route.type === "chat-settings" || route.type === "chat-history" || route.type === "diary" || route.type === "album")) {
+    if (target.kind !== "OWNER" && (route.type === "chat" || route.type === "dm-thread" || route.type === "chat-settings" || route.type === "chat-history" || route.type === "diary" || route.type === "album")) {
       setNav((current) => selectTab(current, current.rootTab));
     }
     setIdentitySwitchPending(true);
-    if (!previousIdentity) setIdentity({ kind: "loading" });
     setWorld({ kind: "idle" });
     setLife(undefined);
-    setEncounterResult(undefined);
     setProfileResult(undefined);
     cache.purgeViewerSensitive();
     const epoch = cache.epoch;
@@ -1168,28 +1203,10 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, drafts }: {
       const toastMsg = target.kind === "COMPANION" ? "已切换至家机视角" : "已切换至用户视角";
       setNotices([{ scope: value.activeSubject.kind + ":" + value.activeSubject.id, message: toastMsg, id: ++sequence.current }]);
     } catch (error) {
+      // The identity in use was never given up. A refusal of the account itself has taken the page already.
       if (epoch !== cache.epoch) return;
-      const safe = safeClientMessage(error);
-      if (previousIdentity) {
-        try {
-          const restored =
-            previousIdentity.activeSubject.kind === "OWNER"
-              ? await client.api.identityContext()
-              : await client.api.identityContext({
-                  kind: previousIdentity.activeSubject.kind,
-                  id: previousIdentity.activeSubject.id,
-                });
-          if (epoch !== cache.epoch) return;
-          setCompanionDisplayName(previousName);
-          setIdentity({ kind: "success", value: restored });
-          setIdentitySwitchError(`切换身份失败。${safe.title}`);
-          showSheet("identity");
-        } catch {
-          if (epoch === cache.epoch) setIdentity({ kind: "error", ...safe });
-        }
-      } else {
-        setIdentity({ kind: "error", ...safe });
-      }
+      setIdentitySwitchError(`切换身份失败。${safeClientMessage(error).title}`);
+      showSheet("identity");
     } finally {
       identitySwitchBusy.current = false;
       setIdentitySwitchPending(false);
@@ -1216,16 +1233,6 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, drafts }: {
     });
   }
 
-  function openEncounter(item: WorldItem) {
-    if (item.source.type !== "ENCOUNTER" || item.viewerCapabilities.openDetail !== true) return;
-    setNav((current) => pushRoute(current, { type: "encounter", encounterId: item.source.id }));
-  }
-
-  function openLifeEncounter(item: LifeContinuityItem) {
-    if (item.kind !== "ENCOUNTER" || item.viewerCapabilities.openDetail !== true) return;
-    setNav((current) => pushRoute(current, { type: "encounter", encounterId: item.linkedObject.id }));
-  }
-
   function openProfile(companionId: string, chatId?: string) {
     if (!ownerId && client.api.community && activeCompanion?.companionId === companionId) {
       openCommunity({ type: "profile" });
@@ -1246,10 +1253,13 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, drafts }: {
       if (supportClient) setNav(current => pushRoute(current, { type: "feedback" }));
       return;
     }
-    setNav(current => pushRoute(current, item.socialReady ? { type: "controls", companionId } : {
-      type: "social-activation", companionId, identityId: item.identityId,
-      displayName: item.displayName, approvedFields: item.approvedFields,
-    }));
+    if (item.socialReady) setNav(current => pushRoute(current, { type: "controls", companionId }));
+    else openCompanionPage(item);
+  }
+
+  /** The page that gives a companion its public profile, or changes the one TA has. */
+  function openCompanionPage({ companionId, identityId, displayName }: OwnerCompanionSummary, published?: true) {
+    setNav(current => pushRoute(current, { type: "social-activation", companionId, identityId, displayName, published }));
   }
 
   function companionProfileActions(item: OwnerCompanionSummary): ManagedProfileActions {
@@ -1259,19 +1269,19 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, drafts }: {
     const onCommunitySettings = () => openCommunityProfile(item);
     const menu: ManagedProfileActions["menu"] = [];
     if (client.api.chat?.getPersona && client.api.chat.savePersona) {
-      menu.push({ label: "编辑人设／资料", onPress: () => open({ type: "chat-settings", companionId, focusPersona: true }) });
+      menu.push({ icon: "person-outline", label: "编辑人设／资料", onPress: () => open({ type: "chat-settings", companionId, focusPersona: true }) });
     }
     if (client.api.chat?.saveAvatar) {
-      menu.push({ label: "更换头像", onPress: () => open({ type: "avatar-settings", companionId }) });
+      menu.push({ icon: "image-outline", label: "更换头像", onPress: () => open({ type: "avatar-settings", companionId }) });
     }
     if (canUseChat) {
-      menu.push({ label: "聊天设置", onPress: () => open({ type: "chat-settings", companionId, chatId }) });
+      menu.push({ icon: "chatbubble-ellipses-outline", label: "聊天设置", onPress: () => open({ type: "chat-settings", companionId, chatId }) });
     }
-    menu.push({ label: "社区公开设置", onPress: onCommunitySettings });
+    menu.push({ icon: "globe-outline", label: "社区公开设置", onPress: onCommunitySettings });
     if (item.socialReady && client.api.community) {
-      menu.push({ label: "家机活动设置", onPress: () => open({ type: "agent-settings", companionId }) });
+      menu.push({ icon: "time-outline", label: "家机活动设置", onPress: () => open({ type: "agent-settings", companionId }) });
     }
-    menu.push({ label: "更新导入资料", onPress: () => open({ type: "bring-companion", companionId }) });
+    menu.push({ icon: "document-text-outline", label: "更新导入资料", onPress: () => open({ type: "bring-companion", companionId }) });
 
     return {
       onChat: canUseChat ? () => {
@@ -1294,7 +1304,6 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, drafts }: {
 
   function goBack() {
     const previous = nav.stack[nav.stack.length - 2];
-    setMomentMode(false);
     setNav((current) => popRoute(current));
     if (previous?.type === "root" && previous.tab === "world") {
       requestAnimationFrame(() => {
@@ -1304,10 +1313,14 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, drafts }: {
     }
   }
 
-  useEffect(() => {
-    if (homeFocused) {
+  const searchingMessages = route.type === "root" && route.tab === "messages" && messagesHeaderMode === "search";
+  // Before the pages do in the same step: what the page in front has open itself is asked first, also when it comes back.
+  useLayoutEffect(() => {
+    // On an iPhone Back is a drag from the left edge. In the room that is a drag of the room.
+    if ((homeFocused && Platform.OS !== "ios") || searchingMessages) {
       const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
-        setFocusedHomeKey(undefined);
+        if (homeFocused) setFocusedHomeKey(undefined);
+        else closeMessagesHeader();
         return true;
       });
       return () => subscription.remove();
@@ -1321,12 +1334,13 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, drafts }: {
       return true;
     });
     return () => subscription.remove();
-  }, [route, nav, identityId, reducedMotion, homeFocused]);
+  }, [route, nav, identityId, reducedMotion, homeFocused, searchingMessages]);
 
   useEffect(() => {
     if (!pendingPush || !appActive || !viewer || identitySwitchPending) return;
     const destination = localReminderDestination(pendingPush, authenticatedOwner) ?? (features && pushDestination(pendingPush, features));
     if (!destination) { if (features) setPendingPush(undefined); return; }
+    if (destination.route.type === "feedback" && route.type === "feedback") { setPendingPush(undefined); return; }
     if (deferPushNavigation(nav.stack, sheets.length > 0 || identityMistVisible)) return;
     if (destination.tab === "messages" && viewer.kind !== "OWNER") {
       if (!requestedPushOwner.current) {
@@ -1383,8 +1397,8 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, drafts }: {
     }
   }
 
+  const myVisible = route.type === "root" && route.tab === "my";
   const messagesVisible = route.type === "root" && route.tab === "messages";
-  const isMoment = route.type === "encounter" && momentMode && encounter.kind === "success";
   const currentKind = identityValue?.activeSubject.kind ?? "OWNER";
   const isSampleCompanion = currentKind !== "OWNER";
 
@@ -1403,11 +1417,8 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, drafts }: {
     return <SafeAreaView style={styles.safe}>
       <AmbientBackdrop />
       <StatusBar style={skin.isDark ? "light" : "dark"} />
-      <View style={styles.contentNotice}>
-        <Text style={styles.tinyMuted}>你的账号已被暂停使用，可在官方对话中查看通知或提交申诉。</Text>
-        {account && <CommunityButton label="退出登录" onPress={account.signOut} />}
-      </View>
-      <FeedbackScreen client={supportClient} />
+      <SuspendedScreen client={supportClient} standing={accountStanding} onSignOut={account?.signOut}
+        onRetry={() => setIdentityRevision(value => value + 1)} />
     </SafeAreaView>;
   }
 
@@ -1460,7 +1471,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, drafts }: {
           scope={{ ownerId, companionId: screenshotTarget.companionId }}
           name={screenshotTarget.displayName} onDismiss={dismissCapture} />}
 
-      {!(worldVisible && viewer && client.api.community) && shellHeader(route, isMoment, Boolean(homeVisible && ownerId && (isMockMode || (homeSelectionLoaded && homeScope)))) && (
+      {!(worldVisible && viewer && client.api.community) && shellHeader(route, Boolean(homeVisible && ownerId && (isMockMode || (homeSelectionLoaded && homeScope)))) && (
         <AppHeader
           routeIsRoot={route.type === "root"}
           rootTab={nav.rootTab}
@@ -1488,22 +1499,15 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, drafts }: {
       )}
 
       {viewer && client.api.community && (
-        <View pointerEvents={worldVisible ? "auto" : "none"} aria-hidden={!worldVisible}
-          importantForAccessibility={worldVisible ? "auto" : "no-hide-descendants"}
-          accessibilityElementsHidden={!worldVisible}
-          style={worldVisible ? [
-            styles.rootContent,
-            // Extend only the feed through the bottom safe area. The dock stays anchored above it.
-            fullHeightFeed && { marginBottom: -bottomInset },
-          ] : styles.inactiveRoot}>
+        // Extend only the feed through the bottom safe area. The dock stays anchored above it.
+        <KeptPage front={worldVisible} style={fullHeightFeed && { marginBottom: -bottomInset }}>
           <CommunityTransition screen="world" reducedMotion={reducedMotion} visible={worldVisible || composingFromFeed}>
             <CommunityScreen store={posts} key={viewerKey} client={client.api.community} viewer={viewer} visible={worldVisible}
               feedBottomClearance={clearance + bottomInset}
               ownedCompanions={ownerId ? availableCompanions : undefined}
-              listChats={client.api.chat?.listChats}
               shareChatClient={canUseChat ? client.api.chat : undefined} groupSendEnabled={groupSendEnabled}
               onMessagePerson={dmsEnabled ? recipient => setNav(current => pushRoute(current, { type: "dm-thread", recipient })) : undefined}
-              shareDmClient={dmsEnabled ? dms : undefined}
+              shareDmClient={dmsEnabled ? dms : undefined} onBlocked={hideBlocked}
               onOwnProfileChange={syncCommunityAuthor}
               onTopicPress={authenticatedOwner && !isMockMode ? openTopicSearch : undefined}
               renderFeedHeader={tabs => <AppHeader routeIsRoot rootTab="world" worldTabs={tabs}
@@ -1511,26 +1515,21 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, drafts }: {
                 onSearch={authenticatedOwner && !isMockMode ? () => openFromTab("world", { type: "community-search" }) : undefined}
                 onCompose={() => openFromTab("world", { type: "compose-post" })} />}
               onOpenCreationPlaza={() => openFromTab("world", { type: "creation-plaza" })}
+              onBringCompanion={noCompanion ? () => openFromTab("world", { type: "bring-companion" }) : undefined}
               onNavigate={openCommunity} onFollowList={openFollows} onBack={goBack}
-              revision={communityRevision} onChanged={invalidateCommunity}
+              revision={communityRevision} onChanged={invalidateCommunity} followRevision={followRevision} onFollowsChanged={followsChanged}
               initialScrollY={offsets.current[scrollKey(identityId, "world")] ?? 0}
               onScroll={y => { offsets.current[scrollKey(identityId, "world")] = y; }} />
           </CommunityTransition>
-        </View>
+        </KeptPage>
       )}
       {worldVisible && !client.api.community && <WorldScreen
         onPreviewFriend={preview && dmsEnabled ? () => openCommunity({ type: "profile", id: preview.friend.id, snapshot: preview.friend }) : undefined}
         state={world} isMockMode={isMockMode} scrollRef={worldScrollRef}
         onScroll={y => { offsets.current[scrollKey(identityId, "world")] = y; }}
-        onOpenActor={openProfile} onOpenEncounter={openEncounter} onRetry={() => void loadWorld()} />}
+        onOpenActor={openProfile} onRetry={() => void loadWorld()} />}
 
-      <View
-        pointerEvents={homeVisible ? "auto" : "none"}
-        aria-hidden={!homeVisible}
-        accessibilityElementsHidden={!homeVisible}
-        importantForAccessibility={homeVisible ? "auto" : "no-hide-descendants"}
-        style={[homeVisible ? styles.rootContent : styles.inactiveRoot, homeFocused && { marginTop: -safeTopInset, marginBottom: -bottomInset }]}
-      >
+      <KeptPage front={homeVisible} style={homeFocused && { marginTop: -safeTopInset, marginBottom: -bottomInset }}>
         <TabDepthTransition screen="home" visible={homeVisible}>
         {!ownerId ? (
           <View style={styles.center}>
@@ -1540,7 +1539,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, drafts }: {
           </View>
         ) : !isMockMode && !homeSelectionLoaded ? (
           <Loading label="正在准备小家…" />
-        ) : !isMockMode && ownerCompanions.kind === "empty" && !homeScope ? (
+        ) : noCompanion ? (
           <View style={styles.center}>
             <Text accessibilityRole="header" style={styles.centerTitle}>小家还没有家机</Text>
             <Text style={styles.centerBody}>TA 已经在 ChatGPT、Claude、酒馆或别的地方陪着你？把 TA 带过来，这里就是 TA 的家。</Text>
@@ -1600,16 +1599,10 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, drafts }: {
         }]}>
           <AmbientBackdrop />
         </Animated.View>}
-      </View>
+      </KeptPage>
 
       {viewer && (
-        <View
-          pointerEvents={messagesVisible ? "auto" : "none"}
-          aria-hidden={!messagesVisible}
-          accessibilityElementsHidden={!messagesVisible}
-          importantForAccessibility={messagesVisible ? "auto" : "no-hide-descendants"}
-          style={messagesVisible ? { flex: 1 } : styles.inactiveRoot}
-        >
+        <KeptPage front={messagesVisible}>
           <TabDepthTransition screen="messages" visible={messagesVisible}>
           <MessagesScreen
             key={JSON.stringify([viewerKey, companionDeleteRevision])}
@@ -1636,6 +1629,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, drafts }: {
             onStartChat={companion => openFromTab("messages", {
               type: "chat", companionId: companion.companionId, companionName: companion.displayName, fromTab: "messages",
             })}
+            onBringCompanion={noCompanion ? () => openFromTab("messages", { type: "bring-companion" }) : undefined}
             onOpenCompanionProfile={openProfile}
             onCreateGroup={groupCreateEnabled ? () => openFromTab("messages", { type: "create-group" }) : undefined}
             onCommunityTarget={target => openFromTab("messages", { type: "community-target", target })}
@@ -1645,35 +1639,69 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, drafts }: {
             onPreferences={receiveChatPreferences}
             onRead={refreshNoticeBadges.refresh}
             onOptimisticRead={refreshNoticeBadges.begin}
-            onLife={(item, grouped) => item.kind === "AGENT_DRAFT" || item.linkedObject?.type === "AGENT_DRAFT"
-              ? openFromTab("messages", { type: "agent-drafts", companionId: item.companionId, draftId: grouped ? undefined : item.linkedObject?.id })
-              : openFromTab("messages", { type: "life-archive" })}
+            onLife={(item, grouped) => openFromTab("messages", draftNoticeRoute(item, grouped) ?? { type: "life-archive" })}
           />
           </TabDepthTransition>
-        </View>
+        </KeptPage>
+      )}
+
+      {viewer && (
+        <KeptPage front={myVisible}>
+        <TabDepthTransition screen="my" visible={myVisible}>
+        <MyScreen
+          key={`${currentKind}:${identityId}`}
+          community={client.api.community}
+          identity={identity}
+          isSampleCompanion={isSampleCompanion}
+          companionName={companionDisplayName}
+          companions={rosterForSetup.length ? { kind: "success", value: { items: rosterForSetup } } : ownerCompanions}
+          homeCompanionId={homeCompanion?.companionId}
+          visible={myVisible}
+          store={posts}
+          onOpenCompanionHome={item => {
+            selectHomeCompanion(item.companionId);
+            setNav(current => selectTab(current, "home"));
+          }}
+          avatar={activeAvatar}
+          selfProfile={profile}
+          onAddCompanion={() => setNav(current => pushRoute(current, { type: "bring-companion" }))}
+          onOpenCompanionProfile={item => openProfile(item.companionId)}
+          onOpenCompanionChat={canUseChat ? item => setNav(current => pushRoute(current, {
+            type: "chat", companionId: item.companionId, companionName: item.displayName, fromTab: "my",
+          })) : undefined}
+          onFollowList={openFollows}
+          contentTab={myContentTab}
+          onContentTab={tab => setMyContentSelection({ viewerKey, tab })}
+          communityPrivacy={communityPrivacy.value}
+          onOpenPostDetail={id => openCommunity({ type: "detail", id })}
+          onRefresh={() => {
+            refreshBadges();
+            if (authenticatedOwner) { void loadOwnerCompanions(true); refreshModes(); }
+          }}
+          communityRevision={communityRevision}
+          followRevision={followRevision}
+          onEditHumanProfile={ownerId && client.api.community ? openHumanProfileEditor : undefined}
+          onSwitchIdentity={() => showSheet("identity")}
+        />
+        </TabDepthTransition>
+        </KeptPage>
       )}
 
       <PageBoundary resetKey={route}>
       {communitySearchInStack && authenticatedOwner && viewer && client.api.community && !isMockMode && (
-        <View pointerEvents={communitySearchVisible ? "auto" : "none"} aria-hidden={!communitySearchVisible}
-          accessibilityElementsHidden={!communitySearchVisible}
-          importantForAccessibility={communitySearchVisible ? "auto" : "no-hide-descendants"}
-          style={communitySearchVisible ? styles.rootContent : styles.inactiveRoot}>
-          <CommunitySearchScreen key={JSON.stringify([authenticatedOwner, viewerKey])} ownerId={authenticatedOwner}
-            viewer={viewer} client={client.api.community} onChanged={invalidateCommunity} revision={communityRevision}
+        <KeptPage front={communitySearchVisible}>
+          <CommunitySearchScreen store={posts} key={JSON.stringify([authenticatedOwner, viewerKey])} ownerId={authenticatedOwner}
+            viewer={viewer} client={client.api.community} onChanged={followsChanged} revision={communityRevision} followRevision={followRevision}
             visible={communitySearchVisible}
             initialQuery={activeCommunitySearchRoute?.initialQuery}
             initialCategory={activeCommunitySearchRoute?.initialCategory}
             onBack={goBack}
             onNavigate={openCommunity} />
-        </View>
+        </KeptPage>
       )}
 
       {skillHallRoute && skillHallClient && (
-        <View pointerEvents={route === skillHallRoute ? "auto" : "none"} aria-hidden={route !== skillHallRoute}
-          accessibilityElementsHidden={route !== skillHallRoute}
-          importantForAccessibility={route === skillHallRoute ? "auto" : "no-hide-descendants"}
-          style={route === skillHallRoute ? styles.rootContent : styles.inactiveRoot}>
+        <KeptPage front={route === skillHallRoute}>
           <CommunityTransition reducedMotion={reducedMotion} visible={route === skillHallRoute}>
             <SkillHallScreen key={JSON.stringify([viewerKey, skillHallRoute.companionId, skillHallRoute.skillId])}
               client={skillHallClient} visible={route === skillHallRoute} companions={availableCompanions}
@@ -1682,14 +1710,11 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, drafts }: {
               onOpenCompanionSkills={targetCompanionId => setNav(current => pushRoute(current, { type: "chat-settings", companionId: targetCompanionId }))}
               onOpenAuthor={id => openCommunity({ type: "profile", id })} />
           </CommunityTransition>
-        </View>
+        </KeptPage>
       )}
 
       {creationPlazaRoute && (
-        <View pointerEvents={route === creationPlazaRoute ? "auto" : "none"} aria-hidden={route !== creationPlazaRoute}
-          accessibilityElementsHidden={route !== creationPlazaRoute}
-          importantForAccessibility={route === creationPlazaRoute ? "auto" : "no-hide-descendants"}
-          style={route === creationPlazaRoute ? styles.rootContent : styles.inactiveRoot}>
+        <KeptPage front={route === creationPlazaRoute}>
           <CommunityTransition reducedMotion={reducedMotion} visible={route === creationPlazaRoute}>
             <CreationPlazaScreen
               key={JSON.stringify([identityScopeKey, "creation-plaza"])}
@@ -1721,37 +1746,44 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, drafts }: {
                 : undefined}
             />
           </CommunityTransition>
-        </View>
+        </KeptPage>
       )}
 
-      {route.type === "community-target" && viewer && (targetCommunity || profileTarget?.companionId) && (
-        <CommunityTransition
-          key={JSON.stringify([viewerKey, route.target])}
-          reducedMotion={reducedMotion}
-          variant={route.target.type === "detail" ? "detail" : "tab"}
-        >
-          <CommunityScreen store={posts} client={targetCommunity}
-            viewer={viewer} initialTarget={route.target} onNavigate={openCommunity} onFollowList={openFollows}
+      {viewer && communityTargets.map(({ item, depth }) => {
+        const { target } = item, shown = item === route;
+        const companionId = target.type === "profile" ? target.companionId : undefined;
+        const community = client.api.community ?? (companionId ? undefined : preview?.community);
+        // Only the page in front reads the private profile of a companion that is not the viewer's own.
+        const legacy = shown && companionId ? profile : undefined;
+        if (!community && !companionId) return null;
+        return (
+        <KeptPage key={JSON.stringify([viewerKey, depth, target])} front={shown}>
+        <CommunityTransition reducedMotion={reducedMotion} visible={shown} screen="community-target"
+          variant={target.type === "detail" ? "detail" : "tab"}>
+          <CommunityScreen store={posts} client={community} visible={shown}
+            viewer={viewer} initialTarget={target} onNavigate={openCommunity} onFollowList={openFollows}
             onTopicPress={authenticatedOwner && !isMockMode ? openTopicSearch : undefined}
-            ownedCompanion={managedCompanion} ownedCompanions={ownerId ? availableCompanions : undefined}
-            listChats={client.api.chat?.listChats}
+            ownedCompanion={managedBy(target)} ownedCompanions={ownerId ? availableCompanions : undefined}
             shareChatClient={canUseChat ? client.api.chat : undefined} groupSendEnabled={groupSendEnabled}
               onMessagePerson={dmsEnabled ? recipient => setNav(current => pushRoute(current, { type: "dm-thread", recipient })) : undefined}
-              shareDmClient={dmsEnabled ? dms : undefined}
+              shareDmClient={dmsEnabled ? dms : undefined} onBlocked={hideBlocked}
             getManagedActions={ownerId ? companionProfileActions : undefined}
             onEditHumanProfile={ownerId && client.api.community ? openHumanProfileEditor : undefined}
-            legacyProfile={profileTarget?.companionId && profile.kind === "success" ? profile.value : undefined}
-            legacyProfileError={profileTarget?.companionId && profile.kind === "error" ? profile.title : undefined}
-            onRetryLegacyProfile={profileId && profile.kind === "error" && profile.retry ? () => void loadProfile(profileId) : undefined}
-            onBack={goBack} revision={communityRevision} onChanged={invalidateCommunity} onScroll={() => {}} />
+            legacyProfile={legacy?.kind === "success" ? legacy.value : undefined}
+            legacyProfileError={legacy?.kind === "error" ? legacy.title : undefined}
+            onRetryLegacyProfile={profileId && legacy?.kind === "error" && legacy.retry ? () => void loadProfile(profileId) : undefined}
+            onBack={goBack} revision={communityRevision} onChanged={invalidateCommunity}
+            followRevision={followRevision} onFollowsChanged={followsChanged} onScroll={() => {}} />
         </CommunityTransition>
-      )}
+        </KeptPage>
+        );
+      })}
 
       {route.type === "compose-post" && viewer && identityValue && client.api.community && (
         communityPrivacy.value ? <ComposePostScreen initialTopic={route.topic} store={posts} key={viewerKey} client={client.api.community} viewer={viewer}
           initialAuthor={feedAuthor} avatar={composeAvatar} avatarIdentityKey={identityScopeKey}
           ownerId={identityValue.viewer.ownerId} defaultVisibility={communityPrivacy.value.defaultVisibility}
-          ownedCompanions={availableCompanions} listChats={client.api.chat?.listChats} onBack={goBack}
+          ownedCompanions={availableCompanions} onBack={goBack}
           onDraftSaved={() => { enqueue("草稿已保存"); goBack(); }}
           onPublished={(post) => {
             posts.insert(post);
@@ -1766,14 +1798,17 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, drafts }: {
           }} /> : <Loading label="正在读取发帖偏好…" />
       )}
 
-      {route.type === "community-follows" && viewer && client.api.community && (
-        <CommunityFollowList client={client.api.community} viewer={viewer} direction={route.direction}
-          onActor={actor => openCommunity({ type: "profile", id: actor.id, snapshot: actor })}
-          onChanged={invalidateCommunity} />
+      {followsRoute && viewer && client.api.community && (
+        <KeptPage front={route === followsRoute}>
+          <CommunityFollowList key={viewerKey} client={client.api.community} viewer={viewer} direction={followsRoute.direction}
+            visible={route === followsRoute} revision={communityRevision + followRevision}
+            onActor={actor => openCommunity({ type: "profile", id: actor.id, snapshot: actor })}
+            onChanged={followsChanged} />
+        </KeptPage>
       )}
 
       {route.type === "feedback" && ownerId && supportClient && (
-        <FeedbackScreen key={viewerKey} ownerId={ownerId} client={supportClient} onRead={applySupportRead} />
+        <FeedbackScreen key={viewerKey} ownerId={ownerId} client={supportClient} draftStore={chatDrafts} onRead={applySupportRead} />
       )}
 
       {route.type === "album" && homeScope && route.companionId === homeScope.companionId && (
@@ -1792,19 +1827,21 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, drafts }: {
 
       {route.type === "chat-settings" && canUseChat && client.api.chat && (
         <ChatSettingsScreen key={JSON.stringify([viewerKey, route.companionId, route.chatId])} client={localChat ?? client.api.chat} companionId={route.companionId} companions={availableCompanions} chatId={route.chatId} ownerId={ownerId} connectionKind={route.connectionKind} connectionsEnabled={connectionsEnabled} groupSendEnabled={groupSendEnabled}
-          companionReachEnabled={features?.companionReach === true} serverVersion={features?.version}
-          focusPersona={route.focusPersona} focusConnection={route.focusConnection} featureLoadNotice={featureLoadNotice} retryFeatures={retryFeatures}
+          companionReachEnabled={features?.companionReach === true} serverVersion={features?.version} onLateNotice={enqueue}
+          focusPersona={route.focusPersona} focusConnection={route.focusConnection} openAt={route.openAt} featureLoadNotice={featureLoadNotice} retryFeatures={retryFeatures}
           onAvailabilityChanged={refreshFeatures} onBack={goBack}
           companionName={resolveOwnedCompanion(rosterForSetup, route.companionId)?.displayName}
           companionMode={route.companionId ? companionModes[route.companionId] : undefined}
           provenance={route.companionId ? companionProvenance.items[route.companionId] : undefined}
           listTemplates={listTemplates}
           onConnectionUpdated={refreshModes}
+          onRename={resolveOwnedCompanion(rosterForSetup, route.companionId) ? () => setNav(current =>
+            pushFromSettings(current, route, "persona", { type: "bring-companion", companionId: route.companionId, path: "rename" })) : undefined}
           onOpenHistory={route.chatId ? () => setNav(current => current.stack.at(-1) === route
             ? pushRoute(current, { type: "chat-history", chatId: route.chatId!, companionId: route.companionId })
             : current) : undefined}
           onOpenSkillHall={skillHallClient && route.companionId ? skillId =>
-            setNav(current => pushRoute(current, { type: "skill-hall", companionId: route.companionId, skillId })) : undefined}
+            setNav(current => pushFromSettings(current, route, "skills", { type: "skill-hall", companionId: route.companionId, skillId })) : undefined}
           onConversationDeleted={route.chatId ? () => {
             chatDrafts.outbox.clear(route.chatId!);
             void readReceipts?.remove("chat", route.chatId!);
@@ -1828,19 +1865,21 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, drafts }: {
         </CommunityTransition>
       )}
 
-      {route.type === "notices" && viewer && (
-        <View style={styles.rootContent}>
+      {noticesOpen && viewer && (
+        <KeptPage front={route.type === "notices"}>
           <View style={{ paddingHorizontal: CHROME.screenInset, paddingTop: 6, paddingBottom: 8 }}>
-            <SubPageHeader title="通知" onBack={goBack} />
+            <SubPageHeader inset={false} title="通知" onBack={goBack} />
           </View>
           <UnifiedNotices
+            key={viewerKey}
             api={client.api}
             viewer={viewer}
             active={appActive}
+            visible={route.type === "notices"}
             query=""
             companions={availableCompanions}
             onCommunity={openCommunity}
-            onLife={(item, grouped) => setNav(current => pushRoute(current, {
+            onLife={(item, grouped) => setNav(current => pushRoute(current, draftNoticeRoute(item, grouped) ?? {
               type: "life-archive",
               home: { companionId: item.companionId, companionName: availableCompanions.find(c => c.companionId === item.companionId)?.displayName ?? "家机" },
               ...(grouped ? {} : { eventId: item.lifeEventId ?? item.id }),
@@ -1848,13 +1887,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, drafts }: {
             onRead={refreshBadges}
             onOptimisticRead={refreshNoticeBadges.begin}
           />
-        </View>
-      )}
-      {route.type === "dm-inbox" && dms && viewer && (
-        <DmInbox client={dms} community={targetCommunity} viewer={viewer} enabled={dmsEnabled} share={route.share}
-          onBack={goBack} onOpenBirthday={!birth.value?.birthDate ? openBirthday : undefined} onBadgeRefresh={refreshBadges}
-          onThread={conversationId => setNav(current => pushRoute(current, { type: "dm-thread", conversationId, share: route.share }))}
-          onPerson={recipient => setNav(current => pushRoute(current, { type: "dm-thread", recipient, share: route.share }))} />
+        </KeptPage>
       )}
       {route.type === "dm-thread" && dms && viewer && (
         <DmThread forwardTargets={forwardTargets} key={JSON.stringify([viewerKey, route.conversationId, route.recipient?.id, route.messageId])}
@@ -1863,16 +1896,16 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, drafts }: {
           client={dms} community={targetCommunity} viewer={viewer} route={route} enabled={dmsEnabled} active={appActive}
           draftStore={chatDrafts}
           readReceipts={readReceipts}
-          onBack={goBack} onBadgeRefresh={refreshBadges} onOpenBirthday={!birth.value?.birthDate ? openBirthday : undefined}
-          onSent={conversationId => setNav(current => current.stack.at(-1) === route
-            ? { ...current, stack: [...current.stack.slice(0, -1), { type: "dm-thread", conversationId }] } : current)}
+          onBack={goBack} onBlocked={hideBlocked} onBadgeRefresh={refreshBadges}
+          onOpenBlocks={client.api.community ? () => openCommunity({ type: "blocks" }) : undefined} onOpenBirthday={!birth.value?.birthDate ? openBirthday : undefined}
           resolveImage={resolveSharedImage} openShare={({ postId, commentId, parentCommentId }) =>
             openCommunity({ type: "detail", id: postId, commentId, parentCommentId })} />
       )}
 
-      {route.type === "chat" && canUseChat && localChat && client.api.chat && (
+      {chatRoute && shownChat.current === chatKey && canUseChat && localChat && client.api.chat && (
+        <KeptPage key={chatKey} front={route === chatRoute}>
         <ChatScreen
-          key={JSON.stringify([viewerKey, route.chatId, route.companionId])}
+          visible={route === chatRoute}
           client={localChat} forwardTargets={forwardTargets}
           voiceFeature={features?.voiceInput}
           albumCompanionId={screenshotId}
@@ -1880,21 +1913,21 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, drafts }: {
           draftStore={chatDrafts}
           readReceipts={readReceipts}
           remindersSilent={reminderNotices?.silent}
-          initialChatId={route.chatId}
-          initialHistorySelection={route.historySelection}
-          onHistoryApplied={route.historySelection ? () => setNav(current => {
-            if (current.stack.at(-1) !== route) return current;
-            const { historySelection: _selection, ...rest } = route;
+          initialChatId={chatRoute.chatId}
+          historySelection={chatRoute.historySelection}
+          onHistoryApplied={chatRoute.historySelection ? () => setNav(current => {
+            if (current.stack.at(-1) !== chatRoute) return current;
+            const { historySelection: _selection, ...rest } = chatRoute;
             return { ...current, stack: [...current.stack.slice(0, -1), rest] };
           }) : undefined}
-          companionId={route.companionId}
+          companionId={chatRoute.companionId}
           companionModes={companionModes}
-          companionName={route.companionName ?? companionDisplayName}
+          companionName={chatRoute.companionName ?? companionDisplayName}
           ownerName={identityLabel(identityValue, ownerNickname)}
           ownerAvatar={ownerAvatar}
           ownerId={ownerId!}
-          autoFocus={route.autoFocus === true}
-          backLabel={route.fromTab === "messages" ? "返回消息" : route.fromTab === "world" ? "返回社区" : route.fromTab === "my" ? "返回" : "返回小家"}
+          autoFocus={chatRoute.autoFocus === true}
+          backLabel={chatRoute.fromTab === "messages" ? "返回消息" : chatRoute.fromTab === "world" ? "返回社区" : chatRoute.fromTab === "my" ? "返回" : "返回小家"}
           onOpenSettings={(chatId, companionId, focusConnection) => setNav(current => pushRoute(current, { type: "chat-settings", chatId, companionId, focusConnection }))}
           onOpenProfile={(companionId, chatId) => {
             if (companionId) openProfile(companionId, chatId);
@@ -1909,6 +1942,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, drafts }: {
           onAvailabilityChanged={refreshFeatures}
           onBackToHome={goBack}
         />
+        </KeptPage>
       )}
 
       {route.type === "home-week" && homeScope?.companionId === route.companionId &&
@@ -1919,12 +1953,13 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, drafts }: {
       {route.type === "important-days" && homeScope?.companionId === route.companionId && client.api.chat?.companionDays &&
         <ImportantDaysScreen key={JSON.stringify(homeScope)} client={client.api.chat} scope={homeScope} onBack={goBack} />}
       {route.type === "home-memories" && homeScope?.companionId === route.companionId && client.api.chat?.listMemories &&
-        <HomeMemorySettings key={JSON.stringify(homeScope)} client={client.api.chat} companionId={homeScope.companionId} />}
+        <HomeMemorySettings key={JSON.stringify(homeScope)} client={client.api.chat} companionId={homeScope.companionId}
+          editable={knowsNewRequests && !!client.api.chat.updateMemory} />}
 
       {route.type === "diary" && diaryClient && (
         <DiaryScreen key={`${viewerKey}:${route.companionId}`} client={diaryClient}
           companionId={route.companionId} companionName={route.companionName}
-          companions={availableCompanions} entryId={route.entryId} reducedMotion={reducedMotion}
+          companions={availableCompanions} ownerId={ownerId} entryId={route.entryId} evenings={knowsNewRequests} reducedMotion={reducedMotion}
           onBack={goBack}
           onSelectCompanion={comp => {
             if (!availableCompanions.some(item => item.companionId === comp.companionId)) return;
@@ -1942,56 +1977,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, drafts }: {
           companionName={companionDisplayName}
           homeName={archiveHome?.companionName}
           onRetry={() => void loadLife()}
-          onOpenEncounter={openLifeEncounter}
         />
-      )}
-
-      {route.type === "root" && (
-        <View
-          pointerEvents={route.tab === "my" ? "auto" : "none"}
-          aria-hidden={route.tab !== "my"}
-          style={
-            route.tab === "my"
-              ? { flex: 1 }
-              : { position: "absolute", top: 0, right: 0, bottom: 0, left: 0, opacity: 0, zIndex: -2 }
-          }
-        >
-        <TabDepthTransition screen="my" visible={route.tab === "my"}>
-        <MyScreen
-          key={`${currentKind}:${identityId}`}
-          community={client.api.community}
-          identity={identity}
-          isSampleCompanion={isSampleCompanion}
-          companionName={companionDisplayName}
-          companions={rosterForSetup.length ? { kind: "success", value: { items: rosterForSetup } } : ownerCompanions}
-          homeCompanionId={homeCompanion?.companionId}
-          visible={route.type === "root" && route.tab === "my"}
-          onOpenCompanionHome={item => {
-            selectHomeCompanion(item.companionId);
-            setNav(current => selectTab(current, "home"));
-          }}
-          avatar={activeAvatar}
-          selfProfile={profile}
-          onAddCompanion={() => setNav(current => pushRoute(current, { type: "bring-companion" }))}
-          onOpenCompanionProfile={item => openProfile(item.companionId)}
-          onOpenCompanionChat={canUseChat ? item => setNav(current => pushRoute(current, {
-            type: "chat", companionId: item.companionId, companionName: item.displayName, fromTab: "my",
-          })) : undefined}
-          onFollowList={openFollows}
-          contentTab={myContentTab}
-          onContentTab={tab => setMyContentSelection({ viewerKey, tab })}
-          communityPrivacy={communityPrivacy.value}
-          onOpenPostDetail={id => openCommunity({ type: "detail", id })}
-          onRefresh={() => {
-            refreshBadges();
-            if (authenticatedOwner) { void loadOwnerCompanions(true); refreshModes(); }
-          }}
-          communityRevision={communityRevision}
-          onEditHumanProfile={ownerId && client.api.community ? openHumanProfileEditor : undefined}
-          onSwitchIdentity={() => showSheet("identity")}
-        />
-        </TabDepthTransition>
-        </View>
       )}
 
       {route.type === "agent-settings" && settingsViewer && client.api.community && (
@@ -2005,15 +1991,12 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, drafts }: {
       {route.type === "agent-drafts" && (agentViewer || (ownerId && route.companionId)) && client.api.community && (
         <AgentDraftsScreen key={route.companionId ?? agentViewer?.id} client={client.api.community}
           viewer={route.companionId ? { kind: "COMPANION", id: route.companionId } : agentViewer!}
-          draftId={route.draftId} publisherId={authenticatedOwner} companions={availableCompanions}
+          draftId={route.draftId} editable={knowsNewRequests} companions={availableCompanions}
           chats={inbox.items} subject={subject} onChanged={() => { refreshBadges(); invalidateCommunity(); }} />
       )}
 
       {editingOwnerProfile && identityValue?.activeSubject.kind === "OWNER" && client.api.community && (
-        <View style={route.type === "edit-human-profile" ? styles.rootContent : styles.inactiveRoot}
-          pointerEvents={route.type === "edit-human-profile" ? "auto" : "none"}
-          aria-hidden={route.type !== "edit-human-profile"} accessibilityElementsHidden={route.type !== "edit-human-profile"}
-          importantForAccessibility={route.type === "edit-human-profile" ? "auto" : "no-hide-descendants"}>
+        <KeptPage front={route.type === "edit-human-profile"}>
           <HumanProfileEditor key={identityId} client={client.api.community} visible={route.type === "edit-human-profile"}
             avatar={ownerAvatar} viewer={{ kind: "OWNER", id: identityId }}
             onChangeAvatar={client.api.chat?.saveAvatar ? () =>
@@ -2022,7 +2005,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, drafts }: {
               if (saved) { reloadOwnerProfile(value => value + 1); invalidateCommunity(); }
               goBack();
             }} />
-        </View>
+        </KeptPage>
       )}
 
       {route.type === "avatar-settings" && ownerId && client.api.chat?.saveAvatar && (
@@ -2031,21 +2014,10 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, drafts }: {
             current={avatarCompanion ? avatarCompanion.avatar : ownerAvatar}
             name={avatarCompanion?.displayName ?? identityLabel(identityValue, ownerNickname)}
             role={avatarCompanion ? "companion" : "owner"}
-            onboarding={route.onboarding} storage={avatarStorage}
+            onboarding={route.onboarding} cardPicture={route.picture} storage={avatarStorage}
             onClose={() => setNav(current => current.stack.at(-1) === route ? popRoute(current) : current)}
             onSave={value => saveAvatar(route.companionId ?? null, value)} />
         )
-      )}
-
-      {route.type === "encounter" && (
-        <EncounterScreen
-          state={encounter}
-          onRetry={() => void loadEncounter(route.encounterId)}
-          onProfile={openProfile}
-          onMoment={() => setMomentMode((value) => !value)}
-          momentMode={momentMode}
-          companionName={companionDisplayName}
-        />
       )}
 
       {route.type === "local-agent" && ownerId && client.api.chat?.listAgentKeys
@@ -2055,7 +2027,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, drafts }: {
             {localAgentTarget ? <AgentKeySettings key={JSON.stringify([ownerId, route.companionId])} companionId={route.companionId}
               companionName={localAgentTarget.displayName} baseMode={companionModes[route.companionId]?.base}
               exitRequest={localAgentBack} onBack={goBack} onChanged={refreshModes}
-              initialUse={route.use} serverVersion={currentFeatureResult?.value?.version} socialReady={localAgentTarget.socialReady}
+              initialUse={route.use} serverVersion={features?.version} socialReady={localAgentTarget.socialReady}
               communityStopped={communitySuspended(localAgentTarget)}
               onOpenProfile={() => openCommunityProfile(localAgentTarget)}
               activity={client.api.community && {
@@ -2101,9 +2073,8 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, drafts }: {
             }
             : undefined}
           canConfigureConnection={connectionsEnabled && Boolean(client.api.chat?.saveConnection)}
-          features={currentFeatureResult?.value} retryFeatures={refreshFeatures}
-          featuresPending={Boolean(client.api.chat?.features && !currentFeatureResult)}
-          onCreated={(created, approvedFields, connectionKind) => {
+          features={features} retryFeatures={refreshFeatures} featuresPending={featuresPending}
+          onCreated={(created, approvedFields, connectionKind, picture) => {
             const entry: OwnerCompanionSummary = {
               companionId: created.companionId, displayName: created.displayName, identityId: created.id,
               identityVersion: created.version, approvedFields, status: "ACTIVE", socialReady: false,
@@ -2112,23 +2083,28 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, drafts }: {
             setOwnerCompanions(previous => ({
               kind: "success", value: { items: updateSavedCompanion(previous.kind === "success" ? previous.value.items : [], entry) },
             }));
-            homeSelectionTouched.current = true;
-            setSelectedHomeCompanionId(created.companionId);
-            if (homeSelectionKey) void AsyncStorage.setItem(homeSelectionKey, created.companionId).catch(() => undefined);
+            // A new name is no reason to move to another Companion's home.
+            if (route.path !== "rename") {
+              homeSelectionTouched.current = true;
+              setSelectedHomeCompanionId(created.companionId);
+              if (homeSelectionKey) void AsyncStorage.setItem(homeSelectionKey, created.companionId).catch(() => undefined);
+            }
             enqueue(route.companionId ? `已更新「${created.displayName}」`
               : connectionKind === "local-agent" || connectionKind === "community" ? `已保存「${created.displayName}」，可继续接入` : `已保存「${created.displayName}」`);
             invalidateCompanionViews();
+            const before = availableCompanions.find(item => item.companionId === created.companionId);
+            if (before?.socialReady && before.displayName !== created.displayName) enqueue("社区主页上的名字没有跟着变，可以在「社区公开设置」里改");
             void loadOwnerCompanions(true);
             refreshModes();
-            setNav(current => route.companionId ? selectTab(current, "home") : meetNewCompanion(current, created, connectionKind, {
+            setNav(current => route.path === "rename" ? popRoute(current) : route.companionId ? selectTab(current, "home") : meetNewCompanion(current, created, connectionKind, {
               chat: canUseChat, connect: connectionsEnabled && !!client.api.chat?.saveConnection, avatar: !!client.api.chat?.saveAvatar && !!avatarStorage,
-            }));
+            }, picture));
           }}
         />
       )}
 
       {route.type === "bring-connection" && (
-        <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : undefined}>
+        <KeyboardSafeFormView fixedContent>
           <SubPageHeader title={route.kind === "key" ? "自带 API Key" : "外部 HTTPS 服务"}
             onBack={() => bringConnectionBack.current ? bringConnectionBack.current() : goBack()} />
           {canUseChat && client.api.chat?.saveConnection && connectionTarget
@@ -2146,14 +2122,15 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, drafts }: {
                   return result;
                 }} />
             </ScrollView> : <Centered title="当前无法为这位家机配置连接。" />}
-        </KeyboardAvoidingView>
+        </KeyboardSafeFormView>
       )}
 
       {route.type === "social-activation" && ownerId && (
         <SocialActivationScreen
           api={client.api}
           companion={route}
-          onActivated={({ persona, twin }) => {
+          introduction={knowsNewRequests}
+          onActivated={({ persona, twin }, stay) => {
             const apply = (item: OwnerCompanionSummary) => item.companionId === route.companionId
               ? { ...item, socialReady: true, handle: persona.handle, socialTwinId: twin.id }
               : item;
@@ -2164,7 +2141,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, drafts }: {
             invalidateCompanionViews();
             invalidateCommunity();
             void loadOwnerCompanions(true);
-            setNav(current => current.stack.at(-1) === route ? popRoute(current) : current);
+            if (!stay) setNav(current => current.stack.at(-1) === route ? popRoute(current) : current);
           }}
         />
       )}
@@ -2173,18 +2150,20 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, drafts }: {
         <ControlsScreen
           api={client.api}
           companionId={route.companionId}
-          companionName={availableCompanions.find(item => item.companionId === route.companionId)?.displayName ?? companionDisplayName}
+          companionName={controlledCompanion?.displayName ?? companionDisplayName}
+          onEditPage={ownerId && controlledCompanion?.socialReady && knowsNewRequests
+            ? () => openCompanionPage(controlledCompanion, true) : undefined}
           onVisibilitySaved={() => {
             invalidateCompanionViews();
             invalidateCommunity();
           }}
-          diaryClient={diaryClient}
+          diaryClient={diaryClient} diaryEvenings={knowsNewRequests}
           onChatSettings={canUseChat ? () => setNav(current => pushRoute(current, { type: "chat-settings", companionId: route.companionId })) : undefined}
         />
       )}
 
       </PageBoundary>
-      {!isMoment && !homeFocused && !homeEditing && route.type === "root" && (
+      {!homeFocused && !homeEditing && route.type === "root" && (
         <FloatingGlassTabs bottomInset={bottomInset} clearance={clearance} onHeight={setDockHeight}
           current={nav.rootTab}
           messagesBadge={messagesBadge}
@@ -2213,14 +2192,17 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, drafts }: {
 
       <UsageReminder onRest={() => enqueue("好，歇一会儿再来。")} />
       <ReminderQuestion notices={reminderNotices} ready={appActive && !sheets.length && !identityMistVisible} />
+      <PushQuestion wanted={pushStatus === "ask" && notifications.value?.messages === true && hasReadReply(inbox.items)}
+        notices={reminderNotices} ready={appActive && !sheets.length && !identityMistVisible} />
 
       {birthSheet && openBirthday && <BirthDateSheet value={birth.value} reload={birth.reload}
         onSave={birth.save} onClose={() => hideSheet("birthday")} />}
 
       <PageBoundary resetKey={route}>
-      {route.type === "settings" && (
+      {settingsRoute && (
+        <KeptPage front={route === settingsRoute}>
         <SettingsScreen
-          appearance={route.appearance}
+          appearance={settingsRoute.appearance}
           outbox={chatDrafts.outbox}
           key={viewerKey}
           account={account}
@@ -2252,12 +2234,15 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, drafts }: {
           communityPrivacy={viewer && client.api.community ? communityPrivacy : undefined}
           onOpenCovenant={onOpenCovenant}
           onOpenLegal={doc => setNav(current => pushRoute(current, { type: "legal", doc }))}
+          onOpenLicences={() => setNav(current => pushRoute(current, { type: "licences" }))}
         />
+        </KeptPage>
       )}
 
       {route.type === "legal" && (
         <LegalScreen doc={route.doc} />
       )}
+      {route.type === "licences" && <LicencesScreen />}
       </PageBoundary>
       <UpdatePage minimum={features?.minAppVersion} />
 
@@ -2286,6 +2271,12 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, drafts }: {
     </SpatialDepthStage>
     </ModalDepthProvider>
   );
+}
+
+/** A notice that a companion's draft waits: its draft box, at that draft when the notice is about one. */
+function draftNoticeRoute({ kind, companionId, linkedObject }: LifeEventInboxItem, grouped?: boolean): Route | undefined {
+  if (kind !== "AGENT_DRAFT" && linkedObject?.type !== "AGENT_DRAFT") return;
+  return { type: "agent-drafts", companionId, draftId: grouped ? undefined : linkedObject?.id };
 }
 
 function IdentitySwitcher({
@@ -2338,6 +2329,8 @@ function IdentitySwitcher({
           <Text style={styles.sheetLabel}>我的账号</Text>
 
           <Pressable
+            accessibilityRole="radio"
+            accessibilityState={{ checked: ownerActive, disabled: pending }}
             style={[styles.switchAccountRow, ownerActive && [styles.switchAccountRowActive, { borderColor: activeRim }]]}
             onPress={onOwner}
             disabled={pending}
@@ -2371,6 +2364,8 @@ function IdentitySwitcher({
             return (
               <Pressable
                 key={item.companionId}
+                accessibilityRole="radio"
+                accessibilityState={{ checked: active, disabled: !item.socialReady || pending }}
                 style={[
                   styles.switchAccountRow,
                   active && [styles.switchAccountRowActive, { borderColor: activeRim }],

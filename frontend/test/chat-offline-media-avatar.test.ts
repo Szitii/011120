@@ -1,11 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { createChatDraftStore } from "../src/chat/draftStore.ts";
 import type { ChatClient } from "../src/chat/client.ts";
 import { MISSING_ATTACHMENT_REASON, type OutboxStorage } from "../src/chat/outboxPersistence.ts";
 import type { ChatSendResult } from "../../contracts/chat.ts";
+import { screen } from "./screen-source.ts";
 
 function memoryStorage(): OutboxStorage {
   const data = new Map<string, string>();
@@ -24,7 +23,7 @@ function memoryStorage(): OutboxStorage {
 }
 
 test("ChatScreen renders pending/failed text and media in the chronological timeline with owner avatar", () => {
-  const source = readFileSync(resolve(import.meta.dirname, "../src/chat/ChatScreen.tsx"), "utf8");
+  const source = screen("src/chat/ChatScreen.tsx");
   assert.ok(source.includes("return mergePendingTimeline(visible, pending)"), "local deliveries must share the message timeline");
   assert.ok(!source.includes("ListHeaderComponent={<>"), "pending deliveries must not be pinned to the newest position");
   const rowStart = source.indexOf("const local = localDeliveries.get(item.id);");

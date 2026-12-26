@@ -6,16 +6,15 @@ import {
   BackHandler,
   Easing,
   Keyboard,
-  KeyboardAvoidingView,
   Platform,
-
-  SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from "react-native";
+import { KeyboardSafeFormView } from "../components/KeyboardSafeFormView";
+import { SafeAreaView } from "../components/SafeArea";
 import { Pressable } from "../components/TouchTarget";
 import { NeumorphicWell, WellTextInput } from "../components/NeumorphicWell";
 import { DewdropLoader } from "../components/DewdropLoader";
@@ -29,6 +28,7 @@ import { motionTokens, useReducedMotion } from "../theme/motionTokens";
 import { hapticImpactLight, hapticImpactMedium, hapticSelection } from "../utils/haptics";
 import type { LegalDocument } from "../../../contracts/legal";
 import { LEGAL_DOCUMENTS } from "../settings/legal-documents";
+import { useSilentPhone } from "../push/usePush";
 import type { AccountBinding, AccountView, SelfServiceResult } from "./account-session";
 import type { LocalDataChoice } from "./account-data";
 import { versionsOf, type LegalVersion } from "./legal-consent";
@@ -52,6 +52,7 @@ export function AccountGate({ config, children }: {
   /** The sign-in the question is about: when that one ends by itself, the question goes with it. */
   const [asking, setAsking] = useState<number>();
   useEffect(auth.observe, [auth]);
+  useSilentPhone(state.kind === "signed-out");
   const showingForm = state.kind !== "signed-in" && state.kind !== "restoring";
 
   if (state.kind === "signed-in") {
@@ -635,7 +636,7 @@ function AccountScreen({ state, onSignIn, onRegister, onConfirmRegister, onResen
   return (
     <SafeAreaView style={styles.safe}>
       <StatusBar style={skin.isDark ? "light" : "dark"} />
-      <KeyboardAvoidingView style={styles.fill} behavior={Platform.OS === "ios" ? "padding" : undefined}>
+      <KeyboardSafeFormView fixedContent>
         <ScrollView
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
@@ -885,7 +886,7 @@ function AccountScreen({ state, onSignIn, onRegister, onConfirmRegister, onResen
             </View>
           )}
         </ScrollView>
-      </KeyboardAvoidingView>
+      </KeyboardSafeFormView>
     </SafeAreaView>
   );
 }
@@ -976,7 +977,6 @@ function AuthLink({ label, disabled, onPress }: { label: string; disabled: boole
 
 const createStyles = (ui: UiPalette) => StyleSheet.create({
   safe: { flex: 1, backgroundColor: "transparent" },
-  fill: { flex: 1 },
   layout: {
     flexGrow: 1,
     justifyContent: "center",

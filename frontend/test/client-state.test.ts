@@ -3,30 +3,29 @@ import { describe, it } from "node:test";
 import { ViewerSensitiveCache } from "../src/state/cache.ts";
 import { createClientBootstrap } from "../src/adapters/index.ts";
 import { RealApiAdapter, ApiProblemError, safeClientMessage } from "../src/adapters/real-api.ts";
+import { isExpected } from "../src/errors/report.ts";
 import { toStage1MediaPresentation } from "../src/media.ts";
-import { initialNavigationState, popRoute, pushRoute, saveScroll, scrollKey, selectTab } from "../src/state/navigation.ts";
+import { initialNavigationState, popRoute, pushRoute, selectTab } from "../src/state/navigation.ts";
 
 describe("real client binding state architecture", () => {
   it("purges viewer-sensitive cache on identity switch", () => {
     const cache = new ViewerSensitiveCache();
-    cache.set("encounter:1", { secret: "owner-view" });
+    cache.set("profile:1", { secret: "owner-view" });
     const before = cache.epoch;
     cache.purgeViewerSensitive();
     assert.equal(cache.epoch, before + 1);
     assert.equal(cache.size(), 0);
-    assert.equal(cache.get("encounter:1"), undefined);
+    assert.equal(cache.get("profile:1"), undefined);
   });
 
-  it("restores source route and per-identity World scroll position", () => {
+  it("restores the source route", () => {
     let state = initialNavigationState();
-    state = saveScroll(state, "owner-1", "world", 428);
-    state = pushRoute(state, { type: "encounter", encounterId: "enc-1" });
+    state = pushRoute(state, { type: "life-archive" });
     state = pushRoute(state, { type: "community-target", target: { type: "profile", companionId: "sample_companion-1" } });
     state = popRoute(state);
-    assert.deepEqual(state.stack.at(-1), { type: "encounter", encounterId: "enc-1" });
+    assert.deepEqual(state.stack.at(-1), { type: "life-archive" });
     state = popRoute(state);
     assert.deepEqual(state.stack, [{ type: "root", tab: "world" }]);
-    assert.equal(state.scrollByIdentityAndTab[scrollKey("owner-1", "world")], 428);
   });
 
   it("keeps profile navigation distinct from explicit identity switching", () => {
@@ -60,7 +59,6 @@ describe("real client binding state architecture", () => {
       companionId: "cici-1",
       identityId: "identity-cici-1",
       displayName: "Cici",
-      approvedFields: ["displayName", "personaTraits"],
     });
     assert.equal(state.stack.at(-1)?.type, "social-activation");
   });
@@ -92,8 +90,6 @@ describe("real API adapter boundary", () => {
           ? { items: [], nextCursor: null }
           : url.includes("/life-continuity")
             ? { items: [], nextCursor: null }
-          : url.includes("/encounters/")
-            ? { encounterId: "e", invitationId: "i", status: "DELIVERED", initiatorTwinId: "a", responderTwinId: "b", participants: [{ role: "INITIATOR", socialTwinId: "a", presentationAvailable: true, companionId: "c", displayName: "SampleCompanion", profileAvailable: true }, { role: "RESPONDER", socialTwinId: "b", presentationAvailable: false, profileAvailable: false }], occurredAt: "2026-09-18T00:00:00Z", capabilities: {}, completeness: "COMPLETE" }
             : url.includes("/life-event-inbox/") && url.endsWith("/read")
               ? { id: "li-1", companionId: "c", lifeEventId: "le-1", title: "new", createdAt: "2026-09-18T00:00:00Z", readAt: "2026-09-18T01:00:00Z", linkedObject: { type: "LIFE_EVENT", id: "le-1" } }
               : url.includes("/life-event-inbox")
@@ -118,7 +114,6 @@ describe("real API adapter boundary", () => {
       await api.lifeContinuity();
       await api.lifeContinuity({ kind: "COMPANION", id: "companion-id" });
       await api.lifeContinuity({ kind: "SOCIAL_TWIN", id: "twin-id" });
-      await api.encounterDetail("encounter-id");
       await api.companionProfile("companion-id");
       await api.companionProfile("companion-id", { kind: "COMPANION", id: "companion-id" });
       await api.lifeEventInbox();
@@ -142,7 +137,6 @@ describe("real API adapter boundary", () => {
       assert.ok(calls.some((call) => call.url.endsWith("/v0/life-continuity?limit=30&activeSubjectKind=OWNER")));
       assert.ok(calls.some((call) => call.url.endsWith("/v0/life-continuity?limit=30&activeSubjectKind=COMPANION&activeSubjectId=companion-id")));
       assert.ok(calls.some((call) => call.url.endsWith("/v0/life-continuity?limit=30&activeSubjectKind=SOCIAL_TWIN&activeSubjectId=twin-id")));
-      assert.ok(calls.some((call) => call.url.endsWith("/v0/encounters/encounter-id")));
       assert.ok(calls.some((call) => call.url.endsWith("/v0/companions/companion-id/profile?activeSubjectKind=OWNER")));
       assert.ok(calls.some((call) => call.url.endsWith("/v0/companions/companion-id/profile?activeSubjectKind=COMPANION&activeSubjectId=companion-id")));
       assert.ok(calls.some((call) => call.url.endsWith("/v0/life-event-inbox?limit=20")));
@@ -180,6 +174,35 @@ describe("real API adapter boundary", () => {
   });
 });
 
+
+describe("answers that say nothing about the request", () => {
+  const api = new RealApiAdapter({ baseUrl: "https://api.example.test", bearerToken: "token" });
+
+  it("offers a retry when the gateway answers for a server that is away", async t => {
+    let status = 502;
+    t.mock.method(globalThis, "fetch", async () => new Response("<html>Bad gateway</html>", { status, headers: { "content-type": "text/html" } }));
+    for (status of [500, 502, 504]) {
+      const error = await api.ownerCompanions().catch(reason => reason);
+      assert.deepEqual(safeClientMessage(error), { title: "服务暂时不可用，请稍后再试。", retry: true });
+      assert.equal(error.retryHint, "RETRY_SAME_REQUEST");
+    }
+    status = 400;
+    assert.equal(safeClientMessage(await api.ownerCompanions().catch(reason => reason)).retry, false);
+  });
+
+  it("says that the server was not reached, with the browser's error and with the phone's own", async t => {
+    let refused = new Error("fetch failed: The Internet connection appears to be offline.");
+    t.mock.method(globalThis, "fetch", async () => { throw refused; });
+    for (refused of [refused, new TypeError("Failed to fetch")]) {
+      const error = await api.ownerCompanions().catch(reason => reason);
+      assert.ok(error instanceof TypeError);
+      assert.equal(error.message, refused.message);
+      assert.deepEqual(safeClientMessage(error), { title: "现在连不上服务器，请检查网络后再试。", retry: true });
+      assert.equal(isExpected(error), true);
+    }
+    assert.equal(safeClientMessage(new TypeError("undefined is not a function")).title, "操作未完成，请稍后再试。");
+  });
+});
 
 describe("Stage 1 media resilience", () => {
   it("renders safe https images and fails closed for unsupported media", () => {

@@ -41,6 +41,7 @@ test("只给导出的文件，别的路径都是首页或 404", async () => {
   assert.equal((await get("/", {}, "POST")).status, 405);
   assert.deepEqual([(await get("/", {}, "HEAD")).status, (await get("/", {}, "HEAD")).body], [200, ""]);
   assert.equal((await get("/healthz")).body, "ok");
+  assert.equal(server.keepAliveTimeout, 120_000);
 });
 
 test("带哈希的文件一直缓存，首页每次都问；能压缩就给压缩的", async () => {

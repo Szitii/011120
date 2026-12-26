@@ -8,6 +8,7 @@ import { randomUuidLower } from "../community/imagePrep";
 import { useSkin } from "../theme/SkinProvider";
 import { RADIUS, SPACING } from "../theme/layoutTokens";
 import { AvatarPreviewError, prepareAvatarPreview, type AvatarPreview } from "./avatar-preview";
+import { readCardPicture } from "../onboarding/card-picture";
 import { avatarObjectPath, writeAvatar, type AvatarStorage } from "./avatar-upload";
 import { LiquidGlassSurface } from "./LiquidGlassSurface";
 import { AvatarReadContext, rememberAvatar, avatarPresets } from "./PixelAvatar";
@@ -16,8 +17,10 @@ import { StableAvatar } from "./StableAvatar";
 const PREVIEW_AVATAR_SIZE = 64;
 const options = [{ value: null, label: "默认头像" }, ...avatarPresets];
 
-export function PresetAvatarPicker({ current, name, role, storage, onboarding, onSave, onClose }: {
+export function PresetAvatarPicker({ current, name, role, storage, onboarding, cardPicture, onSave, onClose }: {
   current?: string | null;
+  /** The picture of the character card the Companion was made from: shown as the choice, and saved like any other. */
+  cardPicture?: string;
   onboarding?: boolean;
   name: string;
   role: "owner" | "companion";
@@ -33,6 +36,7 @@ export function PresetAvatarPicker({ current, name, role, storage, onboarding, o
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [preview, setPreview] = useState<AvatarPreview>();
+  const [fromCard, setFromCard] = useState(false);
   const [picking, setPicking] = useState(false);
   const pending = useRef(false);
   const mounted = useRef(false);
@@ -45,6 +49,23 @@ export function PresetAvatarPicker({ current, name, role, storage, onboarding, o
   }, []);
 
   useEffect(() => () => preview?.release(), [preview]);
+
+  useEffect(() => {
+    if (!cardPicture || pending.current) return;
+    pending.current = true;
+    setPicking(true);
+    // One that cannot be read is only a choice less.
+    void readCardPicture(cardPicture).then(photo => {
+      if (!mounted.current) photo.release();
+      else {
+        setPreview(photo);
+        setFromCard(true);
+      }
+    }).catch(() => undefined).finally(() => {
+      pending.current = false;
+      if (mounted.current) setPicking(false);
+    });
+  }, [cardPicture]);
 
   async function pickPhoto() {
     if (pending.current || !storage) return;
@@ -60,8 +81,10 @@ export function PresetAvatarPicker({ current, name, role, storage, onboarding, o
       });
       if (result.canceled) return;
       const photo = await prepareAvatarPreview(result.assets[0]);
-      if (mounted.current) setPreview(photo);
-      else photo.release();
+      if (mounted.current) {
+        setPreview(photo);
+        setFromCard(false);
+      } else photo.release();
     } catch (error) {
       if (!mounted.current) return;
       const code = error instanceof Error && "code" in error ? String(error.code) : "";
@@ -122,7 +145,7 @@ export function PresetAvatarPicker({ current, name, role, storage, onboarding, o
         <View style={s.actorTextWrap}>
           <Text style={s.author}>{preview ? "本机照片预览" : "头像预览"}</Text>
           <Text accessibilityLiveRegion="polite" style={s.meta}>
-            {picking ? "正在处理照片…" : preview ? "已裁剪为方形，保存后生效。" : "从相册选择一张照片。"}
+            {picking ? "正在处理照片…" : preview ? `${fromCard ? "用的是角色卡上的图片，" : ""}已裁剪为方形，保存后生效。` : "从相册选择一张照片。"}
           </Text>
         </View>
       </View>

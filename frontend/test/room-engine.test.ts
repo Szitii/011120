@@ -1,38 +1,40 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { roomActivityLabel } from "../src/home/roomActivity.ts";
 import { RoomEngine } from "../src/room/roomEngine.ts";
 import { findSafePath } from "../src/room/pathfinding.ts";
 import { BED_FLOOR_EDGE, DUO_POINTS, DUO_SLOT, FURNITURE, SOFA_SLOT, TABLE_SLOT, WAKE_POINTS } from "../src/room/geometry.ts";
 
-test("the home's activity label follows the companion's actual room poses", () => {
+test("the companion walks to a piece of furniture, takes its pose there and comes back", () => {
   const room = new RoomEngine();
-  const label = () => roomActivityLabel(room.snapshot().actors.companion);
-  assert.equal(label(), "在房间里");
+  const pose = () => {
+    const { phase, furniture } = room.snapshot().actors.companion;
+    return phase === "SIT" ? `${phase} ${furniture}` : phase;
+  };
+  assert.equal(pose(), "IDLE");
 
   room.furniture("sofa");
   room.tick(16);
-  assert.equal(label(), "在房间走动");
+  assert.equal(pose(), "WALK");
   for (let frame = 0; frame < 300; frame++) room.tick(16);
-  assert.equal(label(), "坐在沙发上");
+  assert.equal(pose(), "SIT sofa");
 
   room.furniture("bed");
   for (let frame = 0; frame < 300; frame++) room.tick(16);
-  assert.equal(label(), "在睡觉");
+  assert.equal(pose(), "SLEEP");
   room.wake();
   room.tick(16);
-  assert.equal(label(), "在床上休息");
+  assert.equal(pose(), "SIT bed");
   for (let frame = 0; frame < 100; frame++) room.tick(16);
-  assert.equal(label(), "在房间里");
+  assert.equal(pose(), "IDLE");
 
   room.action("HUG");
-  const labels = new Set<string>();
+  const poses = new Set<string>();
   for (let frame = 0; frame < 300; frame++) {
     room.tick(16);
-    labels.add(label());
+    poses.add(pose());
   }
-  assert.ok(labels.has("正在互动"));
-  assert.equal(label(), "在房间里");
+  assert.ok(poses.has("DUO"));
+  assert.equal(pose(), "IDLE");
 });
 
 test("floor taps replan a single actor without teleporting or losing the walking cycle", () => {
