@@ -7,7 +7,7 @@ import { MIN_TWIN_MESSAGES, NEUTRAL_NAME, twinOf } from "../src/chat-log/twin.ts
 import { ImportPolicyError } from "../src/companion-import/errors.ts";
 import { parseCharacterCard } from "../src/companion-import/parser.ts";
 import { MAX_EXAMPLE_LENGTH, MAX_PERSONA_LENGTH } from "../src/companion-import/policy.ts";
-import { RequestProblem } from "../src/http/types.ts";
+import { RequestProblem } from "../src/base/http.ts";
 import { growth } from "./growth.ts";
 
 const refused = (code: string) => (error: unknown): boolean => error instanceof ImportPolicyError && error.code === code;

@@ -4,7 +4,7 @@
  */
 import { networkCode, statusOf } from "./providers.ts";
 import { PostgresPersistenceError } from "../persistence/postgres/types.ts";
-import type { Trace } from "./replies.ts";
+import type { Trace } from "./trace.ts";
 
 /** The database says that the turn is no longer this server's to write (recalled, deleted, taken over). */
 export class StaleTurn extends Error {

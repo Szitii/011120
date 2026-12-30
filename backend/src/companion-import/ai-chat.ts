@@ -11,8 +11,8 @@
  * each as a memory the Owner ticks; anything that would have to be understood first is left out, and
  * so are plans, which in an old chat are mostly over.
  */
-import { stripModelInternalMarkup } from "../chat/internal-output.ts";
-import { chars, clean, commonest, ENDS, FACES, month, PARTICLES, percent, spread } from "../chat-log/twin.ts";
+import { stripModelInternalMarkup } from "../base/internal-output.ts";
+import { chars, clean, commonest, ENDS, FACES, month, PARTICLES, percent, spread } from "./habits.ts";
 import { ImportPolicyError } from "./errors.ts";
 import { MAX_DISPLAY_NAME_LENGTH, MAX_EXAMPLE_LENGTH } from "./policy.ts";
 import type { AiChatImportInput } from "../../../contracts/chat.ts";

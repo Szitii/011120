@@ -3,8 +3,10 @@ import { createHash, randomUUID } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import { createMobileDevHttpServer } from "../src/dev/mobile-http-server.ts";
 import { createPgPool, PgOwnerExecutor } from "../src/persistence/postgres/index.ts";
-import { ChatReplies, devChatModel } from "../src/chat/replies.ts";
-import { ConnectedChatModel, Connections } from "../src/connections/model.ts";
+import { ChatReplies } from "../src/chat/replies.ts";
+import { devChatModel } from "../src/chat/dev-model.ts";
+import { ConnectedChatModel } from "../src/chat/connected.ts";
+import { Connections } from "../src/connections/model.ts";
 import type { PostJson } from "../src/connections/guard.ts";
 import { SecretBox } from "../src/connections/secret-box.ts";
 import type { Chat, ChatPage, CompanionConnection, ConnectionSaveResult } from "../../contracts/chat.ts";
@@ -96,7 +98,7 @@ try {
 
   assert.equal(await lastReply("用我自己的模型回"), "来自主人自己的模型");
   assert.deepEqual(outside.at(-1), { url: "https://api.deepseek.com/v1/chat/completions", auth: "Bearer sk-owner-secret-9876" });
-  /** With this switch of the console off (admin/pages.ts switchTargets), the Companion does not answer and nothing goes out. */
+  /** With this switch of the console off (switchTargets in admin/pages/models.ts), the Companion does not answer and nothing goes out. */
   const stops = async (scope: string, key: string) => {
     const before = outside.length, turn = (on: boolean) => pool.query(`insert into companion_private.model_switches(scope, key, enabled) values ($1, $2, $3)
       on conflict (scope, key) do update set enabled = excluded.enabled`, [scope, key, on]);

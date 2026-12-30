@@ -4,7 +4,8 @@ import type { AddressInfo } from "node:net";
 import { createMobileDevHttpServer } from "../src/dev/mobile-http-server.ts";
 import { createPgPool, PgOwnerExecutor } from "../src/persistence/postgres/index.ts";
 import { PostgresChatAdapter } from "../src/chat/postgres.ts";
-import { ChatReplies, type ChatModel } from "../src/chat/replies.ts";
+import { ChatReplies } from "../src/chat/replies.ts";
+import type { ChatModel } from "../src/chat/model.ts";
 import type { Chat, ChatSendResult, CompanionMoodResult, PlatformFeatures } from "../../contracts/chat.ts";
 
 // 家机的心情 (migration 0099): what a reply's mark sets, how it fades, and that the Owner being away changes nothing (0137).

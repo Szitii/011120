@@ -2,7 +2,7 @@
  * Names as the community shows them: a person's, and a Companion's with its account name. Read where one becomes
  * public, not where a Companion gets it: before that only its Owner sees it. Names that are public already stay.
  */
-import { RequestProblem } from "../http/types.ts";
+import { RequestProblem } from "../base/http.ts";
 
 /** What shows nothing: zero-width signs, those that turn the direction of writing round, blanks that are no space. */
 const UNSEEN = /[\p{Default_Ignorable_Code_Point}\p{Cf}\p{Zl}\p{Zp}\u2800]/gu;

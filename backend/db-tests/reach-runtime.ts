@@ -4,11 +4,13 @@ import type { AddressInfo } from "node:net";
 import { createMobileDevHttpServer } from "../src/dev/mobile-http-server.ts";
 import { createPgPool, PgOwnerExecutor } from "../src/persistence/postgres/index.ts";
 import { PostgresChatAdapter } from "../src/chat/postgres.ts";
-import { ChatReplies, devChatModel, type ChatModel } from "../src/chat/replies.ts";
+import { ChatReplies } from "../src/chat/replies.ts";
+import { devChatModel } from "../src/chat/dev-model.ts";
+import type { ChatModel } from "../src/chat/model.ts";
 import { ChatCatalog } from "../src/chat/models.ts";
 import { PlatformChatModel } from "../src/chat/platform.ts";
 import { BackgroundScheduler } from "../src/chat/background-scheduler.ts";
-import { localStamp } from "../src/chat/prompt.ts";
+import { localStamp } from "../src/chat/prompt/clock.ts";
 import type { Chat, ChatPage, ChatSettings, PlatformFeatures, ReminderList } from "../../contracts/chat.ts";
 
 // A Companion that writes first, and reminders (migration 0070).

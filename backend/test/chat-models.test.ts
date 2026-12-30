@@ -3,21 +3,28 @@ import { it } from "node:test";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { maskCredentials } from "../src/companion-import/policy.ts";
-import { handleChatRequest } from "../src/chat/http.ts";
+import { maskCredentials } from "../src/base/private-text.ts";
+import { handleOwnerRequest } from "../src/http/routes.ts";
 import { ChatCatalog, PRICING_VERSION, type CatalogFile } from "../src/chat/models.ts";
 import { PlatformChatModel } from "../src/chat/platform.ts";
 import type { ChatClaim, ChatPort, ChatReservation, Remembered, ReservationDecision } from "../src/chat/port.ts";
-import { PASS, PERSONA_BODY_CHARS, agentMessages, decisionPrompt, diaryPrompt, heardWords, wantsLong, joinedPersona, lifePrompt, memoryPrompt, mergeReplyMessages, parseDecision, parseFollowUps, parseLife, parseMemories, parseReply, parseSummary, personaTexts, promptContextCounts, replyPrompt, splitAction, splitCrisis, spoken } from "../src/chat/prompt.ts";
+import { PASS, splitAction, splitCrisis } from "../src/chat/prompt/marks.ts";
+import { PERSONA_BODY_CHARS, joinedPersona, personaTexts } from "../src/chat/prompt/persona.ts";
+import { agentMessages, decisionPrompt, parseDecision, promptContextCounts, replyPrompt } from "../src/chat/prompt.ts";
+import { diaryPrompt, lifePrompt, memoryPrompt, parseFollowUps, parseLife, parseMemories, parseSummary } from "../src/chat/prompt/background.ts";
+import { heardWords, wantsLong, mergeReplyMessages, parseReply } from "../src/chat/prompt/answer.ts";
+import { spoken } from "../src/chat/prompt/context.ts";
 import { knowledgeActivity, memoryActivity, sanitizeActivities, skillActivity } from "../src/chat/activities.ts";
 import { related, words } from "../src/chat/recall.ts";
-import { createModelCaller, ProviderError, readCompletion, type CallModel, type ClaudeClient, type ModelRequest } from "../src/chat/providers.ts";
+import { createModelCaller, ProviderError, type CallModel, type ClaudeClient, type ModelRequest } from "../src/chat/providers.ts";
+import { readCompletion } from "../src/connections/completion.ts";
 import { ChatReplies } from "../src/chat/replies.ts";
 import { SafetyPipeline } from "../src/chat/safety.ts";
 import { wayOut } from "../src/content/guard.ts";
 import { PostgresPersistenceError } from "../src/persistence/postgres/types.ts";
 import { chatFromEnvironment } from "../src/chat/setup.ts";
-import type { AuthenticatedOwnerSession, OwnerApiPort } from "../src/http/types.ts";
+import type { AuthenticatedOwnerSession } from "../src/base/session.ts";
+import type { OwnerApiPort } from "../src/owner/port.ts";
 
 const file: CatalogFile = {
   defaultModel: "big",
@@ -1258,7 +1265,7 @@ it("lists models with availability and checks the Owner's choice", async () => {
     saveSettings: async (_id: string, settings: unknown) => { saved.push(settings); return settings; } } as unknown as ChatPort;
   const session = { ownerId: owner, owner: {} as OwnerApiPort, chat: port } as AuthenticatedOwnerSession;
   const replies = new ChatReplies();
-  const get = (url: string, method = "GET", body?: unknown) => handleChatRequest({ method, url,
+  const get = (url: string, method = "GET", body?: unknown) => handleOwnerRequest({ method, url,
     headers: { "content-type": "application/json" }, ...(body === undefined ? {} : { body }) }, session, "t", replies, catalog);
   const listed = (await get("/v0/chat-models"))!;
   assert.deepEqual(listed.body, { defaultModel: "big", items: [
@@ -1266,13 +1273,13 @@ it("lists models with availability and checks the Owner's choice", async () => {
     { id: "small", name: "Small", provider: "claude", tier: "ECONOMY", inputPerMTok: 0.1, outputPerMTok: 0.5, available: true },
     { id: "cheap", name: "Cheap", provider: "other", tier: "ECONOMY", inputPerMTok: 0.2, outputPerMTok: 0.8, available: false },
   ] }, "a model switched off for now is listed as unavailable; one not enabled in the catalog is not listed");
-  const keyless = await handleChatRequest({ method: "GET", url: "/v0/chat-models" }, session, "t", replies, new ChatCatalog(file, {}));
+  const keyless = await handleOwnerRequest({ method: "GET", url: "/v0/chat-models" }, session, "t", replies, new ChatCatalog(file, {}));
   assert.deepEqual(keyless!.body, { items: [], defaultModel: null }, "models the platform has no key for are not listed");
   const allOff = { ...port, modelsEnabled: async (models: unknown[]) => models.map(() => false) } as ChatPort;
-  const off = await handleChatRequest({ method: "GET", url: "/v0/chat-models" }, { ...session, chat: allOff }, "t", replies, catalog);
+  const off = await handleOwnerRequest({ method: "GET", url: "/v0/chat-models" }, { ...session, chat: allOff }, "t", replies, catalog);
   assert.equal((off!.body as { defaultModel: unknown }).defaultModel, null);
-  assert.deepEqual((await handleChatRequest({ method: "GET", url: "/v0/chat-models" }, session, "t", replies))!.body, { items: [], defaultModel: null });
-  await assert.rejects(get("/v0/chat-models", "POST"), { code: "NOT_FOUND" });
+  assert.deepEqual((await handleOwnerRequest({ method: "GET", url: "/v0/chat-models" }, session, "t", replies))!.body, { items: [], defaultModel: null });
+  await assert.rejects(get("/v0/chat-models", "POST"), { code: "RESOURCE_NOT_FOUND" });
   const put = { groupActivity: "NORMAL", companionInteraction: "NORMAL", model: "cheap", revision: 1 };
   assert.equal((await get(`/v0/companions/${me}/chat-settings`, "PUT", put))!.status, 200);
   assert.deepEqual(saved, [{ ...put, voice: "kept" }], "any catalog model may be chosen, even one not usable right now");
@@ -1284,13 +1291,13 @@ it("lists models with availability and checks the Owner's choice", async () => {
   };
   assert.deepEqual([await titled(" 小澈 "), await titled("  "), await titled(null), await titled("字".repeat(20))],
     ["小澈", null, null, "字".repeat(20)]);
-  for (const bad of ["字".repeat(21), "小\n澈", 7]) await assert.rejects(titled(bad), { code: "INVALID_INPUT" });
+  for (const bad of ["字".repeat(21), "小\n澈", 7]) await assert.rejects(titled(bad), { code: "INVALID_REQUEST" });
   // 自动记忆: one of three, kept by the database when left out (sent as nothing).
   await get(`/v0/companions/${me}/chat-settings`, "PUT", { ...put, autoMemory: "SOMETIMES" });
   assert.equal((saved.at(-1) as unknown as { autoMemory?: string }).autoMemory, "SOMETIMES");
   await get(`/v0/companions/${me}/chat-settings`, "PUT", put);
   assert.equal("autoMemory" in (saved.at(-1) as unknown as object), false);
-  await assert.rejects(get(`/v0/companions/${me}/chat-settings`, "PUT", { ...put, autoMemory: "ALWAYS" }), { code: "INVALID_INPUT" });
+  await assert.rejects(get(`/v0/companions/${me}/chat-settings`, "PUT", { ...put, autoMemory: "ALWAYS" }), { code: "INVALID_REQUEST" });
   // 正则替换: the whole list, checked before it is saved; left out keeps the stored one.
   await get(`/v0/companions/${me}/chat-settings`, "PUT", { ...put, replyRules: [{ pattern: "（[^）]*）" }] });
   assert.deepEqual((saved.at(-1) as unknown as { replyRules?: unknown }).replyRules, [{ pattern: "（[^）]*）", flags: "g", replacement: "", enabled: true }]);
@@ -1299,21 +1306,21 @@ it("lists models with availability and checks the Owner's choice", async () => {
   await get(`/v0/companions/${me}/chat-settings`, "PUT", put);
   assert.equal("replyRules" in (saved.at(-1) as unknown as object), false);
   for (const bad of [[{ pattern: "(" }], "x", Array(11).fill({ pattern: "a" })]) {
-    await assert.rejects(get(`/v0/companions/${me}/chat-settings`, "PUT", { ...put, replyRules: bad }), { code: "INVALID_INPUT" });
+    await assert.rejects(get(`/v0/companions/${me}/chat-settings`, "PUT", { ...put, replyRules: bad }), { code: "INVALID_REQUEST" });
   }
   // 自带 Key 的家机写自己的生活: a boolean, kept when left out.
   await get(`/v0/companions/${me}/chat-settings`, "PUT", { ...put, ownKeyLife: true });
   assert.equal((saved.at(-1) as unknown as { ownKeyLife?: boolean }).ownKeyLife, true);
   await get(`/v0/companions/${me}/chat-settings`, "PUT", put);
   assert.equal("ownKeyLife" in (saved.at(-1) as unknown as object), false);
-  await assert.rejects(get(`/v0/companions/${me}/chat-settings`, "PUT", { ...put, ownKeyLife: "yes" }), { code: "INVALID_INPUT" });
+  await assert.rejects(get(`/v0/companions/${me}/chat-settings`, "PUT", { ...put, ownKeyLife: "yes" }), { code: "INVALID_REQUEST" });
   // 主动找你: the same.
   await get(`/v0/companions/${me}/chat-settings`, "PUT", { ...put, proactive: "OFTEN" });
   assert.equal((saved.at(-1) as unknown as { proactive?: string }).proactive, "OFTEN");
   await get(`/v0/companions/${me}/chat-settings`, "PUT", put);
   assert.equal("proactive" in (saved.at(-1) as unknown as object), false);
-  await assert.rejects(get(`/v0/companions/${me}/chat-settings`, "PUT", { ...put, proactive: "ALWAYS" }), { code: "INVALID_INPUT" });
-  await assert.rejects(get(`/v0/companions/${me}/chat-settings`, "PUT", { ...put, model: "ghost" }), { code: "INVALID_INPUT" });
+  await assert.rejects(get(`/v0/companions/${me}/chat-settings`, "PUT", { ...put, proactive: "ALWAYS" }), { code: "INVALID_REQUEST" });
+  await assert.rejects(get(`/v0/companions/${me}/chat-settings`, "PUT", { ...put, model: "ghost" }), { code: "INVALID_REQUEST" });
 });
 
 it("sets up chat from the environment: platform models with a key, otherwise the dev fake or nothing", () => {

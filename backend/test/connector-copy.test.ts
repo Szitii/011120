@@ -7,7 +7,7 @@ import { it } from "node:test";
 import { fileURLToPath } from "node:url";
 import type { ChatClaim } from "../src/chat/port.ts";
 import { agentMessages } from "../src/chat/prompt.ts";
-import { readCompletion } from "../src/chat/providers.ts";
+import { readCompletion } from "../src/connections/completion.ts";
 
 const connectors = fileURLToPath(new URL("../../connectors/", import.meta.url));
 

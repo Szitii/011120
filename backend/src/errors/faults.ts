@@ -8,7 +8,7 @@
  * database is what is broken, they wait for it.
  */
 import type { SqlExecutor } from "../persistence/postgres/types.ts";
-import { maskPrivate } from "./report.ts";
+import { maskForLog } from "./report.ts";
 
 export type FaultSource = "API" | "BACKGROUND";
 
@@ -30,7 +30,7 @@ export class ServerFaults {
    * control characters: PostgreSQL refuses a NUL in jsonb, and one such line would hold up all the others.
    */
   note(source: FaultSource, what: string): void {
-    this.#add(source, maskPrivate(what.slice(0, WHAT_CHARS * 2)).replace(/[\s\p{Cc}]+/gu, " ").trim().slice(0, WHAT_CHARS).toWellFormed() || "unknown", 1);
+    this.#add(source, maskForLog(what.slice(0, WHAT_CHARS * 2)).replace(/[\s\p{Cc}]+/gu, " ").trim().slice(0, WHAT_CHARS).toWellFormed() || "unknown", 1);
   }
 
   #add(source: FaultSource, what: string, times: number): void {

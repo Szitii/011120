@@ -90,7 +90,7 @@ it("says what stays of a persona, a private message and a counted text, and what
   assert.match(section(7), /记录里不写账号，只留那条内容的编号.*动态和评论里的也只计数，但会记下账号/);
   assert.match(rules, /p_outcome <> 'COUNTED' or p_surface in \('POST', 'COMMENT', 'COMPANION_POST'\) then o end/);
   assert.match(sql("202612230135_release_switches.sql"), /\('CONTENT_SEXUAL_BLOCK', false\)/);
-  assert.match(read("backend/src/admin/pages.ts"), /CONTENT_SEXUAL_BLOCK: "[^"]*打开之前先改隐私政策第 7 节/, "whoever turns it on is told that the policy says otherwise");
+  assert.match(read("backend/src/admin/pages/models.ts"), /CONTENT_SEXUAL_BLOCK: "[^"]*打开之前先改隐私政策第 7 节/, "whoever turns it on is told that the policy says otherwise");
 
   assert.equal(section(4).match(/家机发过的动态和评论（没有公开的也算）/g)?.length, 2, "for a key and for a program");
   assert.match(section(4), /没有公开的动态，不管是你自己账号发的还是别人发的，也不会/);
@@ -105,7 +105,7 @@ it("says what the phone's clock, the muted chats, the last diary and a handled a
   assert.match(sql("202612250151_unread_and_due.sql"), /add column muted_chats uuid\[\]/);
   assert.match(policy, /上一篇日记的开头（最多 200 字）/);
   assert.match(sql("202612250152_companion_care.sql"), /'lastEntry', \(select left\(x\.body, 200\)/);
-  assert.match(read("backend/src/connections/model.ts"), /diaryPrompt\(\{ \.\.\.job, lastEntry: null/, "the policy names it for DeepSeek alone");
+  assert.match(read("backend/src/chat/connected.ts"), /diaryPrompt\(\{ \.\.\.job, lastEntry: null/, "the policy names it for DeepSeek alone");
   assert.match(policy, /并记下谁处理的、做了什么/);
   assert.match(text("SENSITIVE_DATA"), /处理时写的说明会一直留在操作记录里/);
   assert.match(sql("202612250156_admin_console.sql"), /handled_note/);

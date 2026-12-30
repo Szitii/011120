@@ -6,7 +6,8 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import type { ChatClaim, Remembered } from "../../src/chat/port.ts";
-import { parseReply, splitCrisis, splitVoice, unvoiced } from "../../src/chat/prompt.ts";
+import { parseReply } from "../../src/chat/prompt/answer.ts";
+import { splitCrisis, splitVoice, unvoiced } from "../../src/chat/prompt/marks.ts";
 
 export interface Persona { name: string; summary: string; traits: string; example?: string }
 export interface Turn { who: "owner" | "companion"; at: string; text: string; voice?: boolean }

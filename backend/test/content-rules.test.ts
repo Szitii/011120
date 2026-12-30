@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { contentCategory, type ContentCategory } from "../src/content/rules.ts";
 import { BREAKS, FINE } from "./content-corpus.ts";
+import { cpuTime } from "./cpu-time.ts";
 
 const labelled = Object.entries(BREAKS).flatMap(([category, lines]) => lines.map(line => [line, category as ContentCategory] as const));
 
@@ -104,11 +105,7 @@ describe("content rules (内容底线)", () => {
     const LONG = 128 * 1024;
     const atOnce = (run: () => unknown, name: string): void => {
       const tries: number[] = [];
-      do {
-        const started = performance.now();
-        run();
-        tries.push(performance.now() - started);
-      } while (tries.at(-1)! >= 1_000 && tries.length < 3);
+      do tries.push(cpuTime(run)); while (tries.at(-1)! >= 1_000 && tries.length < 3);
       assert.ok(tries.at(-1)! < 1_000, `${JSON.stringify(name)} took ${tries.map(Math.round).join(", ")} ms`);
     };
     const runs = [["a", "\u0301"], ["做爱 年龄", " "], ["做爱 age", "\n"], ["做爱 17", " "], ["做爱 有个女儿", ","], ["", "1 "], ["", "十 "], ["", "17岁"]].map(([start, run]) => start + run!.repeat(Math.ceil(LONG / run!.length)));

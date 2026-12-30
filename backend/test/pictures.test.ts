@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { handleChatRequest } from "../src/chat/http.ts";
+import { handleOwnerRequest } from "../src/http/routes.ts";
 import { ChatCatalog, type CatalogFile } from "../src/chat/models.ts";
 import { pictureType, storagePictures, type Pictures } from "../src/chat/pictures.ts";
 import { PlatformChatModel } from "../src/chat/platform.ts";
@@ -8,10 +8,14 @@ import type { ChatClaim, ChatPort, ChatReservation, HistoryImage, Picture } from
 import { PostgresChatAdapter } from "../src/chat/postgres.ts";
 import { agentMessages, parseSeen, replyPrompt, seePrompt, withPictures } from "../src/chat/prompt.ts";
 import { createModelCaller, ProviderError, type CallModel, type ClaudeClient, type ModelRequest } from "../src/chat/providers.ts";
-import { ChatReplies, type ChatModel, type ReplyTrace, type SeeAnswer, type SeeJob } from "../src/chat/replies.ts";
-import { ConnectedChatModel } from "../src/connections/model.ts";
+import { ChatReplies } from "../src/chat/replies.ts";
+import type { ChatModel, SeeAnswer, SeeJob } from "../src/chat/model.ts";
+import type { ReplyTrace } from "../src/chat/trace.ts";
+import { ConnectedChatModel } from "../src/chat/connected.ts";
 import { SecretBox } from "../src/connections/secret-box.ts";
-import type { AuthenticatedOwnerSession, MvpHttpRequest, OwnerApiPort } from "../src/http/types.ts";
+import type { AuthenticatedOwnerSession } from "../src/base/session.ts";
+import type { MvpHttpRequest } from "../src/base/http.ts";
+import type { OwnerApiPort } from "../src/owner/port.ts";
 import { PostgresPersistenceError, type SqlExecutor } from "../src/persistence/postgres/types.ts";
 
 const companion = "00000000-0000-0000-0000-0000000002a1";
@@ -345,8 +349,8 @@ it("routes a message with pictures: 1 to 4 files of the chat folder, words optio
   const pictures: Pictures = async () => null;
   const replies = { kick: (...args: unknown[]) => { kicks.push(args); } } as unknown as ChatReplies;
   const session: AuthenticatedOwnerSession = { ownerId: "00000000-0000-0000-0000-0000000001a1", owner: {} as OwnerApiPort, chat: port, pictures };
-  const send = (body: unknown) => handleChatRequest(request(`chats/${chatId}/messages`, body), session, "trace", replies);
-  const refused = (body: unknown) => send(body).then(() => "ok", (error: PostgresPersistenceError) => error.code);
+  const send = (body: unknown) => handleOwnerRequest(request(`chats/${chatId}/messages`, body), session, "trace", replies);
+  const refused = (body: unknown) => send(body).then(() => "ok", (error: { code?: string }) => error.code);
 
   assert.equal((await send({ body: " 看我做的面 ", images: [{ path: one, width: 800, height: 600 }, { path: two }] }))!.status, 201);
   assert.equal((await send({ images: [{ path: one }] }))!.status, 201);
@@ -361,7 +365,7 @@ it("routes a message with pictures: 1 to 4 files of the chat folder, words optio
     { body: "x", images: [{ path: one.toUpperCase() }] }, { body: "x", images: [{ path: one, width: 0 }] }, { body: "x", images: [{ path: one, height: 1.5 }] },
     { body: "x", images: [{ path: one, width: "800" }] }, { body: "x", images: [{ path: one, alt: "面" }] },
     { body: "x", images: [one, two, three, one, two].map(path => ({ path })) }]) {
-    assert.equal(await refused(body), "INVALID_INPUT", JSON.stringify(body).slice(0, 80));
+    assert.equal(await refused(body), "INVALID_REQUEST", JSON.stringify(body).slice(0, 80));
   }
   assert.equal(sends.length, 0, "nothing refused reaches the database");
   refuse = new PostgresPersistenceError("INVALID_STATE", "image limit reached");

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { contentHash } from "../src/companion-import/canonical.ts";
-import { hasInternalModelLeak, hasLocalToolPayload, stripModelInternalMarkup } from "../src/chat/internal-output.ts";
+import { contentHash } from "../src/base/canonical.ts";
+import { hasInternalModelLeak, hasLocalToolPayload, stripModelInternalMarkup } from "../src/base/internal-output.ts";
 import { SafetyPipeline, screenLocalAgentOutput } from "../src/chat/safety.ts";
 
 describe("deterministic safety boundary", () => {

@@ -1,3 +1,5 @@
+// Copied from backend/src/base/internal-output.ts by connectors/copy-platform.mjs. Change it there.
+/** What a model writes that is not for anybody to read (its thinking, tool calls, paths on a computer): found, and taken out. */
 // Keep the DSML separator variants aligned with the platform's chat display filter.
 const TOOL_NAME = "(?:function_calls?|antml:function_calls|minimax:tool_call|tool_calls?|tool_response|tool_use|tool_result|function_result|invoke|parameter|think|thinking|thought)";
 const DSML = "[|｜耳│┃¦∣][|｜耳│┃¦∣\\s]*DSML(?:\\s*[|｜耳│┃¦∣][|｜耳│┃¦∣\\s]*([\\w:-]*)|(?=\\s|$))";
@@ -13,16 +15,16 @@ const TOOL_PAYLOAD = /(?:<\|(?:tool|function|python)_|\[(?:TOOL_CALLS|TOOL_RESUL
 
 // Normalize only for detection so visible prose keeps its original characters. Marks above and below
 // letters go first: putting a long run of them in order takes the square of its length.
-function detectionText(text: string): string {
+function detectionText(text        )         {
   return text.replace(/\p{M}+/gu, "").normalize("NFKC").replace(/\p{Cf}/gu, "");
 }
 
-export function hasInternalModelLeak(text: string): boolean {
+export function hasInternalModelLeak(text        )          {
   const normalized = detectionText(text);
   return MARKER_HINT.test(normalized) || TRUNCATED_MARKER.test(normalized);
 }
 
-export function hasLocalFilePath(text: string): boolean {
+export function hasLocalFilePath(text        )          {
   return PATH_HINT.test(detectionText(text).replace(/%2f/gi, "/").replace(/%5c/gi, "\\"));
 }
 
@@ -30,8 +32,8 @@ export function hasLocalFilePath(text: string): boolean {
 const MAX_OPEN = 100;
 
 /** Remove nested model control blocks while preserving complete surrounding prose. */
-export function stripModelInternalMarkup(text: string): { text: string; stripped: boolean; malformed: boolean } {
-  const open: string[] = [];
+export function stripModelInternalMarkup(text        )                                                          {
+  const open           = [];
   let offset = 0;
   let cleaned = "";
   let malformed = false;
@@ -57,6 +59,6 @@ export function stripModelInternalMarkup(text: string): { text: string; stripped
   return { text: cleaned.trim(), stripped: offset > 0 || !!truncated, malformed: malformed || open.length > 0 || !!truncated };
 }
 
-export function hasLocalToolPayload(text: string): boolean {
+export function hasLocalToolPayload(text        )          {
   return hasInternalModelLeak(text) || TOOL_PAYLOAD.test(detectionText(text));
 }
