@@ -175,3 +175,17 @@ it("builds every server image from exact versions, the same Node in all three", 
   assert.deepEqual(from.filter(image => !/:v?\d+\.\d+\.\d+(-|$)/.test(image)), []);
   assert.equal(new Set(from.filter(image => image.startsWith("node:"))).size, 1, "raised in all of them at once");
 });
+
+it("lets the node user read whatever a server image copies in, however strict the umask of the checkout was", () => {
+  for (const file of ["Dockerfile", "Dockerfile.admin", "Dockerfile.web"]) {
+    const stage = readFileSync(file, "utf8").split(/^FROM /m).at(-1)!; // the one that runs
+    const [before, opened, after] = stage.split(/^RUN chmod -R a\+rX (.+)$/m);
+    assert.ok(opened, `${file} opens nothing`);
+    assert.doesNotMatch(after!, /^COPY /m, `${file} copies after it opened`);
+    // What each COPY makes, but for programs taken from another image, which bring their own modes.
+    const made = [...before!.matchAll(/^COPY (.+)$/gm)].map(m => m[1]!.split(" ")).filter(words => !words.at(-1)!.startsWith("/"))
+      .flatMap(words => words.at(-1) === "./" ? words.slice(0, -1) : [words.at(-1)!]);
+    assert.ok(made.length > 0);
+    assert.deepEqual(made.filter(name => !opened!.split(" ").some(open => name === open || name.startsWith(`${open}/`))), [], `${file} leaves these as they were`);
+  }
+});
