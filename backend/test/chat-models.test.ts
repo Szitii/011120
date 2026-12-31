@@ -1374,4 +1374,12 @@ it("names a connection that broke by Node's code for it, whoever asked: our own 
   }
   // Nobody listens there any more.
   assert.deepEqual(await faults(), ["NETWORK_ECONNREFUSED", "NETWORK_ECONNREFUSED"]);
+  // The same with the SDK the server loads for itself, at the first call.
+  const before = process.env.ANTHROPIC_BASE_URL;
+  process.env.ANTHROPIC_BASE_URL = open;
+  try {
+    assert.equal(await createModelCaller(catalog)(catalog.models[0]!, request).then(() => "answered", faultOf), "NETWORK_ECONNREFUSED");
+  } finally {
+    if (before === undefined) delete process.env.ANTHROPIC_BASE_URL; else process.env.ANTHROPIC_BASE_URL = before;
+  }
 });

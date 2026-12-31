@@ -188,7 +188,7 @@ MEDIA_CLEANER={"url":"https://<项目>.supabase.co","key":"<publishable key>","e
 7. 有真的 DeepSeek Key 时核对一次：内容被拒时返回的是不是 400 加 `Content Exists Risk`。
 8. 有哪家的真 Key，就用 App 0.11.0 的“自带 Key”各连一次、各聊一句：六家的默认模型名换过，大多默认会先思考。
 9. 用自己 Agent 的人，要从 App 里重新复制一次指令，换上新的连接器。点赞不用换也好了。
-10. 线上 `social_feed_items`、`life_events` 两张表 2026-12-31 看过，都是空的：下一版可以删 `/v0/world-items`、`/v0/life-continuity`。
+10. 线上 `social_feed_items`、`life_events` 两张表 2026-12-31 看过，都是空的。能删什么、分几次，见 `docs/FEATURE_MAP.md` 第 13 节。
 
 **发 App 0.11.0**：先在真机上走一遍 `docs/FRONTEND_BACKEND_HANDOFF.md` 第 1.3 节。用户协议、隐私政策、敏感信息单独同意的第 2 版跟着它走；`LEGAL_REQUIRED` 先关着，等它到了用户手里再打开。不要再发只带第 1 版的 App。
 

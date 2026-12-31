@@ -1,10 +1,11 @@
 /** 私信 between people (contracts/dms.ts): starting one, its messages, accepting or declining it, and reporting. */
 import { PostgresPersistenceError } from "../persistence/postgres/types.ts";
 import type { AuthenticatedOwnerSession } from "../base/session.ts";
-import type { MvpHttpRequest, MvpHttpResponse } from "../base/http.ts";
+import { RequestProblem, type MvpHttpRequest, type MvpHttpResponse } from "../base/http.ts";
 import type { ChatShareInput } from "../../../contracts/chat.ts";
 import type { ChatPort } from "../chat/port.ts";
 import { SafetyPipeline } from "../chat/safety.ts";
+import { ContentNotAllowed } from "../content/guard.ts";
 import { invalid, notFound, id, body, retryKey, text, cursor } from "../base/fields.ts";
 import { sentShare, REPORT_REASONS } from "../base/route.ts";
 
@@ -25,11 +26,23 @@ const DM_REFUSALS: readonly (readonly [string, number, string])[] = [
 
 /**
  * /v0/dms...: 私信 between people (contracts/dms.ts). Off (the operators' switch USER_DMS): every
- * route answers 403 DMS_OFF, whatever it is asked.
+ * route answers 403 DMS_OFF, whatever it is asked. The database looks at the switch with every call (dm_me), so it is
+ * asked for here only when a request is refused before it gets there: an open conversation is read every few seconds.
  */
 export async function dmRoute(request: MvpHttpRequest, session: AuthenticatedOwnerSession, port: ChatPort, url: URL, path: string[],
   response: (status: number, payload: unknown) => MvpHttpResponse): Promise<MvpHttpResponse> {
-  if ((await port.features() as { userDms?: unknown }).userDms !== true) return response(403, { code: "DMS_OFF" });
+  const answer = await answered(request, session, port, url, path, response).catch((error: unknown) => {
+    if (error instanceof RequestProblem || error instanceof ContentNotAllowed) return error;
+    throw error;
+  });
+  const refused = answer instanceof Error;
+  if ((refused || answer.status === 422) && (await port.features() as { userDms?: unknown }).userDms !== true) return response(403, { code: "DMS_OFF" });
+  if (refused) throw answer;
+  return answer;
+}
+
+async function answered(request: MvpHttpRequest, session: AuthenticatedOwnerSession, port: ChatPort, url: URL, path: string[],
+  response: (status: number, payload: unknown) => MvpHttpResponse): Promise<MvpHttpResponse> {
   const method = request.method.toUpperCase();
   const [, , first, part, last] = path;
   /** The words and the share of a message: either may be left out, not both. */

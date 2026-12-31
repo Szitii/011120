@@ -3,7 +3,7 @@
  * Two ways in: the official Claude SDK, and the OpenAI-style /chat/completions format that most
  * other providers (OpenAI, DeepSeek, Qwen, Kimi, GLM, OpenRouter) accept.
  */
-import Anthropic from "@anthropic-ai/sdk";
+import type Anthropic from "@anthropic-ai/sdk";
 import { setTimeout as delay } from "node:timers/promises";
 import type { CallPurpose, CatalogModel, ChatCatalog, Sampling } from "./models.ts";
 import type { Picture } from "./port.ts";
@@ -204,22 +204,23 @@ const againIn = (error: unknown): number | undefined => {
  */
 export function createModelCaller(catalog: ChatCatalog, deps: {
   readonly fetch?: typeof fetch;
-  readonly claude?: (apiKey: string) => ClaudeClient;
+  readonly claude?: (apiKey: string) => ClaudeClient | Promise<ClaudeClient>;
   readonly now?: () => number;
   readonly wait?: (ms: number, signal: AbortSignal) => Promise<unknown>;
 } = {}): CallModel {
   const fetcher = deps.fetch ?? fetch;
-  const makeClaude = deps.claude ?? ((apiKey: string) => new Anthropic({ apiKey, maxRetries: 1 }));
+  // Loaded with the first call: it takes some 25 MB, and the catalog may have no Claude model at all.
+  const makeClaude = deps.claude ?? (async (apiKey: string) => new (await import("@anthropic-ai/sdk")).default({ apiKey, maxRetries: 1 }));
   const now = deps.now ?? Date.now;
   const wait = deps.wait ?? ((ms: number, signal: AbortSignal) => delay(ms, undefined, { signal }));
   const clients = new Map<string, ClaudeClient>();
   const benched = new Map<string, number>();
-  const callWith = (apiKey: string, model: CatalogModel, request: ModelRequest): Promise<ModelResult> => {
+  const callWith = async (apiKey: string, model: CatalogModel, request: ModelRequest): Promise<ModelResult> => {
     const provider = catalog.provider(model);
     if (provider.kind === "openai-compatible") return callOpenAiCompatible(fetcher, provider.baseUrl!, apiKey, model, request);
     let client = clients.get(apiKey);
     if (client === undefined) {
-      client = makeClaude(apiKey);
+      client = await makeClaude(apiKey);
       clients.set(apiKey, client);
     }
     return callClaude(client, model, request);

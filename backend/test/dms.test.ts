@@ -4,6 +4,7 @@ import { handleOwnerRequest } from "../src/http/routes.ts";
 import type { ChatPort } from "../src/chat/port.ts";
 import { PostgresChatAdapter } from "../src/chat/postgres.ts";
 import type { ChatReplies } from "../src/chat/replies.ts";
+import { ContentNotAllowed } from "../src/content/guard.ts";
 import type { AuthenticatedOwnerSession } from "../src/base/session.ts";
 import type { MvpHttpRequest, MvpHttpResponse } from "../src/base/http.ts";
 import type { OwnerApiPort } from "../src/owner/port.ts";
@@ -16,17 +17,18 @@ const message = "00000000-0000-0000-0000-00000000dd02";
 const post = "00000000-0000-0000-0000-00000000f001";
 const replies = { kick: () => undefined } as unknown as ChatReplies;
 
-/** A port that records the 私信 calls; `on` is the operators' switch, `refuse` what the database says no with. */
+/** A port that records the 私信 calls; `on` is the operators' switch (the database looks at it with every call), `refuse` what the database says no with. */
 function setup(on = true) {
   const calls: unknown[][] = [];
-  const state: { refuse?: Error } = {};
+  const state: { refuse?: Error; asked: number } = { asked: 0 };
   const record = (name: string) => async (...args: unknown[]) => {
     if (state.refuse) throw state.refuse;
+    if (!on) throw new PostgresPersistenceError("INVALID_STATE", "user dms off");
     calls.push([name, ...args.filter(a => typeof a !== "string" || !/^[a-f0-9]{64}$/.test(a))]);
     return { ok: name };
   };
   const port = {
-    features: async () => ({ userDms: on }),
+    features: async () => { state.asked += 1; return { userDms: on }; },
     dmList: record("dmList"), dmStart: record("dmStart"), dmSend: record("dmSend"), dmMessages: record("dmMessages"),
     dmRead: record("dmRead"), dmAnswer: record("dmAnswer"), dmReport: record("dmReport"),
   } as unknown as ChatPort;
@@ -39,18 +41,20 @@ function setup(on = true) {
   return { calls, state, call, refused };
 }
 
-it("answers every 私信 route with 403 DMS_OFF while the switch is off, before looking at the request", async () => {
-  const { calls, refused } = setup(false);
+it("answers every 私信 route with 403 DMS_OFF while the switch is off, whatever it is asked", async () => {
+  const { calls, state, refused } = setup(false);
   for (const [method, path, body] of [["GET", "dms"], ["POST", "dms", { recipientId: "nope" }], ["GET", `dms/${conversation}/messages`],
     ["POST", `dms/${conversation}/messages`, { body: "password: hunter2" }], ["PUT", `dms/${conversation}/read`], ["POST", `dms/${conversation}/accept`],
     ["POST", `dms/${conversation}/decline`], ["POST", `dms/messages/${message}/report`, { reason: "SPAM" }], ["DELETE", "dms/x/y/z"]] as const) {
     assert.equal(await refused(method, path, body), "403 DMS_OFF", `${method} ${path}`);
   }
+  state.refuse = new ContentNotAllowed();
+  assert.equal(await refused("POST", "dms", { recipientId: person, body: "hi" }), "403 DMS_OFF", "also what the content rules stop on the way");
   assert.deepEqual(calls, []);
 });
 
 it("lists the boxes, writes to a person and in a conversation, reads, answers and reports", async () => {
-  const { calls, call } = setup();
+  const { calls, state, call } = setup();
   assert.equal((await call("GET", "dms")).status, 200);
   assert.equal((await call("GET", "dms?box=requests&cursor=2026-12-10T10:00:00.123456Z|" + conversation.toUpperCase())).status, 200);
   const started = await call("POST", "dms", { recipientId: person, body: "  你好呀  " });
@@ -76,6 +80,7 @@ it("lists the boxes, writes to a person and in a conversation, reads, answers an
     ["dmAnswer", conversation, true], ["dmAnswer", conversation, false],
     ["dmReport", message, "HARASSMENT", "一直骚扰"], ["dmReport", message, "SPAM", ""],
   ], "words are trimmed and scanned (telephone numbers and e-mail addresses go as written); a share may go alone");
+  assert.equal(state.asked, 0, "the switch is left to the database: an open conversation is read every few seconds");
 });
 
 it("refuses what is malformed or unsafe before the database, and names the database's refusals", async () => {
