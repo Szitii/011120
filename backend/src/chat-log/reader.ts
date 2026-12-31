@@ -25,9 +25,9 @@ const PROCESS = fileURLToPath(new URL("./read-process.ts", import.meta.url));
 /** The largest export of ordinary talk takes a second or two on a good machine. */
 const WITHIN_MS = 20_000;
 /**
- * Its heap, for an export of up to 512 KB and for a longer one. The machine has 512 MB for everything: with the small
- * space for what is new (Node would take up to 48 MB) such a process holds 60 to 160 MB for talk as people have it, and
- * about 100 and 200 MB at the most.
+ * Its heap, for an export of up to 512 KB and for a longer one. With the small space for what is new (Node would take
+ * up to 48 MB) such a process holds 60 to 160 MB for talk as people have it, and about 100 and 200 MB at the most.
+ * The machine has 256 MB for everything, so part of that is in its swap (fly.toml).
  */
 const HEAP_MB = [64, 128] as const;
 

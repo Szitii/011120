@@ -49,7 +49,13 @@ create role support_amy login password '另一个长密码' in role companion_su
 
 后台跑在 Fly.io 应用 `companion-social-admin`(东京)上,**没有公网地址**,只在你的 Tailscale 网络里能看到。打开 `http://companion-admin/` 时,Tailscale 会告诉后台是谁的账号在访问;名单里的人用他自己的数据库账号操作,不在名单里的一律拒绝。不用口令,也不用开终端。
 
-**平时用**:设备装好 Tailscale 并登录名单里的账号,浏览器打开 `http://companion-admin/`。
+**平时用**:为了省钱,后台平时停着(见 `DEPLOY.md` 的“Fly 的花费”)。**每天至少开一次**,看危机提醒、举报和客服对话。
+
+1. 开:`fly machine start 8d96100f039038 -a companion-social-admin`,等大约半分钟。
+2. 设备装好 Tailscale 并登录名单里的账号,浏览器打开 `http://companion-admin/`。
+3. 用完停:`fly machine stop 8d96100f039038 -a companion-social-admin`。停着不影响 App,也不丢数据。
+
+机器编号变了就用 `fly machine list -a companion-social-admin` 查。重新部署后台以后看一眼,开着就停掉。
 
 模型开关页上能选的厂商和模型,来自部署时仓库里的模型清单 `backend/config/chat-models.json`(和 API 服务器是同一份)。另外两行不在清单里:「主人自带的 Key」和「主人自己的 Agent(外部地址)」。
 

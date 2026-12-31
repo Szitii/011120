@@ -90,9 +90,13 @@ export class RequestLimits {
   }
 }
 
-/** Request bodies in memory at once over the whole server (it has 512 MB), and announced by one caller. The largest single one is 4.5 MB. */
-const MAX_HELD_BYTES = 64 * 1024 * 1024;
-const MAX_HELD_BY_ONE = 12 * 1024 * 1024;
+/**
+ * Request bodies in memory at once over the whole server, and announced by one caller. The largest single one is 4.5 MB.
+ * The machine has 256 MB (fly.toml) and the server takes about 150 of them before the first body; each byte of a body
+ * is there several times while it is read.
+ */
+const MAX_HELD_BYTES = 12 * 1024 * 1024;
+const MAX_HELD_BY_ONE = 6 * 1024 * 1024;
 /** A message is this small: it goes through also while a few callers fill the room with files that never end. */
 const SMALL_BYTES = 64 * 1024;
 

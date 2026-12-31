@@ -77,9 +77,10 @@ App 的版本号是另一处：`frontend/app.json` 的 `version`。安装包、�
 **请求太多、数据库太慢时会怎样**：
 
 - 一个人请求太多，服务器回 429 `RATE_LIMITED`，写明等几秒。正常用 App 碰不到：一台手机最忙时每分钟约 80 个请求，限额是每位主人一次 600 个、每秒补 10 个。没登录的请求按来源地址算，一次 120 个、每秒补 1 个；带着登录、但服务器还没见过的（刚登录、刚刷新过登录、服务器刚重启），按地址另算，一次 600 个、每秒补 10 个，登录有效就还回去。同一个网络里已经登录好的人不受影响。导入角色卡和聊天记录更严：一次 20 个，每 5 分钟补 1 个。限额写在 `backend/src/http/limits.ts`，记在内存里，重启清零。
-- 整理一份聊天记录时，机器上会多一个进程，几秒就结束，平常多用 60 到 160 MB 内存；整理不完的那一次回 413，日志里留一行 `export_too_much`（`of` 是 `TIME` 时间不够，或 `MEMORY` 内存不够），别人不受影响。
+- 整理一份聊天记录时，机器上会多一个进程，几秒就结束，平常多用 60 到 160 MB 内存（机器只有 256 MB，放不下的在备用内存里）；整理不完的那一次回 413，日志里留一行 `export_too_much`（`of` 是 `TIME` 时间不够，或 `MEMORY` 内存不够），别人不受影响。
 - 数据库一条语句最多跑 10 秒，超过就停掉，用户看到"服务暂时不可用"，不会一直转圈。数据库断线或重启时，正在跑的那条失败，服务器自己换新连接，定时任务下一轮接着跑，不用重启。
-- 同时最多 1000 个请求，再多的在 Fly 那边排队（`fly.toml` 的 `[http_service.concurrency]`）。
+- 同时最多 500 个请求，再多的在 Fly 那边排队（`fly.toml` 的 `[http_service.concurrency]`）。
+- 正在上传的内容加起来最多 12 MB，一个人最多 6 MB（`limits.ts`）。满了以后，大的上传回 503"请稍后再试"，发文字消息不受影响。
 - 以后要是在 Fly 前面再加一层代理（比如 Cloudflare），`Fly-Client-IP` 会变成那层代理的地址，所有没登录的人会算成同一个，`limits.ts` 里按地址的那部分要先改。
 
 **新迁移**：从 `202611270069` 起，每个迁移执行完会把自己的文件名写进 `companion_private.schema_migrations`（文件末尾的 `insert into companion_private.schema_migrations(name) values ('<文件名>');`），`migrate.sh` 只看这张表，按文件名顺序补执行没记录的：新增迁移不用登记到任何清单，合并进 main 就会在下次部署时执行。每个迁移文件自己是一个事务，作为一条消息整个发出去：中途出错整个文件不生效，网络慢也不会把正在用的表锁很久。要改的表正被别的东西占着时最多等 3 秒，等不到就停下，过几分钟再运行一次。没有那一行 `insert` 的迁移会被拒绝执行。更早的迁移没有记录，线上都已经执行过。改过数据库函数的，要连同 `backend/supabase/current/` 一起提交，做法见 [AGENTS.md](../../AGENTS.md) 的“迁移”。
@@ -566,6 +567,16 @@ JSON
 **依赖的新版本**：照 `.github/dependabot.yml`，GitHub 每周看一次，有新版本就开 PR：根目录的 npm 包一个，镜像的每样一个。App 的包要跟着 Expo 一起升，所以只开修漏洞的。照平常的 PR 看，检查绿了再合并；`pg`、Claude SDK 和历法库的版本由测试锁着，要在那个 PR 里一起改 `backend/test/persistence-contract.test.ts`。`@types/node` 的大版本跟着镜像里的 Node 走，Dependabot 不提它，换 Node 大版本时一起改。
 
 三个镜像用的版本都写死，同一个提交构建两次才是同一个东西：Node 在 `Dockerfile`、`Dockerfile.admin` 和 `Dockerfile.web`（两处），要一起改，测试会查；安装包用的在 `frontend/eas.json`，测试不查，也要一起改；Tailscale 在 `Dockerfile.admin`。Node 只自动开小版本的 PR，换大版本由人决定。
+
+## Fly 的花费
+
+目标是每月用量不超过免费套餐的 5 美元。超过以后整月从头计费，见 [Fly 的说明](https://docs.fly.io/about/free-plan)。看这个月用了多少：`fly billing usage -o personal --by app`。
+
+- **API 服务器**：256 MB，常开，每月约 3 美元。平时占约 170 MB，另有 512 MB 备用内存（硬盘上的，慢）。
+- **管理后台**：平时停着，用时再开，每天最好不超过 12 小时。开和停见 `ADMIN_CONSOLE.md` 的"平时用"。
+- 免费套餐最多 3 台机器，部署 API 时会临时多一台。
+
+**内存不够了怎么看**：`fly machine status <机器编号> -a companion-social-api` 的事件里有 `oom_killed=true`，或者日志里经常有 `export_too_much`、`SERVICE_UNAVAILABLE`。这时把 `fly.toml` 的 `memory` 改回 `512mb` 再部署，每月多约 2 美元，会超出免费额度。
 
 ## 说明
 
