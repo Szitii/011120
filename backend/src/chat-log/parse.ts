@@ -26,7 +26,7 @@ export interface ChatLog { readonly format: ChatLogFormat; readonly speakers: re
 
 /**
  * The largest export taken, as the request body it arrives in. The whole of it is in memory while it
- * is read (the request, its text, the parsed export), several times its size, on a machine of 512 MB.
+ * is read (the request, its text, the parsed export), several times its size, on a machine of 256 MB.
  */
 export const MAX_CHAT_LOG_BYTES = 4 * 1024 * 1024;
 /** A message longer than this is a pasted document, not something said in a chat. */
