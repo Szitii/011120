@@ -1,7 +1,6 @@
 import {
   applyDayChange,
   changeDay,
-  CUSTOM_LIMIT,
   readHiddenFirsts,
   setFirstHidden,
   dayIssue,
@@ -51,7 +50,6 @@ type Form =
   | { kind: "first"; id: string; hidden: boolean }
   | { kind: "add" }
   | { kind: "edit"; id: string; original: string; editable: boolean }
-  | { kind: "cleanup"; id: string }
   | { kind: "delete"; id: string; original: string; editable: boolean };
 
 export function ImportantDaysScreen({ client, scope, onBack }: { client: ChatClient; scope: HomeScope; onBack?: () => void }) {
@@ -186,33 +184,22 @@ export function ImportantDaysScreen({ client, scope, onBack }: { client: ChatCli
           return;
         }
         case "add":
-        case "edit": {
-          if (form.kind === "edit" && form.editable) {
-            const changed = await changeDay(client, id, form.id, { title: title.trim(), date });
-            if (changed === "gone") {
-              if (alive.current) setError("这个日子已经在别的设备上删除了。");
-              reload(value => value + 1);
-              return;
-            }
-            if (changed !== "unsupported") { saved = changed; break; }
-            if (customCount >= CUSTOM_LIMIT) {
-              if (alive.current) setError("已存满 20 个日子，服务器更新前，编辑需要一个空位。");
-              return;
-            }
-          }
-          if (!client.addCompanionDay || (form.kind === "edit" && (!form.editable || !client.deleteCompanionDay))) return;
+          if (!client.addCompanionDay) return;
           command.current ??= createCommandKey("day");
           saved = await client.addCompanionDay(id, { title: title.trim(), date }, command.current);
-          if (form.kind === "edit" && saved.id !== form.id) {
-            if (alive.current) {
-              setData({ ...data, items: applyDayChange(data.items, undefined, saved) });
-              setForm({ kind: "cleanup", id: form.id });
-            }
-            await client.deleteCompanionDay!(id, form.id);
+          break;
+        case "edit": {
+          const { updateCompanionDay } = client;
+          if (!form.editable || !updateCompanionDay) return;
+          const changed = await changeDay({ updateCompanionDay }, id, form.id, { title: title.trim(), date });
+          if (changed === "gone") {
+            if (alive.current) setError("这个日子已经在别的设备上删除了。");
+            reload(value => value + 1);
+            return;
           }
+          saved = changed;
           break;
         }
-        case "cleanup":
         case "delete":
           if (!client.deleteCompanionDay) return;
           await client.deleteCompanionDay(id, form.id);
@@ -337,7 +324,7 @@ export function ImportantDaysScreen({ client, scope, onBack }: { client: ChatCli
               const highlight = row.key === nearestUpcomingKey;
               const attr = row.attribution;
               const interactive = !loadError && (row.first ? !preferenceError : row.deletable);
-              const editable = row.deletable && Boolean(client.addCompanionDay);
+              const editable = row.deletable && Boolean(client.updateCompanionDay);
               return (
                 <PressableScale
                   key={row.key}
@@ -391,15 +378,15 @@ export function ImportantDaysScreen({ client, scope, onBack }: { client: ChatCli
     <BottomSheet
       glass
       visible={!!form}
-      title={form?.kind === "first" ? title : form?.kind === "edit" ? "编辑纪念日" : form?.kind === "cleanup" ? "新记录已保存" : form?.kind === "delete" ? "删除重要日子" : "新增"}
+      title={form?.kind === "first" ? title : form?.kind === "edit" ? "编辑纪念日" : form?.kind === "delete" ? "删除重要日子" : "新增"}
       actions={
         <View style={styles.sheetFooterActions}>
           {form?.kind === "first" && <Button label={form.hidden ? "恢复显示" : "在这台设备上隐藏"}
             disabled={busy || !preferencesReady || preferenceError} onPress={() => void save()} />}
-          {(form?.kind === "add" || (form?.kind === "edit" && form.editable) || form?.kind === "cleanup" || form?.kind === "delete") && (
+          {(form?.kind === "add" || (form?.kind === "edit" && form.editable) || form?.kind === "delete") && (
             <Button
               primary
-              label={busy ? "正在保存…" : form?.kind === "cleanup" ? "重试清理旧记录" : form?.kind === "delete" ? "确认删除" : "保存"}
+              label={busy ? "正在保存…" : form?.kind === "delete" ? "确认删除" : "保存"}
               disabled={busy || blocked}
               onPress={() => void save()}
             />
@@ -433,7 +420,6 @@ export function ImportantDaysScreen({ client, scope, onBack }: { client: ChatCli
       avoidKeyboard
       onClose={() => {
         if (pending.current) return;
-        if (form?.kind === "cleanup") reload(value => value + 1);
         setForm(undefined);
       }}
     >
@@ -443,7 +429,6 @@ export function ImportantDaysScreen({ client, scope, onBack }: { client: ChatCli
           <Text style={s.body}>{formatDayDotDate(date)}</Text>
           <Text style={s.meta}>根据历史记录自动生成，日期无法修改。隐藏后可以在纪念日列表中恢复。</Text>
         </>}
-        {form?.kind === "cleanup" && <Text style={s.body}>{busy ? "正在清理旧记录…" : "旧记录未能确认删除。可以重试，或关闭后检查列表。"}</Text>}
         {form?.kind === "delete" && <Text style={s.body}>确认删除「{form.original}」？</Text>}
         {(form?.kind === "add" || form?.kind === "edit") && data && (
           <View style={styles.sheetFormGroup}>

@@ -47,11 +47,8 @@ export function VoiceWaveLine({
   seed,
 }: {
   active: boolean;
-  progress?: number;
   isMine?: boolean;
   seed?: string;
-  color?: string;
-  onSeek?: (fraction: number) => void;
 }) {
   const { skin, ui } = useSkin();
   const reducedMotion = useReducedMotion();

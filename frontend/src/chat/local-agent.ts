@@ -49,17 +49,17 @@ export function agentApiUrl(address: string | undefined): URL | undefined {
   }
 }
 
-/** Servers from 0.10.0 on hand out the connector as a package; before, it takes a copy of the whole repository. */
+/** Servers from 0.10.0 on hand out the connector as a package. False too while the version is not known. */
 export function handsOutConnector(serverVersion: string | undefined): serverVersion is string {
   return !!serverVersion && /^\d+(\.\d+)*$/.test(serverVersion) && !needsAppUpdate(serverVersion, "0.10.0");
 }
 
-export function localAgentCommand(address: string | undefined, type: "openclaw" | "custom", serverVersion?: string): string | undefined {
+/** What to run on the computer; undefined for an address it cannot use, and while the server's version is not known: it is part of the command. */
+export function localAgentCommand(address: string | undefined, type: "openclaw" | "custom", serverVersion: string | undefined): string | undefined {
   const url = agentApiUrl(address);
   // The connector calls absolute /v0 paths. Use its origin as a single shell argument.
   const args = type === "openclaw" ? "main" : "--command ./agent-reply";
-  if (!url) return;
-  if (!handsOutConnector(serverVersion)) return `node connectors/openclaw/connect.mjs '${url.origin}' ${args}`;
+  if (!url || !handsOutConnector(serverVersion)) return;
   // npx fetches one address only once, so the version is in it; npm 12 takes no package from an address unless told to.
   // Double quotes, which the Windows command prompt knows too.
   return `npx --yes --allow-remote=all "${url.origin}/connector-${serverVersion}.tgz" "${url.origin}" ${args}`;

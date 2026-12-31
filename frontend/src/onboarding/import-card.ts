@@ -212,11 +212,6 @@ const cutLabels: Record<string, string> = { description: "描述", personality: 
 
 interface Finding { id?: string; type?: string; sourcePath: string; keptCharacters?: number; totalCharacters?: number; safePreview?: string }
 
-/** How much of a text the server kept; NaN for any other finding. Servers before 0.10.0 say it only in the preview. */
-export function keptOf({ keptCharacters, safePreview }: Finding): number {
-  return keptCharacters ?? Number(/^Cut to (\d+) characters$/.exec(safePreview ?? "")?.[1]);
-}
-
 /** How many entries of a list came along (servers from 0.11.0). */
 function listNote({ safePreview = "" }: Finding): string | undefined {
   const unused = /^World book: (\d+) entries not used/.exec(safePreview)?.[1];
@@ -227,7 +222,7 @@ function listNote({ safePreview = "" }: Finding): string | undefined {
 }
 
 /** Whether cutNotes says it; what is left was taken out for another reason. */
-export const isCutNote = (finding: Finding) => !Number.isNaN(keptOf(finding)) || listNote(finding) !== undefined;
+export const isCutNote = (finding: Finding) => finding.keptCharacters !== undefined || listNote(finding) !== undefined;
 
 /** What the server shortened, in the reader's words: "描述共 4200 字，带入前 1400 字。" `lengths`: see SendableCard. */
 export function cutNotes(findings: readonly Finding[], lengths: SendableCard["lengths"] = {}): string[] {
@@ -236,8 +231,8 @@ export function cutNotes(findings: readonly Finding[], lengths: SendableCard["le
     const { sourcePath } = finding;
     const list = listNote(finding);
     if (list) return [list];
-    const kept = keptOf(finding);
-    if (Number.isNaN(kept)) return [];
+    const kept = finding.keptCharacters;
+    if (kept === undefined) return [];
     if (sourcePath.includes(".character_book.")) { entries++; return []; }
     const field = sourcePath.split(".").at(-1)!, label = cutLabels[field] ?? "这份资料";
     const total = lengths[field] ?? finding.totalCharacters;

@@ -82,26 +82,7 @@ export function ImmersiveChatOverlay({
     const scopeToken = `${companionId}:${Date.now()}`;
     activeScopeRef.current = scopeToken;
     setError("");
-    let hydratedFromCache = false;
-    try {
-      const localMap = chatClient.localHistory?.();
-      if (localMap) {
-        const listSnap = await chatClient.listChats();
-        if (activeScopeRef.current !== scopeToken) return;
-        const directSnap = listSnap.items.find(
-          chat => chat.direct && chat.members.some(member => member.companionId === companionId),
-        );
-        if (directSnap) {
-          setChatId(directSnap.id);
-          const cached = localMap.get(directSnap.id);
-          if (cached?.length) {
-            setMessages([...cached]);
-            hydratedFromCache = true;
-          }
-        }
-      }
-    } catch { /* Continue to network fetch below. */ }
-    if (!hydratedFromCache) setLoading(true);
+    setLoading(true);
     try {
       const list = await chatClient.listChats();
       if (activeScopeRef.current !== scopeToken) return;
@@ -112,7 +93,7 @@ export function ImmersiveChatOverlay({
       if (activeScopeRef.current !== scopeToken) return;
       setChatId(targetChat.id);
       const cached = chatClient.localHistory?.()?.get(targetChat.id);
-      if (cached?.length && !hydratedFromCache) setMessages([...cached]);
+      if (cached?.length) setMessages([...cached]);
       const asked = turn.current;
       const page = await chatClient.getChat(targetChat.id);
       if (activeScopeRef.current !== scopeToken) return;

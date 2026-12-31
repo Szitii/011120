@@ -10,9 +10,7 @@ export const createStyles = (ui: UiPalette) => StyleSheet.create({
   tab: { minHeight: 42, justifyContent: "center", alignItems: "center", minWidth: 48 },
   tabLabel: { flexDirection: "row", alignItems: "center", gap: 4 },
   tabText: { color: ui.muted, fontWeight: "600", fontSize: 15 },
-  tabTextSelected: { color: ui.ink, fontWeight: "700" },
   underline: { position: "absolute", bottom: 3, height: 2, width: 22, borderRadius: RADIUS.pill, backgroundColor: ui.ink },
-  tabUnreadDot: { position: "absolute", right: -9, top: 1, width: 6, height: 6, borderRadius: RADIUS.pill, backgroundColor: ui.danger },
   content: { flexGrow: 1, paddingTop: 4 },
   footerActions: { paddingHorizontal: CHROME.screenInset },
   listSpacer: { flexGrow: 1, minHeight: CHROME.scrollBottomClearance + 16 },
@@ -34,7 +32,6 @@ export const createStyles = (ui: UiPalette) => StyleSheet.create({
     fontSize: 14,
     color: ui.ink,
   },
-  composeSlot: { width: 40, height: 40 },
   composeBtnWrap: {
     width: 40,
     height: 40,

@@ -238,7 +238,6 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   body: { color: ui.ink, fontSize: 15 },
   announcement: { textAlign: "center" },
   meta: { color: ui.muted, fontSize: 12 },
-  empty: { color: ui.muted, textAlign: "center" },
   status: { paddingHorizontal: CHROME.screenInset, gap: 6 },
   composer: { marginHorizontal: CHROME.screenInset, padding: CHROME.gridGap, gap: 6 },
   row: { flexDirection: "row", alignItems: "flex-end", gap: 8 },
