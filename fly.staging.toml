@@ -5,6 +5,8 @@
 app = "companion-social-api-staging"
 primary_region = "nrt" # Tokyo, as in production
 kill_timeout = "60s"
+# As in production, so that what does not fit there does not fit here.
+swap_size_mb = 512
 
 # The same way of taking over as in production, so that a deploy is tried as well.
 [deploy]
@@ -28,4 +30,4 @@ kill_timeout = "60s"
 
 [[vm]]
   size = "shared-cpu-1x"
-  memory = "512mb"
+  memory = "256mb"

@@ -6,6 +6,9 @@ primary_region = "nrt" # Tokyo, next to the Supabase project
 # (FINISH_WITHIN_MS in backend/src/http/shutdown.ts), and exits by itself. This is how long it gets before it is
 # killed (the default is 5 seconds, less than one reply takes).
 kill_timeout = "60s"
+# 256 MB keeps Fly inside its free $5 a month (DEPLOY.md, "Fly 的花费"). The server needs about 150 of them; swap takes
+# what a chat export needs for its few seconds. What may be in memory at once is limited to fit: backend/src/http/limits.ts.
+swap_size_mb = 512
 
 # A deploy starts the new server next to the old one and moves requests over only once /healthz says it
 # is up and reaches the database; then the old one is stopped. No gap for the app, and a version that
@@ -29,8 +32,8 @@ kill_timeout = "60s"
   # diary being written one for up to 90; most others take well under a second.
   [http_service.concurrency]
     type = "requests"
-    soft_limit = 400
-    hard_limit = 1000
+    soft_limit = 250
+    hard_limit = 500
 
   [[http_service.checks]]
     grace_period = "10s"
@@ -41,4 +44,4 @@ kill_timeout = "60s"
 
 [[vm]]
   size = "shared-cpu-1x"
-  memory = "512mb"
+  memory = "256mb"

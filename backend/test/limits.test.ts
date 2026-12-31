@@ -110,6 +110,16 @@ it("answers 429 with the time to wait, before the body is read, and holds costly
 
 const busy = (error: unknown): boolean => error instanceof RequestProblem && error.status === 503 && error.code === "SERVICE_UNAVAILABLE";
 
+it("holds no more than the machine has room for: two of the largest exports, one of each caller", () => {
+  const largest = 4.5 * 1024 * 1024, room = new BodyRoom();
+  const [first, second, third] = ["a", "b", "c"].map(who => room.take(who, largest));
+  assert.throws(() => room.take("a", largest), limited());
+  first!.arrived(largest); second!.arrived(largest);
+  assert.throws(() => third!.arrived(largest), busy);
+  first!.free();
+  third!.arrived(largest);
+});
+
 it("holds only so much of what is being sent, over all as it comes in and of one caller as announced", () => {
   const kilobyte = 1024, room = new BodyRoom(200 * kilobyte, 80 * kilobyte);
   const first = room.take("a", 40 * kilobyte);
