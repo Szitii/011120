@@ -1,5 +1,7 @@
 import "./src/errors/global-handlers";
 import "./src/state/web-back";
+import "./src/state/web-keyboard";
+import { paintAroundFrame } from "./src/state/web-frame";
 import { LegalConsentScreen } from "./src/auth/LegalConsentScreen";
 import { useLegalConsent } from "./src/auth/useLegalConsent";
 import { ScreenCaptureSaveToast } from "./src/album/ScreenCaptureSaveToast";
@@ -167,6 +169,7 @@ export default function App() {
 
 function StartupShell() {
   const { skinHydrated, skin } = useSkin();
+  useEffect(() => paintAroundFrame(skin.background[0]), [skin]);
   return <View style={{ flex: 1, backgroundColor: skin.background[0] }}>
     <StatusBar style={skin.isDark ? "light" : "dark"} />
     {skinHydrated && <EdgeSwipeBack><AppShell /></EdgeSwipeBack>}

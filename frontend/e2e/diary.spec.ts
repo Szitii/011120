@@ -80,6 +80,20 @@ for (const reducedMotion of ["reduce", "no-preference"] as const) test.describe(
   });
 });
 
+test.describe("电脑上", () => {
+  test.use({ viewport: { width: 1280, height: 844 } });
+
+  test("在中间那一列里拖，一样翻页", async ({ page, api }) => {
+    await shelf(page, api);
+    await button(page, "打开 SampleCompanion 的日记").click();
+    await shows(page, "1 / 2");
+    await drag(page, 780, 540);
+    await shows(page, "2 / 2");
+    await drag(page, 640, 820);
+    await shows(page, "1 / 2");
+  });
+});
+
 test("日记的菜单：复制、检查能不能写、刷新、删除", async ({ page, api }) => {
   const copied: string[] = [];
   await page.exposeFunction("copied", (text: string) => { copied.push(text); });

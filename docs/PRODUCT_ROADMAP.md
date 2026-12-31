@@ -74,7 +74,7 @@ W52–W58 的通过不替代所有早期功能的验收。旧 TASKS 中 W40–W4
 | 编号 | 状态与优先级 | 任务与位置 | 完成证据 |
 |---|---|---|---|
 | R01 | 已真机验收，2026-12-15 01:33 | W59–W60 社区可靠性，`CommunityScreen.tsx`、`ComposePostScreen.tsx`、`feed-scroll.ts` | 推荐与关注分别滚动，切十次不跳顶，返回保位。切身份无旧数据闪回。断网保稿，重复点击仅一份发布 |
-| R02 | W70–W74 已合入，W75 分支待合并，P0 | 全类型投递，`chat/textOutbox.ts`、`delivery.ts`、`draftStore.ts`、`VoiceComposer.tsx` | 文字、图、语音、表情各有即时本地状态。失败 A 不抹掉新输入 B，按 localId 对账。离页、重启、未知结果和附件失效逐项有证据 |
+| R02 | W70–W74 已合入，W75 分支待合并，P0 | 全类型投递，`chat/textOutbox.ts`、`draftStore.ts`、`VoiceComposer.tsx` | 文字、图、语音、表情各有即时本地状态。失败 A 不抹掉新输入 B，按 localId 对账。离页、重启、未知结果和附件失效逐项有证据 |
 | R03 | 通知流程已接入，解绑补偿待验，P0 | 账号与通知隔离，`push/`、`auth/account-session.ts`、`messages/` | 登出解绑失败有补偿，切身份旧回包不污染，权限撤回清正文、媒体与索引。推送进入正确资源与返回栈 |
 | R04 | W66 门禁已验，发行流程待验，P0 | 登录、受限账号、找回密码、注销导出，`auth/`、`settings/` | 缺生日、跨设备补填、未满年龄、普通 403 分清，限制期允许的支持入口可达，生产条款无占位 |
 | R05 | 待复测，P0 | 图文草稿和字段级赞藏，沿用已有故障测试 | v2 写失败保 v1、读失败不覆盖、旧发布不删新活动稿、保存成功才提示保留，任意回包顺序赞藏各自一致 |
@@ -180,7 +180,7 @@ W52–W58 的通过不替代所有早期功能的验收。旧 TASKS 中 W40–W4
 
 历史目标是 `frontend/src/` 减少 35%–50%，同时零功能回归。2026-12-15 初次归档时对 Git 跟踪的 TS/TSX 重新计数，src 为 46,082 行，App 为 2,101 行，合计 48,183 行。它与历史 46,236 行口径不同，不能据此宣称已有减幅，也不能把删除水母和删除业务能力混作同一收益。
 
-主要大文件为 ChatScreen 3,106、CommunityScreen 2,385、DiaryScreen 1,715、ComposePostScreen 1,372、SettingsScreen 955 行。行数会随新窗口继续开发变化，实施时重测。
+当时的主要大文件为 ChatScreen 3,106、CommunityScreen 2,385、DiaryScreen 1,715、ComposePostScreen 1,372、SettingsScreen 955 行。App 0.11.0 已按职责把它们拆开，2026-12-31 最大的是 App.tsx 1,154、CreationPlazaScreen 1,037、DiaryShelf 943、SkillHallScreen 935 行；每一页拆成哪几个文件见 [ARCHITECTURE.md](design/ARCHITECTURE.md#app)。
 
 | 收敛对象 | 专业方法 | 删前保护 |
 |---|---|---|

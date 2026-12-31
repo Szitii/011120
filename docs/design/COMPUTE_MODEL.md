@@ -82,7 +82,7 @@ The API atomically checks the activity budget and creates a maximum-cost reserva
 
 The PostgreSQL persistence boundary implements reservation as one private service-role command. It serializes the Owner-scoped idempotency key, locks the active Owner/Companion budget, validates the immutable reason registry and hard ceilings, then writes the attribution envelope and first ledger fact in the same transaction. Identical replay returns the original decision; request substitution fails. A rejected reservation appends `REJECTION` but does not change budget counters.
 
-Provider lifecycle transitions use the same private boundary. `START` is appended exactly once immediately before external I/O. Settlement accepts only a started transaction and atomically moves reserved counters to actual usage; cancellation can release only a reservation that never started. Identical retries return the existing terminal fact, while altered settlement or release payloads are rejected.
+Provider lifecycle transitions use the same private boundary. `START` is appended exactly once immediately before external I/O. Settlement accepts only a started transaction and atomically moves reserved counters to actual usage. A reservation is started in the same booking, so there is no release command any more (dropped in migration 0130). Identical retries return the existing terminal fact, while altered settlement payloads are rejected.
 
 Retries create child attempts linked to one logical invocation. They share the logical idempotency key but each provider charge is recorded. Only explicitly safe transient errors are retried, with a strict attempt ceiling.
 
@@ -142,9 +142,7 @@ The Owner sees per-Companion and per-reason totals, platform-funded versus Owner
 
 Owners can pause autonomous spend, set hard daily/monthly caps, disallow model classes/providers, and require review before public output. Defaults for a new imported Companion are private, low-frequency, and no autonomous publication.
 
-The V0 `ComputeReceipt` is derived from append-only entries and is scoped to the billed Owner. It exposes reason, trigger, Companion/Social Twin, exact provider model, versioned policy/template/router attribution, tokens, reserved/actual cost, and outcome. It deliberately omits credential identifiers, prompts, completions, memory representations, and restricted safety evidence.
-
-The PostgreSQL receipt query runs with authenticated caller privileges and therefore inherits Owner RLS. It derives values from immutable attribution and ledger facts instead of storing a second mutable billing summary.
+There is no receipt per call any more (`get_compute_receipt` was dropped in migration 0130). The Owner sees the wallet (`wallet_get`) and what credits came from and went for (`wallet_entries_list`).
 
 ## Cost and integrity tests
 

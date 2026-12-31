@@ -40,10 +40,14 @@ import type { OwnerCompanionSummary } from "../contracts";
 import { useReducedMotion } from "../theme/motionTokens";
 import { hapticImpactLight } from "../utils/haptics";
 import { RoomDiaryTransition } from "./RoomDiaryTransition";
-import { CHROME, RADIUS, SPACING } from "../theme/layoutTokens";
+import { useWebHeight } from "../state/web-frame";
+import { CHROME, RADIUS, SPACING, WEB_HOME } from "../theme/layoutTokens";
 import type { HomeScope } from "./keys";
 
 const HOME_MAX_WIDTH = 560;
+/** The room is as wide as the page and a quarter higher than wide: a narrower page in a low window makes room for what is under it. */
+const homeWidthIn = (height: number) => 2 * SPACING.concentricPadding + Math.max(WEB_HOME.minRoom,
+  Math.min(WEB_HOME.nameRoom, (height - WEB_HOME.aroundRoomAndChat) * .8), (height - WEB_HOME.aroundRoom) * .8);
 
 export function PrivateHomeScreen({
   chatClient,
@@ -126,6 +130,7 @@ export function PrivateHomeScreen({
   const foreground = useAppIsActive();
   const roomPhoto = useRoomPhoto(scope, isActive && foreground && !switcherOpen);
   const homeScroll = useRef<ComponentRef<typeof ScrollView>>(null);
+  const webHeight = useWebHeight();
   const [immersiveHudVisible, setImmersiveHudVisible] = useState(false);
   const [immersiveChatOpen, setImmersiveChatOpen] = useState(false);
   const [captureTrigger, setCaptureTrigger] = useState(0);
@@ -386,8 +391,9 @@ export function PrivateHomeScreen({
           />}
         </View>
       ) : (
-      <ScrollView ref={homeScroll} scrollEnabled={!editingRoom} style={styles.scroll}
-        contentContainerStyle={[styles.content, editingRoom && styles.editingScrollContent]} showsVerticalScrollIndicator={false}>
+      <ScrollView ref={homeScroll} scrollEnabled={!editingRoom || Platform.OS !== "android"} alwaysBounceVertical={!editingRoom}
+        automaticallyAdjustKeyboardInsets={editingRoom} keyboardShouldPersistTaps="handled" style={styles.scroll}
+        contentContainerStyle={[styles.content, webHeight !== undefined && { maxWidth: homeWidthIn(webHeight) }, editingRoom && styles.editingScrollContent]} showsVerticalScrollIndicator={false}>
         {editingRoom && (
           <View style={styles.editorHeader}>
             <CommunityButton label="取消" disabled={savingEditor || pickingArtwork || roomLayout.saving}

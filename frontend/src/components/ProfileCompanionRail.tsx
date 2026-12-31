@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ComponentRef } from "react";
 import { ScrollView, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import type { OwnerCompanionSummary } from "../contracts";
+import { frameLeft } from "../state/web-frame";
 import { CHROME, RADIUS } from "../theme/layoutTokens";
 import { useReducedMotion } from "../theme/motionTokens";
 import { useSkin } from "../theme/SkinProvider";
@@ -69,7 +70,7 @@ export function ProfileCompanionRail({ items, currentId, visible, onAdd, onProfi
             onPress={() => onProfile(item)}
             onLongPress={event => {
               hapticImpactLight();
-              setMenu({ id: item.companionId, x: event.nativeEvent.pageX, y: event.nativeEvent.pageY });
+              setMenu({ id: item.companionId, x: event.nativeEvent.pageX - frameLeft(), y: event.nativeEvent.pageY });
             }}
             style={{ width: itemWidth }}
             contentStyle={styles.itemInner}

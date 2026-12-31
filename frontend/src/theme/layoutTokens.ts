@@ -40,6 +40,15 @@ export const CHROME = {
   scrollBottomClearance: 96,
 } as const;
 
+/** 网页版：窗口到了 `from` 这么宽（平板、电脑），界面居中成 `width` 宽的一列；public/index.html 里写着同样两个数 */
+export const WEB_FRAME = { from: 600, width: 430 } as const;
+
+/**
+ * 网页版的小家：窗口矮时房间缩小，下面的按钮不被底栏盖住。`aroundRoom` 是房间以外占的高度（顶部一行、下面两行按钮、底栏），
+ * `aroundRoomAndChat` 只算到「聊天」那一行。房间窄过 `nameRoom`，顶上家机的名字就显示不出来，所以只为了露出「聊天」才更窄，最窄到 `minRoom`
+ */
+export const WEB_HOME = { aroundRoom: 256, aroundRoomAndChat: 192, nameRoom: 308, minRoom: 240 } as const;
+
 
 export const SOFT_SURFACE_SHADOW = {
   shadowOffset: { width: 0, height: 2 },

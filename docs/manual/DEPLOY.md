@@ -2,7 +2,7 @@
 
 2026-11-23 上线。数据库和登录：Supabase 托管，东京（`ap-northeast-1`）。API 服务器：Fly.io 应用 `companion-social-api`，东京（`nrt`），地址 `https://companion-social-api.fly.dev`。管理后台：Fly.io 应用 `companion-social-admin`，只在 Tailscale 网络里能打开（见 `ADMIN_CONSOLE.md`）。网页版（同一个 App，在浏览器里打开）备好了，还没有部署，见下面的"网页版"。
 
-**线上现在是 0.11.2（2026-12-31 部署，服务器和管理后台都是）。** 还没做完的见["0.11 上线以后"](#011-上线以后)和["0.10.0 上线以后"](#0100-上线以后)。新 App 还没有发。
+**线上现在：服务器 0.11.4，管理后台 0.11.3（都是 2026-12-31 部署；0.11.4 没有改后台，后台平时停着）。** 还没做完的见["0.11 上线以后"](#011-上线以后)和["0.10.0 上线以后"](#0100-上线以后)。新 App 还没有发。
 
 ## 平时要做的
 
@@ -34,7 +34,7 @@ App 的版本号是另一处：`frontend/app.json` 的 `version`。安装包、�
 
 `MIN_APP_VERSION`（可选，比如 `0.10.0`）：比它旧的 App 打开时先看到一整页"请更新家机社区"。网页版刷新就好，安装包要到 TestFlight 或应用商店更新。那一页可以点"这次先继续用"，服务器也不拒绝旧 App。只在旧版本真的有问题时设，并且先确认新版本已经装得到。0.10.0 以前的 App 没有这一页，只在设置里有一行提示。
 
-**家机为什么只回了文字**：每轮回复在日志里留一行 `{"event":"chat_reply",...}`（只有编号、渠道、耗时和结果，没有正文）。用 `fly logs -a companion-social-api | grep chat_reply` 找到那一轮的 `replyId`，看 `voice`：每条消息一个结果。`SPOKEN` 已合成；`NO_VOICE` 主人没选音色；`VOICE_UNAVAILABLE` 选的音色这台服务器合成不了（音色表里没有，或没有语音密钥）；`NO_MARK` 模型自己选了打字；`MERGED` 超过三行被并成一条；`REDACTED` 安全扫描改过；`TOO_LONG` 超过 120 字；`OVER_LIMIT` 今天的语音条数用完；`PLATFORM_LIMIT` 全平台今天的花费快到上限了，先停语音；`LIMIT_UNKNOWN` 没查到剩余条数；`SPEECH_TIMEOUT`、`SPEECH_FAILED_…` 是语音供应商超时或失败（后面是它的状态码）。`unstored` 是数据库不收这条回复的原因（错误码和 SQLSTATE），这一轮当场算失败，主人可以马上重试。`stored` 为 false 而 `voice` 里有 `SPOKEN`：合成了但回复没存下来。`inputTokens`、`cachedTokens`（0.11.0 起）是写出这条回复的那次调用收了多少输入 token、其中多少命中厂商的缓存；没有 `cachedTokens` 就是厂商没说。整月的命中率看后台“花费”页。`channel` 是 PLATFORM、BYOK 或 EXTERNAL。
+**家机为什么只回了文字**：每轮回复在日志里留一行 `{"event":"chat_reply",...}`（只有编号、渠道、耗时和结果，没有正文）。用 `fly logs -a companion-social-api | grep chat_reply` 找到那一轮的 `replyId`，看 `voice`：每条消息一个结果。`SPOKEN` 已合成；`NO_VOICE` 主人没选音色；`VOICE_UNAVAILABLE` 选的音色这台服务器合成不了（音色表里没有，或没有语音密钥）；`NO_MARK` 模型自己选了打字；`MERGED` 超过 12 行，多出来的并成一条；`REDACTED` 里面有电话号码或邮箱，不交给语音供应商（文字照原样显示），或者内容规则把这条回复换掉了；`TOO_LONG` 超过 120 字；`OVER_LIMIT` 今天的语音条数用完；`PLATFORM_LIMIT` 全平台今天的花费快到上限了，先停语音；`LIMIT_UNKNOWN` 没查到剩余条数；`SPEECH_TIMEOUT`、`SPEECH_FAILED_…` 是语音供应商超时或失败（后面是它的状态码）。`unstored` 是数据库不收这条回复的原因（错误码和 SQLSTATE），这一轮当场算失败，主人可以马上重试。`stored` 为 false 而 `voice` 里有 `SPOKEN`：合成了但回复没存下来。`inputTokens`、`cachedTokens`（0.11.0 起）是写出这条回复的那次调用收了多少输入 token、其中多少命中厂商的缓存；没有 `cachedTokens` 就是厂商没说。整月的命中率看后台“花费”页。`channel` 是 PLATFORM、BYOK 或 EXTERNAL。
 
 **模型出了什么事**：`chat_reply`、`chat_memory` 和 `chat_background`（日记、动态、生活，`what` 是 `diary`、`post`、`life`）这几行里的 `fault`（0.11.0 起），只有固定的词：
 
@@ -106,7 +106,7 @@ update auth.users set encrypted_password = extensions.crypt('<新密码，至少
 
 对外开放还有法规上的前提，见 `docs/FRONTEND_BACKEND_HANDOFF.md` 第 4 节。
 
-**加模型密钥**：在管理后台"模型与额度"页设置和更换（见 `ADMIN_CONSOLE.md` 的"模型厂商的 Key"）。Fly 环境变量里的同名 Key 是兜底。没有密钥时聊天回复显示"即将开放"。**换平台模型厂商、语音厂商或服务器地区之前**，先改 `contracts/legal.ts` 里的隐私政策并把版本加一：`backend/test/legal.test.ts` 会核对，不改过不了检查。
+**加模型密钥**：在管理后台"模型与额度"页设置和更换（见 `ADMIN_CONSOLE.md` 的"模型厂商的 Key"）。Fly 环境变量里的同名 Key 是兜底。没有密钥时聊天回复显示"当前没有可用模型，家机暂时无法回复"。**换平台模型厂商、语音厂商或服务器地区之前**，先改 `contracts/legal.ts` 里的隐私政策并把版本加一：`backend/test/legal.test.ts` 会核对，不改过不了检查。
 
 **加语音密钥**：`fly secrets set -a companion-social-api MINIMAX_API_KEY=...`（MiniMax 国际版 platform.minimax.io 的 key）。没有它时 `GET /v0/voices` 返回 `available: false`，家机只打字。主人发语音要用 MiniMax 的语音转文字，它不在 Starter 包月里，要在 MiniMax 充按量付费的余额。语音的每日条数和保存天数在 `companion_private.chat_quota`（`daily_voice`、`daily_owner_voice`、`voice_keep_days`）。
 
@@ -153,6 +153,7 @@ MEDIA_CLEANER={"url":"https://<项目>.supabase.co","key":"<publishable key>","e
 | `LIFE_SCHEDULER_MINUTES` | 10 | 多久查一次该写"自己的生活"的 |
 | `ACCOUNT_PURGE_MINUTES` | 60 | 多久看一次决定了要删的注销账号，和满 7 天没有确认的导入；0 是两样都不看 |
 | `PUSH_SCHEDULER_SECONDS` | 5（秒） | 多久发一次排队的系统推送 |
+| `CONNECTION_SECRET_KEY` | 主人不能接自己的 Key、Agent 和工具，后台也不能设模型 Key | 加密这些 Key 和令牌的钥匙，32 字节的 base64（`openssl rand -base64 32`）。换掉以后，以前存的都解不开 |
 | `MEDIA_CLEANER` | 注销账号的图片、没删成的聊天图片留着等 | 清理用的登录账号，见上面 |
 | `MIN_APP_VERSION` | 不提示 | 比它旧的 App 先看到更新页，见"版本号" |
 | `EXPO_ACCESS_TOKEN` | 不带 | 见"系统推送" |
@@ -176,7 +177,7 @@ MEDIA_CLEANER={"url":"https://<项目>.supabase.co","key":"<publishable key>","e
 
 ## 0.11 上线以后
 
-0.11.0 于 2026-12-26 部署（迁移 0149–0158、0170），0.11.2 于 2026-12-31 部署（内购的底子，迁移 0160，全部关着；服务器代码按职责分文件，功能不变），都接着换了管理后台。两次都先用真的备份演练过迁移，部署以后原有的数据行数没有变。有什么变化见 `docs/FRONTEND_HANDOFF.md` 第 0.3 节。**没有调用过真的模型、语音和推送服务，App 没有在真手机上试过**。都做完以后把这一节删掉。
+0.11.0 于 2026-12-26 部署（迁移 0149–0158、0170），0.11.2 于 2026-12-31 部署（内购的底子，迁移 0160，全部关着；服务器代码按职责分文件，功能不变），0.11.3 同一天部署（迁移 0180，删掉旧反馈的 4 个函数；断网时没发出去的模型调用不再记账；依赖升级），都接着换了管理后台；0.11.4 也是同一天，只换了服务器（内存改成 256 MB，见“Fly 的花费”，没有迁移）。前两次都先用真的备份演练过迁移，部署以后原有的数据行数没有变。有什么变化见 `docs/FRONTEND_HANDOFF.md` 第 0.3 节。**没有调用过真的模型、语音和推送服务，App 没有在真手机上试过**。都做完以后把这一节删掉。
 
 **还要看的**：
 
@@ -255,7 +256,7 @@ cd ~/GE/011120 && bash backend/scripts/rollback.sh
 
 第一次上线：
 
-1. 服务器的版本不能比网页版要用的旧（0.10.0 的网页版要 0.10.0 的服务器，已经是了）：总是先发服务器，再发网页版。
+1. 服务器的版本不能比网页版要用的旧（0.11.0 的网页版要 0.10.0 或更新的服务器，已经是了）：总是先发服务器，再发网页版。
 2. `fly apps create companion-social-web`。名字被占用了就换一个，同时改 `fly.web.toml` 里的 `app`。
 3. 先把部署用的那份仓库对齐到 main：`git -C ~/GE/011120-deploy fetch origin && git -C ~/GE/011120-deploy checkout --detach origin/main`。再 `cd ~/GE/011120-deploy && fly deploy -c fly.web.toml --ha=false`。镜像在 Fly 的服务器上构建，几分钟。
 4. 打开 `https://companion-social-web.fly.dev`，登录、聊一句、发一张图、发一段语音。再用 iPhone 的 Safari 和一台安卓手机的 Chrome 各走一遍：我们只在电脑的 Chrome 里试过，浏览器录的语音也没有对着真的语音转文字服务试过。
@@ -272,7 +273,7 @@ cd ~/GE/011120 && bash backend/scripts/rollback.sh
 - iPhone 要 iOS 16.4 或更高版本。更旧的打不开，会停在图标那一屏，几秒后显示说明。
 - 收不到系统通知。小家相册和草稿只存在那个浏览器里，清除浏览数据就没有了。
 - 换了新版本以后，还开着旧页面的人要刷新一次。没刷新时个别功能（比如给小家拍照）可能提示失败。
-- 电脑上的大窗口能用，但界面是按手机画的，会拉得很宽。
+- 界面是按手机画的：电脑、平板的大窗口里居中成一列，不铺满。
 - 搜索引擎不收录，但拿到链接的人都打得开登录页。能不能注册由 Supabase 的设置决定，和 App 一样。
 - 登录状态存在浏览器里。为此加了很严的内容安全策略：别人写进来的文字不会被当成程序运行，网页也只能和自己的服务器说话。公用电脑用完要退出登录。
 - `fly.dev` 的地址在国内有时打不开或很慢。要长期给国内的人用，需要自己的域名，还牵涉备案，见 `docs/LEGAL_COMPLIANCE.txt`。
@@ -449,7 +450,7 @@ cd ~/GE/011120 && bash backend/scripts/restore-drill.sh
 - `$ADMIN_DB`：Supabase 管理员（`postgres`）的 Session pooler 连接串，存在维护者电脑的 `~/.011120-password`（权限 600），不进仓库、不贴聊天。用 Session pooler 是因为直连地址只有 IPv6。
 - API 服务器用专用登录 `companion_api_login`：`noinherit`，只是 `companion_api` 的成员，自己什么都读不到，服务器每个事务里 `set local role companion_api`（见迁移 0036）。密码随机生成，只存在 Fly 的 secrets 里，没人知道；要换就重新生成一个，用 `alter role companion_api_login password '<SCRAM 校验值>'` 改，再 `fly secrets set DATABASE_URL=...`。传 SCRAM 校验值而不是明文，Supabase 日志里就不会有密码。
 - 脚本不把连接串放进命令的参数里（`ps` 看得到参数），而是拆进环境变量再调用 `psql` 和 `pg_dump`。手工连库时也这样：`. backend/scripts/ops-lib.sh; use_database "$ADMIN_DB"; psql`。
-- Fly secrets：`DATABASE_URL`（用户名写成 `companion_api_login.<项目 ref>`，走 Session pooler）、`SUPABASE_URL`、`SUPABASE_PUBLISHABLE_KEY`。
+- Fly secrets：`DATABASE_URL`（用户名写成 `companion_api_login.<项目 ref>`，走 Session pooler）、`SUPABASE_URL`、`SUPABASE_PUBLISHABLE_KEY`、`CONNECTION_SECRET_KEY`，还有语音的 `MINIMAX_API_KEY` 和当兜底的模型 Key。
 
 ### 连数据库的这一段要加密
 
@@ -531,7 +532,7 @@ fly ssh console -a companion-social-api -C 'node -p new(URL)(process.env.DATABAS
 
 | 检查 | 查什么 |
 |---|---|
-| `app-ui` | 在真的 Chrome 里把 App 点一遍（167 条流程，`frontend/e2e/`）：先对着扮演的接口，再把其中 12 条对着真的开发接口和数据库跑；网页版的镜像能不能构建 |
+| `app-ui` | 在真的 Chrome 里把 App 点一遍（220 条流程，`frontend/e2e/`）：先对着扮演的接口，再把其中 13 条对着真的开发接口和数据库跑；网页版的镜像能不能构建 |
 | `domain` | 后端、连接器和前端的类型、测试、接口说明；依赖的已知漏洞（App 的只拦高危以上，放行名单和原因在 `scripts/ci/audit-app.mjs`）；App 依赖的许可（换了依赖先跑 `npm run licences --prefix frontend`，把 `frontend/src/settings/licences.json` 一起提交）；iOS、Android、网页三种打包 |
 | `secrets` | 文件和这个 PR 的每个提交里有没有像密钥的东西 |
 | `image` | 两个服务器镜像能不能构建、启动时缺不缺文件 |
@@ -563,9 +564,9 @@ JSON
 
 `.github/CODEOWNERS` 写着哪个目录归谁：PR 动到对方的目录时，GitHub 自动请对方看。
 
-**依赖的新版本**：`.github/dependabot.yml` 合并进 main 以后，GitHub 每周看一次，有新版本就开 PR：根目录的 npm 包一个，镜像的每样一个。App 的包要跟着 Expo 一起升，所以只开修漏洞的。照平常的 PR 看，检查绿了再合并；`pg`、Claude SDK 和历法库的版本由测试锁着，要在那个 PR 里一起改 `backend/test/persistence-contract.test.ts`。`@types/node` 的大版本跟着镜像里的 Node 走，Dependabot 不提它，换 Node 大版本时一起改。
+**依赖的新版本**：照 `.github/dependabot.yml`，GitHub 每周看一次，有新版本就开 PR：根目录的 npm 包一个，镜像的每样一个。App 的包要跟着 Expo 一起升，所以只开修漏洞的。照平常的 PR 看，检查绿了再合并；`pg`、Claude SDK 和历法库的版本由测试锁着，要在那个 PR 里一起改 `backend/test/persistence-contract.test.ts`。`@types/node` 的大版本跟着镜像里的 Node 走，Dependabot 不提它，换 Node 大版本时一起改。
 
-三个镜像用的版本都写死，同一个提交构建两次才是同一个东西：Node 在 `Dockerfile`、`Dockerfile.admin` 和 `Dockerfile.web`（两处），要一起改，测试会查；Tailscale 在 `Dockerfile.admin`。Node 只自动开小版本的 PR，换大版本由人决定。
+三个镜像用的版本都写死，同一个提交构建两次才是同一个东西：Node 在 `Dockerfile`、`Dockerfile.admin` 和 `Dockerfile.web`（两处），要一起改，测试会查；安装包用的在 `frontend/eas.json`，测试不查，也要一起改；Tailscale 在 `Dockerfile.admin`。Node 只自动开小版本的 PR，换大版本由人决定。
 
 ## Fly 的花费
 
