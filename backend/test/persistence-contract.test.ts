@@ -96,7 +96,7 @@ describe("Foundation persistence and API contracts", () => {
 
   it("limits production runtime dependencies to the PostgreSQL driver, the pinned, Apache-2.0-licensed Claude SDK and the pinned, MIT-licensed calendar library", () => {
     // lunar-typescript (no dependencies of its own): the calendar arithmetic behind the 八字 chart tool (backend/src/tools/bazi.ts).
-    assert.deepEqual(packageManifest.dependencies, { "@anthropic-ai/sdk": "1.25.0", "lunar-typescript": "1.8.8", pg: "^8.23.1" });
+    assert.deepEqual(packageManifest.dependencies, { "@anthropic-ai/sdk": "1.25.0", "lunar-typescript": "1.9.0", pg: "^8.23.1" });
   });
 
   it("replaces Supabase defaults with explicit Auth, Storage, and service-role boundaries", () => {
