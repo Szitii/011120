@@ -9,6 +9,10 @@ updates:
     groups:
       server:
         patterns: ["*"]
+    # The types describe the Node that runs: they get another major version together with the images below.
+    ignore:
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
   # The app's packages move together with Expo: here only the fixes for holes, which this limit does not count.
   - package-ecosystem: npm
     directory: /frontend

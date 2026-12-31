@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { mkdtempSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import Anthropic from "@anthropic-ai/sdk";
 import { maskCredentials } from "../src/base/private-text.ts";
 import { handleOwnerRequest } from "../src/http/routes.ts";
 import { ChatCatalog, PRICING_VERSION, type CatalogFile } from "../src/chat/models.ts";
@@ -16,6 +19,7 @@ import { heardWords, wantsLong, mergeReplyMessages, parseReply } from "../src/ch
 import { spoken } from "../src/chat/prompt/context.ts";
 import { knowledgeActivity, memoryActivity, sanitizeActivities, skillActivity } from "../src/chat/activities.ts";
 import { related, words } from "../src/chat/recall.ts";
+import { faultOf } from "../src/chat/fault.ts";
 import { createModelCaller, ProviderError, type CallModel, type ClaudeClient, type ModelRequest } from "../src/chat/providers.ts";
 import { readCompletion } from "../src/connections/completion.ts";
 import { ChatReplies } from "../src/chat/replies.ts";
@@ -1341,4 +1345,33 @@ it("sets up chat from the environment: platform models with a key, otherwise the
   ownKeys.catalog.store(new Map([[Object.keys(keys)[0]!, "sk-from-the-console"]]));
   assert.ok(ownKeys.catalog.ready && ownKeys.background?.platform() === true);
   assert.equal(chatFromEnvironment("stage1-mobile-dev", secret).keys, undefined, "the dev host reads no keys from the database");
+});
+
+it("names a connection that broke by Node's code for it, whoever asked: our own fetch or the Claude SDK", async () => {
+  // Takes the question and hangs up in the middle of the answer.
+  const server = createServer((asked, answer) => {
+    asked.resume().on("end", () => {
+      answer.writeHead(200, { "content-type": "application/json", "content-length": 500 });
+      answer.write("{", () => answer.destroy());
+    });
+  });
+  await new Promise<void>(done => server.listen(0, "127.0.0.1", done));
+  const open = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const request: ModelRequest = { system: "s", user: "u", maxTokens: 10, signal: new AbortController().signal };
+  const catalog = new ChatCatalog(file, keys);
+  const call = createModelCaller(catalog, { claude: apiKey => new Anthropic({ apiKey, baseURL: open, maxRetries: 0 }), wait: async () => undefined,
+    fetch: (url, init) => fetch(String(url).replace("https://llm.example", open), init) });
+  const faults = async () => {
+    const seen: string[] = [];
+    for (const model of [catalog.models[2]!, catalog.models[0]!]) seen.push(await call(model, request).then(() => "answered", faultOf));
+    return seen;
+  };
+  try {
+    assert.deepEqual(await faults(), ["NETWORK_UND_ERR_SOCKET", "NETWORK_UND_ERR_SOCKET"]);
+  } finally {
+    server.closeAllConnections();
+    await new Promise(done => server.close(done));
+  }
+  // Nobody listens there any more.
+  assert.deepEqual(await faults(), ["NETWORK_ECONNREFUSED", "NETWORK_ECONNREFUSED"]);
 });
