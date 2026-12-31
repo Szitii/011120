@@ -17,5 +17,7 @@ COPY contracts contracts
 COPY backend/config backend/config
 COPY backend/src backend/src
 COPY backend/scripts/admin-console.ts backend/scripts/admin-start.sh backend/scripts/
+# The node user runs this and reads every file, whatever the umask of whoever checked the sources out: COPY keeps their modes.
+RUN chmod -R a+rX package.json package-lock.json contracts backend
 
 CMD ["sh", "backend/scripts/admin-start.sh"]

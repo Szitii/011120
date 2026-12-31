@@ -240,5 +240,5 @@ App：`onboarding/BringCompanionScreen.tsx`（外壳：走到哪一步、返回�
 |---|---|
 | `shell/LegacyRecords.tsx` 的 `LifeScreen`、`shell/useLegacyRecords.ts`（读这两样）、`list_life_continuity` | 不再有新数据。删之前先查线上还有没有旧记录 |
 | `shell/LegacyRecords.tsx` 的 `WorldScreen`、`shell/useWorldScroll.ts` 的 `list`、`list_world_items` | 只有预览模式会用 |
-| `public` 的 `feedback_list`、`feedback_send`、`feedback_add`、`feedback_read` | 只有部署时还在跑的 0.10.1 会用，0.11.0 上线后下一个迁移就能删。其他 `feedback` 开头的还在用，不能删 |
+| `public` 的 `feedback_list`、`feedback_send`、`feedback_add`、`feedback_read` | 只有 0.10.1 会用，线上已经不是它了，下一个迁移就能删。其他 `feedback` 开头的还在用，不能删 |
 | `home/roomManifest.ts` 里除了 `MAX_SLOT_SKIN_BYTES`、`roomSlotTemplate`、`RoomManifestSlot` 的部分，`home/roomLayout.ts` 的 `renameRoomLook`、`restoreRoomDecor` | 只有测试在用。圣诞小家的分支合并后再删 |

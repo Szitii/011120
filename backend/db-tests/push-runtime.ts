@@ -299,7 +299,8 @@ try {
 
   // ---- what became of them: Expo's receipts, a while later (migration 0148) ----
   const tickets = async () => (await pool.query("select id, owner_id as owner, installation_id as phone, token, platform from companion_private.push_tickets order by id")).rows as { id: string; owner: string; phone: string; token: string; platform: string }[];
-  const counts = async () => (await pool.query("select platform, stage, result, n from companion_private.push_results order by platform, stage, result")).rows.map(r => `${r.platform} ${r.stage} ${r.result} ${r.n}`);
+  // Over all days: what is moved back below counts for the day before when this runs just after midnight (UTC).
+  const counts = async () => (await pool.query("select platform, stage, result, sum(n)::int as n from companion_private.push_results group by platform, stage, result order by platform, stage, result")).rows.map(r => `${r.platform} ${r.stage} ${r.result} ${r.n}`);
   const due = async (limit = 300) => (await server.query<{ payload: string[] }>("select public.push_receipts_due($1) as payload", [limit])).rows[0]!.payload;
   const later = (what: string) => pool.query(`update companion_private.push_tickets set sent_at = sent_at - $1::interval, check_at = check_at - $1::interval`, [what]);
   assert.deepEqual((await tickets()).map(t => [t.owner, t.phone, t.token, t.platform]), [[A.owner, "phone-a-0001", token("a1"), "ios"]], "one Expo took; the dead one has no ticket");
