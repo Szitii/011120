@@ -21,7 +21,7 @@ import { ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import type { CompanionDay, CompanionDays } from "../../../contracts/chat.ts";
 import { ApiProblemError, safeClientMessage } from "../api/errors";
-import { makeIdempotencyKey } from "../utils/keys";
+import { createCommandKey } from "../utils/keys";
 import type { ChatClient } from "../chat/client";
 import { CommunityButton as Button, useCommunityStyles } from "../components/kit";
 import { BottomSheet } from "../components/BottomSheet";
@@ -201,7 +201,7 @@ export function ImportantDaysScreen({ client, scope, onBack }: { client: ChatCli
             }
           }
           if (!client.addCompanionDay || (form.kind === "edit" && (!form.editable || !client.deleteCompanionDay))) return;
-          command.current ??= makeIdempotencyKey("day");
+          command.current ??= createCommandKey("day");
           saved = await client.addCompanionDay(id, { title: title.trim(), date }, command.current);
           if (form.kind === "edit" && saved.id !== form.id) {
             if (alive.current) {

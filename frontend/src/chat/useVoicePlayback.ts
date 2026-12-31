@@ -4,7 +4,7 @@ import { setAudioModeAsync, useAudioPlayer } from "expo-audio";
 import { File, Paths } from "expo-file-system";
 import { ApiProblemError } from "../api/errors";
 import { useAppIsActive } from "../state/useAppIsActive";
-import { makeIdempotencyKey } from "../utils/keys";
+import { createCommandKey } from "../utils/keys";
 import type { AudioClip } from "./client";
 import { retainPlaybackCacheFile } from "./playback-cache";
 
@@ -16,7 +16,7 @@ async function makeSource(audio: AudioClip): Promise<Source> {
     return { uri, dispose: () => URL.revokeObjectURL(uri) };
   }
   const ext = ({ "audio/wav": "wav", "audio/mpeg": "mp3", "audio/mp4": "m4a", "audio/aac": "aac", "audio/ogg": "ogg" })[audio.mime];
-  const name = `${makeIdempotencyKey("voice")}.${ext}`;
+  const name = `${createCommandKey("voice")}.${ext}`;
   const file = new File(Paths.cache, name);
   const releaseCacheFile = retainPlaybackCacheFile(name);
   const dispose = () => {

@@ -13,7 +13,7 @@ import { File } from "expo-file-system";
 import { useCommunityStyles } from "../components/kit";
 import { useInterruptionHold } from "../state/useInterruption";
 import type { ChatVoiceInput } from "../../../contracts/chat";
-import { makeIdempotencyKey } from "../utils/keys";
+import { createCommandKey } from "../utils/keys";
 import { MAX_VOICE_MS } from "./mediaOutbox";
 import { holdToTalk, type HoldActions } from "./hold-to-talk";
 import { browserRecording, readBrowserRecording } from "./recording";
@@ -129,7 +129,7 @@ export function VoiceComposer({ active, disabled, onRecord, onChange, onSend }: 
       await setAudioModeAsync({ allowsRecording: false }).catch(() => undefined);
       if (!clip) idle();
     }
-    if (clip && version === session.current) await send(clip, makeIdempotencyKey("chat-voice"));
+    if (clip && version === session.current) await send(clip, createCommandKey("chat-voice"));
     else if (clip) idle();
   }
 

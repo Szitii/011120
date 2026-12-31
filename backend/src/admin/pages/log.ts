@@ -1,7 +1,7 @@
 /** 操作日志. */
-import { Safe, html, word, time, money, count } from "./html.ts";
+import { Safe, html, word, time } from "./html.ts";
 import { TARGETS } from "./words.ts";
-import { page, panel, GIVEN_BACK, edit, guarded, bar, hidden, act, ownerLink } from "./shell.ts";
+import { page, GIVEN_BACK, edit, hidden, act } from "./shell.ts";
 
 export interface LogPage {
   items: { id: number; operator: string; action: string; targetType: string; targetId: string; ownerId: string | null;
@@ -76,6 +76,3 @@ ${owner === null && action === null ? html`<p class="muted">没有列出“图�
 ${logTable(zone, log, "/log")}
 ${log.next === null ? "" : html`<p><a href="/log?before=${log.next}${query}">更早的记录</a></p>`}`);
 }
-
-/** For the pages in files of their own. */
-export { act, bar, count, edit, guarded, hidden, html, money, ownerLink, page, panel, time, word, type Safe };

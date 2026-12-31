@@ -1,7 +1,6 @@
 import type { AlbumAttribution, AlbumEntry } from "./store.ts";
 
 export type AlbumPhotoEntry = Extract<AlbumEntry, { kind: "room_snapshot" | "local_photo" }>;
-export type AlbumQuoteEntry = Extract<AlbumEntry, { kind: "chat_quote" }>;
 
 export interface AlbumMonthGroup {
   monthKey: string;

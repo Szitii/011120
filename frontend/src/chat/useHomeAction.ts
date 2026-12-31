@@ -4,7 +4,7 @@ import type { CompanionAction } from "../../../contracts/companion-actions.ts";
 import { roomReplies, roomSpeech, sendRetried } from "./homeReplies";
 import { ApiProblemError } from "../api/errors";
 import { useAppIsActive } from "../state/useAppIsActive";
-import { makeIdempotencyKey } from "../utils/keys";
+import { createCommandKey } from "../utils/keys";
 import type { ChatClient } from "./client";
 
 export interface HomeActionCallbacks {
@@ -71,7 +71,7 @@ export function useHomeAction(
     };
 
     dispatch.current = action => {
-      const key = makeIdempotencyKey("home-action");
+      const key = createCommandKey("home-action");
       void sendRetried(() => client.sendAction(companionId, action, key), () => !active).then(result => {
         if (!active) return;
         if (!result) callbacksRef.current?.onActionFailed?.();

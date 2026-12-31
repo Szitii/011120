@@ -71,7 +71,7 @@ const PLAIN: Record<string, unknown> = {
   "agent_key_update.p_scopes": ["LOCAL_BINDING"], "app_error_add.p_message": "boom", "app_error_add.p_platform": "IOS", "chat_act.p_action": "HUG", "chat_fail_note.p_reason": "ERROR", "chat_open.p_title": null, "community_topics.p_query": null, "community_search.p_query": "secret",
   "chat_send_voice.p_audio": JSON.stringify({ mime: "audio/mpeg", durationMs: 1000, data: "AAAA" }), "community_search.p_category": "ALL", "connection_save.p_kind": "BYOK", "connection_save.p_name": null,
   "companion_tool_save.p_url": "https://shop.example/mcp", "content_note.p_surface": "POST", "content_note.p_category": "SEXUAL_EXPLICIT", "content_note.p_outcome": "COUNTED", "create_companion_import.p_draft": '{"candidates":[]}', "create_twin_import.p_draft": '{"candidates":[]}',
-  "day_add.p_day": "2026-02-03", "marry.p_day": "2026-02-03", "feedback_send.p_platform": "IOS", "support_send.p_platform": "IOS", "push_device_save.p_platform": "ios", "push_device_save.p_messages": true,
+  "day_add.p_day": "2026-02-03", "marry.p_day": "2026-02-03", "support_send.p_platform": "IOS", "push_device_save.p_platform": "ios", "push_device_save.p_messages": true,
   "push_device_save.p_community": true, "push_device_save.p_companion": true, "shared_skill_list.p_query": null, "shared_skill_submit.p_summary": "一句话", "voice_usage_add.p_kind": "SPEAK",
 };
 

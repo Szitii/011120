@@ -5,7 +5,7 @@ type PlaybackCacheEntry = {
   delete(): void;
 };
 
-// Matches the files created by makeIdempotencyKey("voice"), not the recorder or picker files.
+// Matches the files created by createCommandKey("voice"), not the recorder or picker files.
 const playbackFileName = /^voice-[0-9a-z]+-[0-9a-z]{0,10}\.(wav|mp3|m4a|aac|ogg)$/;
 const activeFiles = new Set<string>();
 

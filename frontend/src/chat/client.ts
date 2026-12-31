@@ -1,4 +1,4 @@
-import { makeIdempotencyKey } from "../utils/keys.ts";
+import { createCommandKey } from "../utils/keys.ts";
 import { inboxAccessDenied } from "../api/errors.ts";
 import { mergeChatMessages, projectChatMessage } from "./chat-recall.ts";
 import type { ChatImageStorage } from "./chat-images.ts";
@@ -374,7 +374,7 @@ export function createChatClient(send: SendFn, getAudio?: (path: string) => Prom
         "POST",
         "/v0/chats",
         { companionIds, ...(title ? { title } : {}) },
-        key ?? makeIdempotencyKey("chat-open"),
+        key ?? createCommandKey("chat-open"),
       );
     },
     localHistory: () => history,
@@ -424,7 +424,7 @@ export function createChatClient(send: SendFn, getAudio?: (path: string) => Prom
         `/v0/chats/${encodeURIComponent(chatId)}/messages`,
         { ...(body || (!images?.length && !share) ? { body } : {}), ...(mentions?.length ? { mentions } : {}),
           ...(images?.length ? { images } : {}), ...(share ? { share } : {}) },
-        idempotencyKey ?? makeIdempotencyKey("chat-msg"),
+        idempotencyKey ?? createCommandKey("chat-msg"),
       );
       if (!result.message?.share) return result;
       noteShare(result.message, sequence);
@@ -435,7 +435,7 @@ export function createChatClient(send: SendFn, getAudio?: (path: string) => Prom
         "POST",
         `/v0/chats/${encodeURIComponent(chatId)}/messages/${encodeURIComponent(messageId)}/retry`,
         undefined,
-        makeIdempotencyKey("chat-retry"),
+        createCommandKey("chat-retry"),
       );
       for (const read of activeReads) read.add(messageId);
       inbox = undefined;
