@@ -1,9 +1,9 @@
-import type { ChatActivity, ChatActivityKind } from "../../../contracts/chat.ts";
+import type { ChatActivity } from "../../../contracts/chat.ts";
 import { hasCredential } from "../base/private-text.ts";
 import { hasInternalModelLeak, hasLocalFilePath } from "../base/internal-output.ts";
 import { SafetyPipeline } from "./safety.ts";
 
-export type { ChatActivity, ChatActivityKind };
+export type { ChatActivity };
 
 const MAX_ACTIVITIES = 6;
 const MAX_LABEL_CHARS = 24;

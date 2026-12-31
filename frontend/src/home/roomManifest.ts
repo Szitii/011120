@@ -77,14 +77,6 @@ export type RoomPresetManifest = {
 
 export type RoomSlotSelection = Partial<Record<RoomManifestSlot, { workId: string; revision: number }>>;
 
-export type PrivateRoomLayoutSave = {
-  saveVersion: 1;
-  layoutId: string;
-  layoutRevision: number;
-  roomTemplateId: "pixel.fixed.v1";
-  slots: RoomSlotSelection;
-};
-
 export type RoomSlotDiff = {
   slot: RoomManifestSlot;
   kind: "added" | "replaced" | "removed" | "unchanged";

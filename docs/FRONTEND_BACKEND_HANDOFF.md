@@ -47,6 +47,10 @@
 | 网页版的沉浸模式点房间没有反应 | 没有接口 | 要改锁定的房间文件：网页上单击只等 `pan`，不等 `pinch` |
 | 网页版的两处小毛病，原因没查清 | 没有接口 | 主页列表刚读出来就快速往下滚，有时只画出前十条，再动一下才恢复；上一个弹窗还没关完就长按另一行会话，会直接打开会话 |
 | 技能举报的 409 分支 | 第 38.4 节 | 线上都是 0.11.0 以后，`SkillHallScreen.tsx` 里可以删 |
+| 小家：存在手机上的布置读不出来时没有出路 | 没有接口 | 打开「布置小家」没有抽屉、「保存」按不动，也不说为什么。`home/useRoomLayout.ts` 还给着 `error`、`retry`、`resetDefault`，画面在去掉旧弹层时没有接上。要先定显示什么，在 `feat/room-christmas-v1` 合并后改 |
+| iPhone 上拉下控制中心，正在放的语音会停 | 没有接口 | `state/useAppIsActive.ts` 把 `inactive` 也当成离开。只读了代码，先在手机上看；改的时候，录音要不要照旧停，另外定 |
+| 打开「我的」，每个家机读两次连接状态 | 没有接口 | `onboarding/useCompanionModes.ts`，十个家机就是二十个请求。家机多了再改 |
+| `PrivateHomeScreen.tsx`、`useRoomLocalArtwork.ts`、`useRoomPhoto.ts` 里没人用的部分 | 没有接口 | 圣诞小家的分支在改这几个文件，合并后再删 |
 
 成年人准入的两种拒绝（`BIRTH_DATE_REQUIRED`、`UNDERAGE`）App 已经能处理，开关 `ADULTS_ONLY` 2026-12-15 起线上开着，从表里删掉了。2026-12-13 按用户流程查出来的前端问题在给前端的 issue 里。
 

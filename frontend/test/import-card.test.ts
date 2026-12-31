@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
 import { MAX_WORLD_ENTRIES } from "../../backend/src/companion-import/policy.ts";
-import { CARD_SIZE_LIMIT, blockedReason, cutNotes, formatCandidatePreview, importCardName, isCutNote, keptOf, oversizedCard, ownerWordNote,
+import { CARD_SIZE_LIMIT, blockedReason, cutNotes, formatCandidatePreview, importCardName, isCutNote, oversizedCard, ownerWordNote,
   prepareImportCard, sendableCard, worldBookCard, worldBookEntries } from "../src/onboarding/import-card.ts";
 
 const cardOf = (...input: Parameters<typeof prepareImportCard>) => prepareImportCard(...input)?.card;
@@ -171,12 +171,12 @@ test("单独的世界书文件认得出来，更新已有家机时转成能带�
   }
 });
 
-test("审核页说明每一项截掉了多少，旧服务器只说保留多少", () => {
+test("审核页说明每一项截掉了多少", () => {
   assert.deepEqual(cutNotes([
     { sourcePath: "$.data.description", keptCharacters: 1400, totalCharacters: 4200, safePreview: "Cut to 1400 characters" },
     { sourcePath: "$.data.character_book.entries[0].content", keptCharacters: 1000, totalCharacters: 1500 },
-    { sourcePath: "$.data.character_book.entries[3].content", safePreview: "Cut to 1000 characters" },
-    { sourcePath: "$.mes_example", safePreview: "Cut to 1500 characters" },
+    { sourcePath: "$.data.character_book.entries[3].content", keptCharacters: 1000 },
+    { sourcePath: "$.mes_example", keptCharacters: 1500 },
     { sourcePath: "$.data.name", safePreview: "小雨" },
     { sourcePath: "$.data.system_prompt" },
   ]), ["描述共 4200 字，带入前 1400 字。", "示例对话较长，只带入前 1500 字。", "2 条世界书内容较长，只带入每条的开头。"]);
@@ -192,8 +192,8 @@ test("审核页说明每一项截掉了多少，旧服务器只说保留多少",
   assert.ok(lists.every(isCutNote));
   assert.equal(isCutNote({ sourcePath: "$.data.description", safePreview: "Links are masked" }), false);
   assert.deepEqual(cutNotes([]), []);
-  assert.deepEqual([{ keptCharacters: 0 }, { safePreview: "Cut to 600 characters" }, { safePreview: "[REDACTED]" }, {}]
-    .map(item => keptOf({ sourcePath: "$.data.description", ...item })), [0, 600, NaN, NaN]);
+  assert.deepEqual([{ keptCharacters: 0 }, { safePreview: "[REDACTED]" }, {}]
+    .map(item => isCutNote({ sourcePath: "$.data.description", ...item })), [true, false, false]);
 });
 
 test("卡上的图片写完了才交给头像页：没写完就读，读到的是空文件", () => {

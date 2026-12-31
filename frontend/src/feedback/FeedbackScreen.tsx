@@ -12,7 +12,7 @@ import type { SupportMessage } from "../../../contracts/chat";
 import { ApiProblemError, isRateLimited, safeClientMessage } from "../api/errors";
 import { SUPPORT_PREFERENCE_KEY } from "../messages/chat-preference-model";
 import { clearChatUnreadReminder } from "../messages/chat-preferences";
-import { makeIdempotencyKey } from "../utils/keys";
+import { createCommandKey } from "../utils/keys";
 import { chatDraftKey, type ChatDraftStore } from "../chat/draftStore";
 import { CommunityButton } from "../components/kit";
 import { ScreenSkeleton } from "../theme/ScreenSkeleton";
@@ -151,7 +151,7 @@ export function FeedbackScreen({ client, ownerId, draftStore, onRead }: {
   async function send() {
     if (!size || size > MAX_BODY_CHARS || sendingRef.current) return;
     const attempt = `${ownerId}|${body}`;
-    const key = attempts.get(attempt) ?? makeIdempotencyKey("support-msg");
+    const key = attempts.get(attempt) ?? createCommandKey("support-msg");
     attempts.set(attempt, key);
     sendingRef.current = true;
     setSending(true);
@@ -238,7 +238,6 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   body: { color: ui.ink, fontSize: 15 },
   announcement: { textAlign: "center" },
   meta: { color: ui.muted, fontSize: 12 },
-  empty: { color: ui.muted, textAlign: "center" },
   status: { paddingHorizontal: CHROME.screenInset, gap: 6 },
   composer: { marginHorizontal: CHROME.screenInset, padding: CHROME.gridGap, gap: 6 },
   row: { flexDirection: "row", alignItems: "flex-end", gap: 8 },

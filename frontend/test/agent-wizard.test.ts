@@ -48,16 +48,16 @@ test("only this companion's live local binding can be reused", () => {
 
 test("connector guidance pairs the correct command with its own placeholder", () => {
   const base = "https://api.example.test/base";
-  const claw = connectorGuide(base, "openclaw");
-  const other = connectorGuide(base, "custom");
-  assert.match(claw.command!, /'https:\/\/api.example.test' main$/);
+  const claw = connectorGuide(base, "openclaw", "0.10.0");
+  const other = connectorGuide(base, "custom", "0.10.0");
+  assert.match(claw.command!, /"https:\/\/api.example.test" main$/);
   assert.match(claw.instruction, /main/);
   assert.doesNotMatch(claw.instruction + claw.note, /agent-reply|标准输出/);
   assert.match(other.command!, /--command \.\/agent-reply$/);
   assert.match(other.instruction, /agent-reply/);
   assert.doesNotMatch(other.instruction + other.note, /OpenClaw|main/i);
-  assert.equal(connectorGuide("http://api.example.test", "custom").command, undefined);
-  // From 0.10.0 on the command brings the connector along: nobody is sent to a folder they do not have.
+  assert.equal(connectorGuide("http://api.example.test", "custom", "0.10.0").command, undefined);
+  // The command brings the connector along: nobody is sent to a folder they do not have.
   for (const type of ["openclaw", "custom"] as const) {
     const packed = connectorGuide(base, type, "0.10.0");
     assert.match(packed.command!, /^npx /);

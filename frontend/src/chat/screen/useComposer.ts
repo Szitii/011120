@@ -7,7 +7,7 @@ import { ApiProblemError } from "../../api/errors";
 import { preparePostImage, readMediaBytes } from "../../community/imagePrep";
 import { hasConnectionIssue, isConnectionError } from "../../state/connection-status";
 import { withRequestDeadline } from "../../state/request-deadline";
-import { makeIdempotencyKey, randomUuidLower } from "../../utils/keys";
+import { createCommandKey, randomUuidLower } from "../../utils/keys";
 import { encodeChatReply, FAVORITE_STICKER_BODY, MAX_CHAT_BODY as MAX_MESSAGE_LENGTH, unavailableShareReply, type ChatReply } from "../chat-content";
 import { chatImageMime, discardChatImages, MAX_CHAT_IMAGES, type ChatImageDraft } from "../chat-images";
 import { recalledReply } from "../chat-recall";
@@ -261,7 +261,7 @@ export function useComposer({ client, draftStore, ownerId, initialChatId, compan
     const contentType = chatImageMime(path);
     if (!contentType) return false;
     void send({
-      key: makeIdempotencyKey("chat-msg"), sentAt: new Date().toISOString(),
+      key: createCommandKey("chat-msg"), sentAt: new Date().toISOString(),
       image: {
         input: { path, width: item.width, height: item.height },
         previewUri: source.uri, revokePreview: source.release, contentType,
@@ -301,7 +301,7 @@ export function useComposer({ client, draftStore, ownerId, initialChatId, compan
         || !targetId || pickingPhotosRef.current) return;
     if (!selected.length) {
       sendText(targetId, {
-        key: makeIdempotencyKey("chat-msg"), body: text, text: plainText,
+        key: createCommandKey("chat-msg"), body: text, text: plainText,
         mentions: isGroup ? mentionsRef.current : [], replyId: activeReply?.messageId,
       });
       draftSelection.current = undefined;
@@ -314,7 +314,7 @@ export function useComposer({ client, draftStore, ownerId, initialChatId, compan
       onSending();
       return;
     }
-    const key = favorite?.key ?? makeIdempotencyKey("chat-msg");
+    const key = favorite?.key ?? createCommandKey("chat-msg");
     const request = {
       kind: favorite ? "favorite" as const : "message" as const,
       key, body: text, text: plainText, images: [...selected],

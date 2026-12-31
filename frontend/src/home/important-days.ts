@@ -116,20 +116,14 @@ export function setFirstHidden(current: readonly string[], kind: string, hidden:
   return [...next];
 }
 
-/**
- * Changes a day where it is. A 404 means one of two things, and only the list tells them apart:
- * "unsupported", the server is older than this route (the day is still there), or "gone", the day was
- * deleted on another device.
- */
-export async function changeDay(client: Pick<ChatClient, "updateCompanionDay" | "companionDays">,
-  companionId: string, dayId: string, change: CompanionDayChange): Promise<CompanionDay | "unsupported" | "gone"> {
-  if (!client.updateCompanionDay || !client.companionDays) return "unsupported";
+/** Changes a day where it is; "gone": it was deleted on another device meanwhile. */
+export async function changeDay(client: Required<Pick<ChatClient, "updateCompanionDay">>,
+  companionId: string, dayId: string, change: CompanionDayChange): Promise<CompanionDay | "gone"> {
   try {
     return await client.updateCompanionDay(companionId, dayId, change);
   } catch (error) {
     if ((error as { status?: number } | null)?.status !== 404) throw error;
-    const { items } = await client.companionDays(companionId);
-    return items.some(day => day.id === dayId) ? "unsupported" : "gone";
+    return "gone";
   }
 }
 

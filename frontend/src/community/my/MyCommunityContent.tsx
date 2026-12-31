@@ -76,9 +76,7 @@ export function MyCommunityContent({ store, visible, client, actorKind, actorId,
     } catch (error) {
       if (!current()) return;
       if (error instanceof ApiProblemError && (error.status === 401 || error.status === 403 || error.status === 404)) setPage(undefined);
-      // Only a server without the route answers this list with a 404.
-      setFailed({ message: tab === "likes" && error instanceof ApiProblemError && error.status === 404
-        ? "服务器更新后才能查看这份列表。" : safeClientMessage(error).title, cursor });
+      setFailed({ message: safeClientMessage(error).title, cursor });
     } finally {
       if (current()) setLoading(false);
     }

@@ -22,7 +22,7 @@ import { StaleTurn } from "./fault.ts";
 import { patiently } from "./patience.ts";
 import { persistenceError } from "../persistence/postgres/types.ts";
 import { CutOffError, type ModelResult } from "../connections/completion.ts";
-import { ProviderError, statusOf, type CallModel, type ModelRequest, type ToolRound } from "./providers.ts";
+import { neverAsked, ProviderError, statusOf, type CallModel, type ModelRequest, type ToolRound } from "./providers.ts";
 import type { Toolbox } from "../tools/box.ts";
 import { builtinTools, joinTools } from "../tools/builtin.ts";
 import type { Answer, BackgroundContext, ChatModel, DiaryAnswer, LifeAnswer, MemoryAnswer, PostAnswer, SeeAllAnswer, SeeAnswer, SeeJob } from "./model.ts";
@@ -339,9 +339,9 @@ export class PlatformChatModel implements ChatModel {
    * Book, call, settle. The reservation is rounded up to whole cents; the settlement is the real cost,
    * fractions of a cent and all, and the database books the whole cents (what is below one stays with
    * the Owner until it adds up: chat_settle), so cheap calls do not each eat a cent of the daily budget.
-   * A call the provider answered with an error costs nothing (it still counts as one of the day's calls),
-   * so an outage or an empty account there does not use up anybody's day; a text it refuses to read comes back
-   * as `refused`. One that got no answer in time, or whose provider reported no usage, may have been billed and
+   * A call the provider answered with an error, or never heard of, costs nothing (it still counts as one of the
+   * day's calls), so an outage there or here or an empty account does not use up anybody's day; a text it refuses to
+   * read comes back as `refused`. One that got no answer in time, or whose provider reported no usage, may have been billed and
    * is charged its whole reservation. An answer nobody can use (cut off, declined, empty) is settled as one that
    * failed: its cost counts against the day, in whole cents, and a wallet gets its credits back. What the
    * provider read from its cache is settled at the cached price (the catalog's cachedInputPerMTok), and the
@@ -381,8 +381,8 @@ export class PlatformChatModel implements ChatModel {
       result = await this.#call(model, { ...prompt, maxTokens, signal, ...(plain ? { web: { without: plain } } : {}),
         ...(images?.length ? { images } : {}), ...more });
     } catch (error) {
-      if (statusOf(error) === undefined) await settle(inputTokens, maxTokens, costMinor, false);
-      else await settle(0, 0, 0, false);
+      if (statusOf(error) !== undefined || neverAsked(error)) await settle(0, 0, 0, false);
+      else await settle(inputTokens, maxTokens, costMinor, false);
       if (error instanceof ProviderError && error.refused) return { text: "", inputTokens: 0, outputTokens: 0, refused: true, unread: true, cutOff: false };
       if (error instanceof ProviderError && error.status === 402) await port.providerUnpaid?.(model.provider).catch(() => undefined);
       throw error;

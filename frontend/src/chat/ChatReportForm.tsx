@@ -5,7 +5,7 @@ import { ApiProblemError, safeClientMessage } from "../api/errors";
 import { BottomSheet } from "../components/BottomSheet";
 import { ReportFields } from "../community/ReportForm";
 import { CommunityButton, useCommunityStyles } from "../components/kit";
-import { makeIdempotencyKey } from "../utils/keys";
+import { createCommandKey } from "../utils/keys";
 
 export const MAX_CHAT_REPORT_MESSAGES = 20;
 
@@ -44,7 +44,7 @@ export function ChatReportForm({ visible, messageIds, send, onClose, onSubmitted
     if (!valid || pending.current || conflict) return;
     const input = { messageIds: [...messageIds].sort(), reason, details: details.trim() };
     const signature = JSON.stringify(input);
-    const key = attempts.current.get(signature) ?? makeIdempotencyKey("chat-report");
+    const key = attempts.current.get(signature) ?? createCommandKey("chat-report");
     attempts.current.set(signature, key);
     pending.current = true;
     setBusy(true);

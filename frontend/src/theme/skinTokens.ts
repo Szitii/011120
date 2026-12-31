@@ -1,5 +1,4 @@
 export type SkinId = "default" | "glacier" | "pearl" | "titanium";
-export type BuiltinSkinId = SkinId;
 
 export const SKIN_PRESET_IDS = ["default", "pearl", "glacier"] as const;
 export type SkinPresetId = typeof SKIN_PRESET_IDS[number];

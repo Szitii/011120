@@ -238,7 +238,6 @@ App：`onboarding/BringCompanionScreen.tsx`（外壳：走到哪一步、返回�
 
 | 旧代码 | 现状 |
 |---|---|
-| `shell/LegacyRecords.tsx` 的 `LifeScreen`、`shell/useLegacyRecords.ts`（读这两样）、`list_life_continuity` | 不再有新数据。删之前先查线上还有没有旧记录 |
-| `shell/LegacyRecords.tsx` 的 `WorldScreen`、`shell/useWorldScroll.ts` 的 `list`、`list_world_items` | 只有预览模式会用 |
-| `public` 的 `feedback_list`、`feedback_send`、`feedback_add`、`feedback_read` | 只有 0.10.1 会用，线上已经不是它了，下一个迁移就能删。其他 `feedback` 开头的还在用，不能删 |
+| `shell/LegacyRecords.tsx` 的 `LifeScreen`、`shell/useLegacyRecords.ts`（读这两样）、`/v0/life-continuity`、`list_life_continuity`、表 `life_events` | 线上的表是空的，也不再有新数据。**接口还不能删**：用户手里的 App 从主页菜单打开“生活记录”会读它，没有了会显示“这条已经不在这儿”。等 `MIN_APP_VERSION` 挡住那些 App 以后再删。`life_event_inbox` 是通知在用的，不是它 |
+| `shell/LegacyRecords.tsx` 的 `WorldScreen`、`shell/useWorldScroll.ts` 的 `list`、`/v0/world-items`、`list_world_items`、表 `social_feed_items` | 只有预览模式会用，发出去的 App 都没有调用过。分两次部署：先删接口，下一次再删函数和表 |
 | `home/roomManifest.ts` 里除了 `MAX_SLOT_SKIN_BYTES`、`roomSlotTemplate`、`RoomManifestSlot` 的部分，`home/roomLayout.ts` 的 `renameRoomLook`、`restoreRoomDecor` | 只有测试在用。圣诞小家的分支合并后再删 |

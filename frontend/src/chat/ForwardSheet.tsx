@@ -15,7 +15,7 @@ import { useAppIsActive } from "../state/useAppIsActive";
 import { useDmPages } from "../messages/useDmPages";
 import { useSkin } from "../theme/SkinProvider";
 import { SPACING } from "../theme/layoutTokens";
-import { makeIdempotencyKey } from "../utils/keys";
+import { createCommandKey } from "../utils/keys";
 import type { ChatClient } from "./client";
 import { decodeRecord, MAX_CHAT_BODY } from "./chat-content";
 import { excludeLoadedDirectoryPeople, forwardFailure, forwardPayloads, resolveForwardTarget, sendInOrder, type ForwardMode, type ForwardSource } from "./forwarding";
@@ -82,8 +82,8 @@ export function ForwardSheet({ targets, source, ids, chooseMode, onClose, onSent
     setBusy(true);
     setError("");
     if (attempt.current?.signature !== signature) attempt.current = {
-      signature, next: 0, keys: payloads.map(() => makeIdempotencyKey("forward")),
-      openKey: makeIdempotencyKey("chat-open"), id: target.dmId ?? target.chatId,
+      signature, next: 0, keys: payloads.map(() => createCommandKey("forward")),
+      openKey: createCommandKey("chat-open"), id: target.dmId ?? target.chatId,
     };
     const batch = attempt.current;
     try {

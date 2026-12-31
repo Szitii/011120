@@ -4,7 +4,7 @@ import { setAudioModeAsync, useAudioPlayer } from "expo-audio";
 import { File, Paths } from "expo-file-system";
 import { ApiProblemError } from "../api/errors";
 import { useAppIsActive } from "../state/useAppIsActive";
-import { makeIdempotencyKey } from "../utils/keys";
+import { createCommandKey } from "../utils/keys";
 import type { AudioClip } from "./client";
 import { retainPlaybackCacheFile } from "./playback-cache";
 
@@ -16,7 +16,7 @@ async function makeSource(audio: AudioClip): Promise<Source> {
     return { uri, dispose: () => URL.revokeObjectURL(uri) };
   }
   const ext = ({ "audio/wav": "wav", "audio/mpeg": "mp3", "audio/mp4": "m4a", "audio/aac": "aac", "audio/ogg": "ogg" })[audio.mime];
-  const name = `${makeIdempotencyKey("voice")}.${ext}`;
+  const name = `${createCommandKey("voice")}.${ext}`;
   const file = new File(Paths.cache, name);
   const releaseCacheFile = retainPlaybackCacheFile(name);
   const dispose = () => {
@@ -36,7 +36,6 @@ async function makeSource(audio: AudioClip): Promise<Source> {
 type Playback = {
   id: string;
   status: "loading" | "playing" | "error" | "expired";
-  progress?: number;
   currentTime?: number;
   duration?: number;
 };
@@ -80,14 +79,7 @@ export function useVoicePlayback(visible = true) {
         setPlayback({ id, status: "error" });
       } else if (status.didJustFinish) stop();
       else if (status.playing && status.duration > 0) {
-        const progress = Math.max(0, Math.min(1, status.currentTime / status.duration));
-        setPlayback({
-          id: activeTrack.current,
-          status: "playing",
-          progress,
-          currentTime: status.currentTime,
-          duration: status.duration,
-        });
+        setPlayback({ id: activeTrack.current, status: "playing", currentTime: status.currentTime, duration: status.duration });
       }
     });
     return () => {
@@ -129,15 +121,5 @@ export function useVoicePlayback(visible = true) {
     }
   }
 
-  const seek = useCallback((id: string, fraction: number) => {
-    if (activeTrack.current !== id || !playing.current) return;
-    const dur = player.duration;
-    if (!dur || dur <= 0) return;
-    const clamped = Math.max(0, Math.min(1, fraction));
-    const target = dur * clamped;
-    void player.seekTo(target).catch(() => undefined);
-    setPlayback({ id, status: "playing", progress: clamped, currentTime: target, duration: dur });
-  }, [player]);
-
-  return { playback, toggle, stop, seek };
+  return { playback, toggle, stop };
 }

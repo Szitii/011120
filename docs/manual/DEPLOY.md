@@ -188,7 +188,7 @@ MEDIA_CLEANER={"url":"https://<项目>.supabase.co","key":"<publishable key>","e
 7. 有真的 DeepSeek Key 时核对一次：内容被拒时返回的是不是 400 加 `Content Exists Risk`。
 8. 有哪家的真 Key，就用 App 0.11.0 的“自带 Key”各连一次、各聊一句：六家的默认模型名换过，大多默认会先思考。
 9. 用自己 Agent 的人，要从 App 里重新复制一次指令，换上新的连接器。点赞不用换也好了。
-10. 线上 `social_feed_items`、`life_events` 两张表 2026-12-31 看过，都是空的：下一版可以删 `/v0/world-items`、`/v0/life-continuity`。
+10. 线上 `social_feed_items`、`life_events` 两张表 2026-12-31 看过，都是空的。能删什么、分几次，见 `docs/FEATURE_MAP.md` 第 13 节。
 
 **发 App 0.11.0**：先在真机上走一遍 `docs/FRONTEND_BACKEND_HANDOFF.md` 第 1.3 节。用户协议、隐私政策、敏感信息单独同意的第 2 版跟着它走；`LEGAL_REQUIRED` 先关着，等它到了用户手里再打开。不要再发只带第 1 版的 App。
 
@@ -240,7 +240,7 @@ cd ~/GE/011120 && bash backend/scripts/rollback.sh
 
 **它只换代码，不撤销迁移**，数据库留在新的结构上：
 
-- 退一个版本能用：迁移不许删改旧代码还在用的东西（见上面"新迁移"），`bash scripts/ci/upgrade-path.sh` 会拿线上那一版的服务器在新结构上跑一遍（流程文件推上 GitHub 之前，要自己跑）。从 0.11.2 退回 0.11.0 也这样跑过；不能退回 0.9 或更早。
+- 退一个版本能用：迁移不许删改旧代码还在用的东西（见上面"新迁移"），`bash scripts/ci/upgrade-path.sh` 会拿线上那一版的服务器在新结构上跑一遍（流程文件推上 GitHub 之前，要自己跑）。从 0.11.2 退回 0.11.0 也这样跑过；迁移 0180 执行以后不能退回 0.10 或更早。
 - 退更多版本不保证，先在试用环境试。
 - 坏的是迁移本身（数据被改错了）：不要急着恢复备份，那会丢掉备份之后所有人的新数据。先退代码止住，再把部署前那份备份恢复到本机，找出被改坏的行，写一个新的迁移改回来。
 

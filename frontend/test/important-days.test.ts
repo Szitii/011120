@@ -35,24 +35,19 @@ test("纪念日编辑按已确认的步骤显示，删除失败保留两个记�
   assert.deepEqual(partial, [saved, old]);
 });
 
-test("改日子原地更新；404 时看列表分清服务器太旧和日子已删，其他失败照常抛出", async () => {
+test("改日子原地更新；404 是在别的设备上删了，其他失败照常抛出", async () => {
   const day = { kind: "CUSTOM" as const, id: "a", title: "原记录", date: "2026-10-01", endedOn: null, createdAt: "2026-09-01" };
   const change = { title: "新名字", date: "2026-10-02" };
-  const server = (answer: () => Promise<typeof day>, items: (typeof day)[]) => {
+  const server = (answer: () => Promise<typeof day>) => {
     const calls: unknown[][] = [];
-    return { calls, client: {
-      updateCompanionDay: (...args: unknown[]) => { calls.push(args); return answer(); },
-      companionDays: async () => ({ today: "2026-10-03", together: null, items, firsts: [] }),
-    } };
+    return { calls, client: { updateCompanionDay: (...args: unknown[]) => { calls.push(args); return answer(); } } };
   };
   const missing = async () => { throw Object.assign(new Error("RESOURCE_NOT_FOUND"), { status: 404 }); };
-  const ok = server(async () => ({ ...day, ...change }), [day]);
+  const ok = server(async () => ({ ...day, ...change }));
   assert.deepEqual(await changeDay(ok.client, "c", "a", change), { ...day, ...change });
   assert.deepEqual(ok.calls, [["c", "a", change]]);
-  assert.equal(await changeDay(server(missing, [day]).client, "c", "a", change), "unsupported");
-  assert.equal(await changeDay(server(missing, []).client, "c", "a", change), "gone");
-  assert.equal(await changeDay({}, "c", "a", change), "unsupported");
-  const offline = server(async () => { throw new TypeError("offline"); }, [day]);
+  assert.equal(await changeDay(server(missing).client, "c", "a", change), "gone");
+  const offline = server(async () => { throw new TypeError("offline"); });
   await assert.rejects(changeDay(offline.client, "c", "a", change), /offline/);
 });
 

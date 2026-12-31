@@ -3,7 +3,6 @@ export function createCommandKey(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 14)}`;
 }
 
-export const makeIdempotencyKey = createCommandKey;
 export const communityRequestKey = () => createCommandKey("community");
 
 export function randomUuidLower(): string {

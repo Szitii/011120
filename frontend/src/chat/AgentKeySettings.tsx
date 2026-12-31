@@ -323,12 +323,12 @@ export function AgentKeySettings({ companionId, list, create, revoke, rotate, up
           <GlassSettingsRow kind="action" label="隐藏密钥" onPress={() => setSecretKey(undefined)} />
         </> : reusable && <Text style={s.meta}>修改权限不会更换密钥。原文无法再次查看，请使用已保存的密钥。</Text>}
         <LiquidSegmentedControl items={connectors} selected={agentType} onSelect={setAgentType} />
-        <Text style={s.body}>{guide.instruction}</Text>
+        {versionSeen.current && <Text style={s.body}>{guide.instruction}</Text>}
         {command ? <>
           <Text selectable style={s.meta}>{command}</Text>
           <CommunityButton primary label="复制连接指令" disabled={!reusable || dirty}
             onPress={() => void copy(command, "已复制连接指令。")} />
-        </> : <Text style={s.meta}>连接器需要 HTTPS 或本机 HTTP 地址。</Text>}
+        </> : versionSeen.current && <Text style={s.meta}>连接器需要 HTTPS 或本机 HTTP 地址。</Text>}
         <Text style={s.meta}>{guide.note}</Text>
       </View>
     </GlassSettingsGroup>

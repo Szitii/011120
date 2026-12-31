@@ -38,8 +38,6 @@ export const TYPOGRAPHY = {
   },
 } as const satisfies Record<string, TextStyle>;
 
-export type TypographyVariant = keyof typeof TYPOGRAPHY;
-
 /** 仅限日记日期与轻杂志感标题使用衬线体 */
 export const EDITORIAL_TYPOGRAPHY = {
   diaryDate: {

@@ -8,7 +8,7 @@ import { StyleSheet, Text, View } from "react-native";
 import type { Chat } from "../../../contracts/chat";
 import type { OwnerCompanionSummary } from "../contracts";
 import { ApiProblemError, safeClientMessage } from "../api/errors";
-import { makeIdempotencyKey } from "../utils/keys";
+import { createCommandKey } from "../utils/keys";
 import type { ChatClient } from "../chat/client";
 import { CommunityButton, useCommunityStyles } from "../components/kit";
 import { StableAvatar } from "../components/StableAvatar";
@@ -46,7 +46,7 @@ export function CreateGroupScreen({ client, companions, enabled, featureLoadNoti
     setBusy(true);
     setError("");
     const payload = JSON.stringify([ids, title.trim()]);
-    if (request.current?.payload !== payload) request.current = { payload, key: makeIdempotencyKey("group-open") };
+    if (request.current?.payload !== payload) request.current = { payload, key: createCommandKey("group-open") };
     try {
       onCreated(await client.openChat(ids, title.trim() || undefined, request.current.key));
     } catch (problem) {
