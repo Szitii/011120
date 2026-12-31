@@ -371,6 +371,9 @@ try {
   await outside.query("select pg_terminate_backend(pid) from pg_stat_activity where application_name = 'companion-social' and datname = current_database()");
   await outside.end();
   assert.equal(await cut, "57P01", "whoever was waiting is told");
+  // Each connection hears of it by itself, an idle one maybe a moment later: a request in that moment is handed a dead one.
+  for (const until = Date.now() + 5_000; pool.totalCount > 0 && Date.now() < until;) await new Promise(resolve => setTimeout(resolve, 10));
+  assert.equal(pool.totalCount, 0, "every connection that was cut is let go");
   assert.equal((await ask("visitor", "companions"))[0], 200, "and the process lives on, with new connections");
   passed("losing the database in the middle of a statement costs that statement, not the server");
 
