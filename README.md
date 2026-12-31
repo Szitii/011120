@@ -70,16 +70,20 @@ Web 打开 Expo 终端显示的地址。iPhone 与电脑连接同一 Wi-Fi 后�
 
 | 目录 | 内容 | 负责 |
 |---|---|---|
-| `frontend/` | Expo / React Native 移动端和 Web 端。业务模块位于 `src/community`、`src/chat`、`src/home`、`src/diary`、`src/messages` 和 `src/settings` | 前端 |
-| `backend/src/` | TypeScript 服务端。`http` 是 HTTP 入口，`dev` 提供本地开发 API，`persistence` 负责数据库访问 | 后端 |
+| `frontend/` | Expo / React Native 移动端和 Web 端，同一份代码。总装在 `App.tsx` 和 `src/shell`，每块功能一个文件夹（`src/community`、`src/home`、`src/chat`、`src/messages` 等）；单元测试在 `test/`，浏览器里的界面流程在 `e2e/`，网页版的服务器在 `web/` | 前端 |
+| `backend/src/` | TypeScript 服务端，每个模块一个文件夹，接口写在各自的 `http.ts`。`http` 是 HTTP 入口，`admin` 是管理后台，`dev` 提供本地开发 API，`persistence` 负责数据库访问 | 后端 |
+| `backend/config` | 平台模型的目录和单价、可选的声音 | 后端 |
 | `backend/supabase/migrations` | 数据库迁移：表、权限、业务规则都在这里 | 后端 |
+| `backend/supabase/current` | 每个数据库函数现在的样子，从数据库生成，不手改 | 后端 |
 | `backend/test` | 服务端单元测试 | 后端 |
 | `backend/db-tests` | 需要真实 PostgreSQL 的契约与集成测试 | 后端 |
+| `backend/eval` | 回复质量和危机识别的评测题 | 后端 |
 | `backend/scripts` | 初始化开发库、跑数据库测试、冒烟测试；部署、回滚、迁移、备份和恢复 | 后端 |
 | `contracts/` | [OpenAPI 接口入口](contracts/openapi/v0.yaml)和共享类型 `chat.ts`、`community.ts`、`companion-actions.ts` 等。用户协议和隐私政策的正文也在这里（`legal.ts`）。修改需前后端协商 | 共同 |
 | `connectors/openclaw/` | 本地 Agent 连接器，一个文件夹就能单独运行；`platform/` 是后端安全规则的副本，用 `connectors/copy-platform.mjs` 更新 | 共同 |
 | `connectors/https-example/` | 用自己的 HTTPS 服务接家机的完整示例 | 共同 |
 | `scripts/` | CI 检查脚本（`scripts/ci/`）、Windows 联调脚本，以及 `scripts/maintainer/` 里配新 Mac、换电脑用的脚本 | 共同 |
+| `Dockerfile*`、`fly*.toml` | 服务器、管理后台、网页版三个镜像和各自的部署设置，另有一份试用环境的；用法见[部署手册](docs/manual/DEPLOY.md) | 后端 |
 | `docs/` | 文档 | 共同 |
 
 根目录的 `package.json` 是后端的依赖和命令（`npm run check`、`npm run test:postgres` 等）；前端命令在 `frontend/` 下运行，或用 `npm run <命令> --prefix frontend`。

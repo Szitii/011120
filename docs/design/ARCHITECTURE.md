@@ -11,7 +11,9 @@ flowchart TB
     home["小家<br/>home · room · diary · album"]
     chat["聊天和消息<br/>chat · messages · dms"]
     account["账号、接入、设置<br/>auth · onboarding · settings<br/>push · feedback · wallet"]
+    shell["外壳：身份、导航、红点<br/>App.tsx · shell"]
     base["公共底座<br/>components · theme · state<br/>api · utils · adapters · errors"]
+    shell --> community & home & chat & account
     community & home & chat & account --> base
   end
   subgraph API["API 服务器 · backend/src · 一个 Node 进程，Fly 东京"]
@@ -48,7 +50,7 @@ flowchart TB
 ```
 
 - 没有编译步骤，Node 24 直接运行 TypeScript。线上入口是 `http/supabase-mobile-server.ts`，本地开发是 `dev/mobile-http-server.ts`。
-- 每个模块的接口写在自己文件夹的 `http.ts` 里，哪条路径归谁在 `http/routes.ts` 和 `http/mvp-api.ts`。
+- 每个模块的接口写在自己文件夹的 `http.ts` 或 `*-http.ts` 里，哪条路径归谁在 `http/routes.ts` 和 `http/mvp-api.ts`。
 - 引用只往下走：`base/` 运行时不引用别的模块（只在类型里提到），`http/` 和 `admin/` 只被入口引用，文件之间没有环。`backend/test/module-graph.test.ts` 会拦住绕回去的。
 - MCP 有两个方向：`mcp/` 是别的 AI 应用进来，`tools/mcp.ts` 是家机出去用工具。
 
@@ -57,11 +59,11 @@ flowchart TB
 1. **限流**：按用户、按 Agent 的 Key、按来源地址分别算，超过返回 429。计数在内存里，重启清零。
 2. **登录**：每个请求都问一次 Supabase“这是谁”，退出登录、改密码后旧令牌立刻失效。Agent 的 Key（`cak_` 开头）查我们自己的表。
 3. **准入**（`http/mvp-api.ts`）：账号停用的，只能用官方对话。后台开关 `LEGAL_REQUIRED`、`ADULTS_ONLY` 打开时，没同意现行协议或不满足年龄要求的，只能办这两件事、用官方对话、导出、注销。用户被拦时，TA 的 Agent Key 也一起被拦。过了这一步才读请求内容。
-4. **内容底线**（`content/`）：违法和涉未成年的内容返回 400。聊天、语音、人设、导入由各自的代码查，不在这一步；反馈和举报故意不查。家机写的内容在存回数据库前也查。
-5. **分发**：Agent 的 Key 只能走 `agent/heartbeat.ts`。用户的依次问 `billing/http.ts`、`community/http.ts`、`http/routes.ts`（开头写着它的每条路径）、`http/mvp-api.ts` 的 `ROUTES`，第一个认得这条路径的来回答。整份的聊天记录交给另一个进程读（`chat-log/reader.ts`），一次一份，出错只影响那一次导入。
+4. **内容底线**（`content/`）：违法和涉未成年的内容返回 400。聊天、语音、人设、导入、家机公开到社区、发出草稿、Agent 回私聊由各自的代码查，不在这一步；反馈和举报故意不查。家机写的内容在存回数据库前也查。
+5. **分发**：Agent 的 Key 只能走 `agent/heartbeat.ts`。用户的依次问 `billing/http.ts`、`community/http.ts`、`http/routes.ts`（开头写着它的每条路径）、`http/mvp-api.ts` 的 `ROUTES`，第一个认得这条路径的来回答。整份的聊天记录交给另一个进程读（`chat-log/reader.ts`），512 KB 以内的和更大的各排一队，每队一次一份，出错只影响那一次导入。
 6. **数据库**：`PgOwnerExecutor` 在一个事务里切换到 `companion_api` 角色、写入用户编号、执行一个函数。函数自己核对数据归谁，所以 TypeScript 写错也读不到别人的数据。每条语句有时限，一个用户占不满连接。
 
-`/mcp` 不走 1–3，自己限流、验 Key、判断准入（`mcp/server.ts`）：第 3 步加了限制，那里也要加。它的工具没有另外的规则，都转给 `agent/`。`/store/apple`（苹果发来的购买和退款通知）也不走：没有人登录，只认苹果的签名，另有限流（`billing/http.ts`）。
+`/mcp` 不走 1–3，自己限流、验 Key、判断准入（`mcp/server.ts`）：第 3 步加了限制，那里也要加。它的工具没有另外的规则：看自己、看社区用 `community/text-tools.ts`，读一条、发动态、评论转给 `agent/heartbeat.ts`。`/store/apple`（苹果发来的购买和退款通知）也不走：没有人登录，只认苹果的签名，另有限流（`billing/http.ts`）。
 
 报错都是一个样子（`http/problem.ts`）：错误码、能不能重试、编号。路由只回一个错误码的，出门前补齐其余字段。
 
@@ -75,13 +77,15 @@ flowchart TB
 
 - 模型没写成时由 `replies.ts` 的 `#care` 决定用户看到什么：用户说过想死的，一定收到关心，意思明确的再加求助电话。
 - 服务器中途停了：认领过期后，App 下次打开会话时重新写。
-- 家机接的是用户电脑上的 Agent：一对一私聊不走 `replies.ts`，由连接器来取消息、交回复（`agent/private-chat.ts`）；群聊仍走 `replies.ts`。
+- 家机接的是用户电脑上的 Agent：一对一私聊不走 `replies.ts`，由连接器来取消息、交回复（`agent/private-chat.ts`），只有 Agent 不在、用户又有危机时，关心的话由 `replies.ts` 发；群聊仍走 `replies.ts`。
 
 ## 定时任务
 
 都在 API 进程里，由 `http/supabase-mobile-server.ts` 启动：日记、发动态、提醒、主动找用户、家机自己的生活、新家机第一句话、整理记忆、推送、清空有人决定删除的账号、删掉 7 天没确认的导入。
 
 每一轮先向数据库认领，同一件事只做一次，所以两台服务器同时跑也安全。
+
+另外两个小的不用认领：每半分钟读一次后台设的平台 Key（每 10 分钟问一次余额），每分钟把出错次数记进数据库。
 
 各个定时器故意错开 1.5 秒，不是整 5 分钟：落在同一秒时会各开一条新的数据库连接，新连接上每个函数都要重新做计划。
 
@@ -115,7 +119,7 @@ flowchart TB
 
 ## App
 
-- `App.tsx` 是总装：把 `shell/` 里的各件事接起来，决定每个页面何时出现、拿到什么。`shell/` 一件事一个文件：现在是谁、家机名单、哪些页面开着、红点、草稿、返回键等；能不碰 React 单独测的规则放在旁边的小文件里。全部页面见 `state/navigation.ts` 的 `Route`。点到下一页时，原来的页面留在后面不卸掉（`state/KeptPage.tsx`），藏着的不发请求。
+- `App.tsx` 是总装：把 `shell/` 里的各件事接起来，决定每个页面何时出现、拿到什么。`shell/` 一件事一个文件：现在是谁、家机名单、哪些页面开着、红点、草稿、返回键等；能不碰 React 单独测的规则放在旁边的小文件里。全部页面见 `state/navigation.ts` 的 `Route`。点到下一页时，四个标签页和 `shell/useKeptPages.ts` 列出的页面留在后面不卸掉（`state/KeptPage.tsx`），藏着的不发请求。
 - 请求经过 `adapters/real-api.ts`，它带上登录令牌；`chat/client.ts`、`community/client.ts` 等在它上面分出各自的接口。注销、解绑推送、上报错误例外，各自直接发。
 - 文件夹分层，上层引用下层，不反过来：`utils`、`theme` → `state`、`api`（出错提示） → `components`、`errors` → `community`、`home`、`room`、`diary`、`album`、`wallet`、`feedback`、`push`、`auth` → `chat`、`dms`、`messages`、`onboarding`、`settings` → `shell`、`adapters`、`App.tsx`。`frontend/test/layers.test.ts` 会拦；现在还反着的写在里面的清单里，只减不加。
 - 一页由几个文件拼成，从页面文件读起，见下表。新文件这样分：`XxxScreen.tsx`、`XxxPage.tsx` 只管拼成什么样；状态和请求在 `useXxx.ts`；不碰 React 的规则在单独的 `.ts` 里，直接写单元测试。
@@ -133,13 +137,13 @@ flowchart TB
 | 日记 | `diary/DiaryScreen.tsx` | `diary/`：打开的一页 `DiaryReader.tsx`，数据 `useDiary.ts`，翻页 `usePageTurn.ts` |
 | 带家机过来 | `onboarding/BringCompanionScreen.tsx` | `onboarding/bring/`：每种带法一个文件 |
 | 登录、注册 | `auth/AccountScreen.tsx` | `auth/`：填写和提交 `useAuthForm.ts`，动效 `useAuthMotion.ts`，输入框 `AuthFields.tsx` |
-| 设置 | `settings/SettingsScreen.tsx` | `settings/`：每个弹层一个 `*Sheet.tsx` |
+| 设置 | `settings/SettingsScreen.tsx` | `settings/`：弹层是 `*Sheet.tsx`，另有城市 `CitySettings.tsx`、主题 `LiquidColorSliders.tsx` |
 
 ## 边界不清的地方
 
 改的时候不要让它们牵得更多。
 
-- App 里 `chat` 和 `community`、`messages`、`dms` 互相引用最多，改一块要检查另一块。
+- App 里 `chat` 和 `messages`、`onboarding`、`dms`、`community` 牵得最多，改一块要检查另一块。
 - 服务器的接口已经按模块分开，但它们用的数据库调用还都在 `chat/port.ts` 和 `chat/postgres.ts`：小家、私信、账号、推送也在里面。加新功能时，像 `billing/` 那样自己带一个 `port.ts` 或 `postgres.ts`。
 - 服务器还剩两处互相引用的文件夹：`chat` 和 `tools`；`companion-import`、`chat-log` 和 `content`。
 - 管理后台复用 `chat/` 的模型清单、提示词和加密代码。

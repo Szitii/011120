@@ -56,7 +56,7 @@ E2E_LIVE=1 npm run e2e -- journeys
 给没有安装包的人用，功能和 App 相同，收不到系统通知。根目录的 `Dockerfile.web` 在构建时导出一次，把接口和 Supabase 的地址写进文件，再由 `web/server.ts` 提供静态文件；`fly.web.toml` 是部署设置。
 
 - 页面只能运行自己的脚本，只能连接构建时写明的两个地址（内容安全策略在 `web/server.ts` 的 `contentPolicy`）。要连新的服务器，得改 `WEB_CONNECT` 并重新构建。
-- iPhone 需要 iOS 16.4 或更高版本（代码里有更旧的 Safari 不认识的正则写法）。运行不了的浏览器会停在首屏，几秒后显示说明。只在 Chrome 里试过。
+- iPhone 需要 iOS 16.4 或更高版本（代码里有更旧的 Safari 不认识的正则写法）。运行不了的浏览器会停在首屏，几秒后显示说明。电脑的 Chrome 试得最全，iPhone 只在模拟器的 Safari 里试过，安卓没有试。
 - 登录状态存在浏览器里，与手机上一样保持登录。退出登录会清掉。
 - 浏览器的返回键（安卓从屏幕边缘滑）和 App 里安卓的返回键一样，一层一层退，退完才离开（`src/state/web-back.ts`）。新页面照常用 `BackHandler`，不用另写。
 - 窗口有 600 宽（平板、电脑）时，界面居中成 430 宽的一列（`WEB_FRAME`，`public/index.html` 里写着同样两个数）。`useWindowDimensions` 给的是这一列的宽度；拿触摸的 `pageX` 去摆弹层、和宽度比时，要先减去 `frameLeft()`；按窗口高矮排版时用 `useWebHeight()`，安装包里是 `undefined`（都在 `src/state/web-frame.ts`）。

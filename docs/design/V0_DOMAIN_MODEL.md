@@ -462,4 +462,4 @@ erDiagram
 
 ## Deliberate omissions from V0
 
-The domain model reserves clean boundaries but does not yet implement groups, creator marketplace assets, virtual currency, co-ownership, federated identity, public human profiles, or complex Life Simulation. Those require evidence and separate ADRs.
+The domain model reserved clean boundaries but left out groups, creator marketplace assets, virtual currency, co-ownership, federated identity, public human profiles, and complex Life Simulation. Those required evidence and separate ADRs. Group chats, credits and public human profiles have been built since.

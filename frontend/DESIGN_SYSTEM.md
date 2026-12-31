@@ -42,7 +42,7 @@
 - **渐隐遮罩**：`src/components/ProgressiveBlurEdge.tsx`
   - `ProgressiveBlurEdge`（顶栏与底栏渐隐遮罩）：Props `edge: "top" | "bottom"`、`height?: number`（常用 `24–34px`）、`opaqueTop?: number`、`opaqueBottom?: number`、`baseColor?: string`、`visible?: boolean`。固定设置 `pointerEvents="none"`。
 - **灵动岛光学对齐与按压**：
-  - `src/components/OpticalCapsule.tsx`：`opticalCapsulePadding("leadingIcon" | "trailingIcon" | "symmetric", base)`（补偿图标一侧视觉边距）。
+  - `src/components/OpticalCapsule.tsx`：`opticalCapsulePadding("leadingIcon" | "trailingChevron" | "balanced", base)`（补偿图标一侧视觉边距）。
   - `src/components/PressableScale.tsx`：`PressableScale`（支持 `variant`、`haptic`、按压缩放）。
   - `src/components/kit.tsx`：`CommunityButton`（带文字的按钮，`primary` / `selected` / `glass`）、`SecondaryHeading`、`useCommunityStyles`。各页面都用，不只社区。
 
@@ -95,7 +95,7 @@
 
 ### 3.4 社区与设置（`src/community/` & `src/settings/SettingsScreen.tsx`）
 - **社区新开一页**：外框和顶栏用 `PageFrame`、`PageHeader`，列表用 `PageList`，出错的话用 `usePageErrors`，不另写一套（怎么读见 `usePageRead.ts`）。
-- **返回时留在原处**：四个主页面、搜索、通知、关注与粉丝，以及最近三页社区页（动态、主页、话题）打开过就留在后面，用 `inactiveRoot` 藏起来，不卸掉。藏着的页面不发请求，变化等回到前面再读（`src/state/useWhenShown.ts`）；重读按原来的页数读（`src/community/read-pages.ts`）。
+- **返回时留在原处**：四个主页面、搜索、通知、关注与粉丝，以及最近三页社区页（动态、主页、话题）打开过就留在后面，用 `KeptPage`（`src/state/KeptPage.tsx`）藏起来，不卸掉。藏着的页面不发请求，变化等回到前面再读（`src/state/useWhenShown.ts`）；重读按原来的页数读（`src/community/read-pages.ts`）。
 - **社区**按 W53 待验布局，身份头像、推荐、关注、创作、搜索与加号同排。「创作」打开独立的创作广场，「＋」直接发动态。保留详情页 `CommunityTransition` `variant="detail"` 空间展开、`MediaLightbox` 物理下拉关闭、`ReactionIcon` 弹性缩放 + 银白涟漪，以及详情页底部 `PostDetailFloatingComposer` 悬浮玻璃胶囊（默认态左胶囊右点赞收藏，聚焦态弹性拉宽 + 银白焦点环 + 内嵌回复条）。
 - **设置**采用原生分组行，身份切换与主题皮肤各保留一处。主题用调色盘图标，进入新页面或编辑面板的行统一显示右箭头。云雾白预设圆球在浅底仍须可辨认，危险确认与直接动作不带跳转箭头。
 
