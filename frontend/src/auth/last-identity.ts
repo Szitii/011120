@@ -1,4 +1,4 @@
-import { validateIdentityContext } from "../adapters/identity-context.ts";
+import { validateIdentityContext } from "../api/identity-context.ts";
 import type { ActiveIdentityContext, OwnerCompanionCollection } from "../contracts.ts";
 
 /** Who this sign-in is and which companions they have, as the server last said. */

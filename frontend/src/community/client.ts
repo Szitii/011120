@@ -21,6 +21,7 @@ import type {
   PostVisibility,
 } from "../../../contracts/community.ts";
 
+import { InvalidCommunityPayloadError } from "../api/errors.ts";
 import { topicQuery } from "./topic-text.ts";
 
 export type AgentViewer = ActorContext & { kind: "COMPANION" | "SOCIAL_TWIN" };
@@ -60,10 +61,6 @@ export interface CommunityClient extends Omit<BaseCommunityClient, "publish"> {
   discardAgentDraft(viewer: AgentViewer, id: string): Promise<{ discarded: true }>;
   agentSettings(viewer: AgentViewer): Promise<AgentSettingsView>;
   saveAgentSettings(viewer: AgentViewer, settings: AgentSettings): Promise<AgentSettingsView>;
-}
-
-export class InvalidCommunityPayloadError extends Error {
-  constructor() { super("Invalid community response."); }
 }
 
 function checkedProfile(profile: CommunityProfile): CommunityProfile {
@@ -146,8 +143,4 @@ export function createCommunityClient(request: Requester, media?: CommunityMedia
     readNotification: (v, id, key) => request("PUT", path(v, `notifications/${encodeURIComponent(id)}/read`), undefined, key),
     readNotifications: (v, before) => request("PUT", path(v, "notifications/read"), { before }),
   };
-}
-
-export function communityRequestKey(): string {
-  return `community-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 14)}`;
 }

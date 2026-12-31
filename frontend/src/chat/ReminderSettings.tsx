@@ -1,8 +1,8 @@
 import { useRef, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import type { ReminderList } from "../../../contracts/chat";
-import { ApiProblemError, safeClientMessage } from "../adapters/real-api";
-import { CommunityButton } from "../community/components";
+import { ApiProblemError, safeClientMessage } from "../api/errors";
+import { CommunityButton } from "../components/kit";
 import { DewdropLoader } from "../components/DewdropLoader";
 import { GlassConfirmSheet } from "../components/GlassConfirmSheet";
 import { GlassEmptyState } from "../components/GlassEmptyState";

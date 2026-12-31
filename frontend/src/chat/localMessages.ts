@@ -4,7 +4,8 @@ import type { Chat, ChatMessage, ChatSendResult } from "../../../contracts/chat.
 import type { ChatClient } from "./client.ts";
 
 import { projectChatMessage } from "./chat-recall.ts";
-import { accessLost, inboxAccessDenied, chatSnapshot, dmSnapshot, offlineKey, offlinePages, type LocalStorage as Storage } from "./offline.ts";
+import { accessLost, chatSnapshot, dmSnapshot, offlineKey, offlinePages, type LocalStorage as Storage } from "./offline.ts";
+import { inboxAccessDenied } from "../api/errors.ts";
 
 // Only IDs are persisted. Local deletion must never call the server's recall/delete APIs.
 function deletionIndex(key: string, storage: Storage) {

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ApiProblemError, RealApiAdapter } from "../src/adapters/real-api.ts";
+import { ApiProblemError } from "../src/api/errors.ts";
+import { RealApiAdapter } from "../src/adapters/real-api.ts";
 import { avatarCrop, avatarObjectPath, MAX_AVATAR_BYTES, writeAvatar } from "../src/components/avatar-upload.ts";
 
 const oldFile = "00000000-0000-4000-8000-000000000001.png";

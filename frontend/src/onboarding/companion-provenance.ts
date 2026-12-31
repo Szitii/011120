@@ -1,6 +1,8 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useCallback, useEffect, useState } from "react";
 import type { PersonaTemplate } from "../../../contracts/chat.ts";
+import type { ImportReview } from "../contracts.ts";
+import { formatChatLogFormatLabel } from "./chat-log-import.ts";
 import type { CompanionMode } from "./companion-setup.ts";
 
 export type CompanionCreationKind =
@@ -61,6 +63,21 @@ export function buildTemplatePersonaPayload(
   ].filter(Boolean).join("\n\n");
   const dialogueExamples = normalizeTemplateLine(data.mes_example, companionName);
   return { body, dialogueExamples };
+}
+
+/** Where a companion that was just approved came from. `template`: it was made from this one; `method`: how else, when the import itself does not say. */
+export function provenanceOfImport(review: Pick<ImportReview, "chatLog" | "aiChat" | "parserVersion">, { template, method }: { template?: PersonaTemplate; method: string }, displayName: string): CompanionProvenanceRecord {
+  const createdAt = new Date().toISOString();
+  if (template) {
+    const { body, dialogueExamples } = buildTemplatePersonaPayload(template, displayName);
+    return { kind: "template", createdAt, templateId: template.id, templateTitle: template.title, templateSummary: template.summary,
+      ...(body ? { templateBody: body } : {}), ...(dialogueExamples ? { templateDialogueExamples: dialogueExamples } : {}) };
+  }
+  if (method === "chat-log" || review.chatLog) return { kind: "chat-log", createdAt,
+    ...(review.chatLog?.format ? { chatLogFormatLabel: formatChatLogFormatLabel(review.chatLog.format) } : {}) };
+  return { kind: review.aiChat || review.parserVersion.startsWith("ai-chat/") ? "ai-chat"
+    : review.parserVersion.startsWith("letter/") ? "letter"
+    : method === "manual" ? "manual" : "card", createdAt };
 }
 
 export function parseCompanionProvenanceMap(raw: string | null): CompanionProvenanceMap {

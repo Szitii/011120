@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { WalletEntry, WalletEntryPage } from "../../../contracts/chat";
-import { safeClientMessage } from "../adapters/real-api";
-import { CommunityButton } from "../community/components";
+import { safeClientMessage } from "../api/errors";
+import { CommunityButton } from "../components/kit";
 import { DewdropLoader } from "../components/DewdropLoader";
 import { GlassEmptyState } from "../components/GlassEmptyState";
 import { GlassSettingsGroup, GlassSettingsRow } from "../components/GlassSettingsGroup";

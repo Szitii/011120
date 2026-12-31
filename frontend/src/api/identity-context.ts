@@ -1,8 +1,5 @@
+import { InvalidIdentityContextError } from "./errors.ts";
 import type { ActiveIdentityContext, IdentityKind } from "../contracts.ts";
-
-export class InvalidIdentityContextError extends Error {
-  constructor() { super("Invalid identity context."); }
-}
 
 function record(input: unknown): Record<string, unknown> | undefined {
   return input && typeof input === "object" && !Array.isArray(input) ? input as Record<string, unknown> : undefined;

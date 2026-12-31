@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { BackHandler, ScrollView, StyleSheet, Text } from "react-native";
-import { safeClientMessage } from "../adapters/real-api";
+import { safeClientMessage } from "../api/errors";
 import type { ChatClient } from "../chat/client";
 import { GlassSettingsGroup, GlassSettingsRow } from "../components/GlassSettingsGroup";
 import { SubPageHeader } from "../components/SubPageHeader";
 import { FeedbackScreen } from "../feedback/FeedbackScreen";
 import { supportsSupport } from "../feedback/support";
 import { saveAccountExport } from "../settings/account-export";
-import { AccountDeletionSheet } from "../settings/SettingsScreen";
+import { AccountDeletionSheet } from "./AccountDeletionSheet";
 import { SPACING } from "../theme/layoutTokens";
 import { useSkin } from "../theme/SkinProvider";
 import type { AccountBinding } from "./account-session";

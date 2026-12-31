@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createChatDraftStore } from "../src/chat/draftStore.ts";
-import { effectiveConversationTime, mergeMixedInboxRows } from "../src/messages/mixed-inbox.ts";
+import { effectiveConversationTime, mergeMixedInboxRows, latestCreatedAt } from "../src/messages/mixed-inbox.ts";
 import type { Chat, ChatSendResult } from "../../contracts/chat.ts";
 import type { DmConversation } from "../../contracts/dms.ts";
 
@@ -125,4 +125,11 @@ test("mergeMixedInboxRows promotes conversation with newer failed/pending outbox
     restored.map(row => (row.kind === "chat" ? row.chat.id : row.kind === "dm" ? row.dm.id : "support")),
     ["other", "dm-1", "linyu"],
   );
+});
+
+test("还没发出去的几条里，按写的时间取最新的；时间坏了的不算", () => {
+  const at = (createdAt: string) => ({ createdAt });
+  assert.equal(latestCreatedAt([]), undefined);
+  assert.equal(latestCreatedAt([at("2026-12-02T00:00:00Z"), at("2026-12-03T08:00:00+08:00"), at("坏的"), at("2026-12-01T00:00:00Z")]), "2026-12-03T08:00:00+08:00");
+  assert.equal(latestCreatedAt([at("坏的")]), undefined);
 });

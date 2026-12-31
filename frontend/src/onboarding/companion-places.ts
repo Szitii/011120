@@ -37,6 +37,14 @@ export const ways = {
     note: "需要公网地址。平台会发去近期聊天、对你的称呼、你那里的日期和时间，和没到时间的提醒；写日记、发动态时还会发去这里保存的人设、那段时间的私聊等。完整的清单在勾选同意时写明。" },
 } as const satisfies Record<WayId, { icon: string; title: string; description: string; note: string }>;
 
+/** Not a companion brought over but one made after a real person: it is offered apart from the ways above. */
+export const twinOption = {
+  icon: "chatbubbles-outline",
+  title: "照着一个真人做分身",
+  description: "导入微信、QQ、Telegram 或 WhatsApp 的聊天记录，做一个说话像那个人的家机。",
+  note: "需要对方同意，只能在你的私聊里用。带得来：说话习惯和对话示例。带不来：对方的记忆。",
+} as const;
+
 export interface WaysOpen {
   /** The server takes letters and chat exports (features.aiCompanionImport). */
   aiImport: boolean;

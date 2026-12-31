@@ -1,7 +1,7 @@
 import { File, Paths } from "expo-file-system";
 import { Platform } from "react-native";
 import { prepareAvatarPreview } from "../components/avatar-preview";
-import { randomUuidLower } from "../community/imagePrep";
+import { randomUuidLower } from "../utils/keys";
 
 /** The picture of a character card is what the companion looks like: put where the avatar page can read it. */
 export async function keepCardPicture(png: Uint8Array): Promise<string> {

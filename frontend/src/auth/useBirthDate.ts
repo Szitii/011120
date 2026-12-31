@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { OwnerBirthDate } from "../../../contracts/chat";
 import type { ChatClient } from "../chat/client";
-import { ApiProblemError } from "../adapters/real-api";
+import { ApiProblemError } from "../api/errors";
 import { createFreshness, OWN_DETAILS_MS } from "../state/freshness";
 import { checkBirthDate, reconcileBirthDate } from "./birth-date";
 

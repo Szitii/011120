@@ -1,9 +1,8 @@
-import { inboxAccessDenied } from "../chat/offline";
+import { inboxAccessDenied, isRateLimited, safeClientMessage } from "../api/errors";
 import { poll } from "../state/polling";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Chat, ChatMessage } from "../../../contracts/chat";
 import type { ChatClient } from "../chat/client";
-import { isRateLimited, safeClientMessage } from "../adapters/real-api";
 import { projectChatHead } from "../chat/chat-recall";
 import { incomingConversation, isCurrentConversation } from "./conversation-summary";
 

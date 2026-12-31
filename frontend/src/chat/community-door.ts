@@ -1,4 +1,4 @@
-import { needsAppUpdate } from "../settings/version.ts";
+import { needsAppUpdate } from "../state/version.ts";
 import type { AgentSettingsView } from "../../../contracts/community.ts";
 import type { AgentKey, AgentScope } from "./client.ts";
 import { agentApiUrl } from "./local-agent.ts";

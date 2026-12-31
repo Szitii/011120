@@ -23,6 +23,7 @@ import {
   parseCompanionProvenanceMap,
   resolveCompanionProvenance,
   serializeCompanionProvenanceMap,
+  provenanceOfImport,
 } from "../src/onboarding/companion-provenance.ts";
 import { screen } from "./screen-source.ts";
 
@@ -135,6 +136,23 @@ test("companion provenance builds template persona payloads and formats creation
   assert.equal(formatCreationSourceLabel(resolveCompanionProvenance(undefined, { base: "EXTERNAL" })), "外部 HTTPS 服务");
   assert.equal(formatCreationSourceLabel(resolveCompanionProvenance(undefined, { base: "PLATFORM", local: "online" })), "本地 Agent 接入");
   assert.equal(formatCreationSourceLabel(resolveCompanionProvenance(undefined, { base: "PLATFORM" })), "这台手机上没有记录");
+});
+
+test("新家机是从哪来的：看走的是哪条路，也看读出来的资料自己怎么说", () => {
+  const plain = { parserVersion: "character-card-json/0.4.0" }, record = (review: Parameters<typeof provenanceOfImport>[0], method: string) => provenanceOfImport(review, { method }, "小满");
+  assert.equal(record(plain, "card").kind, "card");
+  assert.equal(record(plain, "manual").kind, "manual");
+  assert.equal(record({ parserVersion: "letter/0.2.0" }, "manual").kind, "letter");
+  assert.equal(record({ parserVersion: "ai-chat/0.1.0" }, "manual").kind, "ai-chat");
+  // Taken up again another day, nothing says any more which way it was: the import does.
+  const log = record({ parserVersion: "chat-log/0.1.0", chatLog: { format: "TELEGRAM_JSON", messages: 40, examples: 2 } }, "manual");
+  assert.deepEqual([log.kind, log.chatLogFormatLabel], ["chat-log", "Telegram JSON"]);
+
+  const template = { id: "t1", title: "安静的书虫", summary: "先听完再说", card: { spec: "chara_card_v2", spec_version: "2.0", data: { name: "小满", description: "{{char}}慢热", personality: "", mes_example: "" } } };
+  const made = provenanceOfImport(plain, { template: template as never, method: "card" }, "阿满");
+  assert.equal(made.kind, "template");
+  assert.equal(made.templateBody, "【简介】\n阿满慢热");
+  assert.equal("templateDialogueExamples" in made, false);
 });
 
 test("forward and share sheets use 用户私信, remove 真人 copy, and format Chinese short dates", () => {

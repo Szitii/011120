@@ -5,10 +5,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FlatList, RefreshControl, Text, View } from "react-native";
 import { DewdropLoader } from "../components/DewdropLoader";
 import type { ActorContext, CommunityActor, CommunityFollow, CommunityPage } from "../../../contracts/community";
-import { ApiProblemError, communityWriteMessage, safeClientMessage } from "../adapters/real-api";
-import { communityRequestKey, type CommunityClient } from "./client";
+import { ApiProblemError, communityWriteMessage, safeClientMessage } from "../api/errors";
+import { communityRequestKey } from "../utils/keys";
+import type { CommunityClient } from "./client";
 import { SubPageHeader } from "../components/SubPageHeader";
-import { ActorLine, CommunityButton, useCommunityStyles } from "./components";
+import { ActorLine } from "./ActorLine";
+import { CommunityButton, useCommunityStyles } from "../components/kit";
 import { mergeRows, readPages } from "./read-pages";
 
 export type FollowDirection = "following" | "followers";

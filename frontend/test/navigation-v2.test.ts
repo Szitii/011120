@@ -2,9 +2,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   initialNavigationState,
+  keptTargets,
+  lastRoute,
   meetNewCompanion,
   ROOT_TABS,
   popRoute,
+  pushFromTab,
   pushRoute,
   scrollKey,
   selectTab,
@@ -102,4 +105,28 @@ test("legal routes push from settings and pop back to settings while preserving 
   assert.deepEqual(privacy.stack.at(-1), { type: "legal", doc: "PRIVACY" });
   assert.deepEqual(popRoute(privacy), settings);
   assert.deepEqual(popRoute(settings), my);
+});
+
+test("从页签里连点两下只开一页；别的页签的点击来晚了，什么也不开", () => {
+  const home = selectTab(initialNavigationState(), "home");
+  const album = pushFromTab(home, "home", { type: "album", companionId: "a" });
+  assert.deepEqual(album.stack.at(-1), { type: "album", companionId: "a" });
+  assert.equal(pushFromTab(album, "home", { type: "album", companionId: "a" }), album);
+  assert.equal(pushFromTab(home, "messages", { type: "notices" }), home);
+});
+
+test("压在下面的页面也找得到，同一种开了两页时是上面那一页", () => {
+  let nav = pushRoute(selectTab(initialNavigationState(), "messages"), { type: "chat", companionId: "a" });
+  nav = pushRoute(pushRoute(nav, { type: "chat-settings", companionId: "a" }), { type: "chat", companionId: "b" });
+  nav = pushRoute(nav, { type: "legal", doc: "PRIVACY" });
+  assert.equal(lastRoute(nav, "chat"), nav.stack[3]);
+  assert.equal(lastRoute(nav, "settings"), undefined);
+});
+
+test("后面最多留三页社区，同一条动态开了两次也分得开", () => {
+  const detail = { type: "community-target", target: { type: "detail", id: "same" } } as const;
+  let nav = initialNavigationState();
+  for (const page of [detail, detail, { type: "chat", companionId: "a" }, detail, detail] as const) nav = pushRoute(nav, page);
+  assert.deepEqual(keptTargets(nav).map(({ depth }) => depth), [2, 4, 5]);
+  assert.equal(keptTargets(nav)[0]!.item, nav.stack[2]);
 });

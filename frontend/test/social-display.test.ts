@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { dmEnabled, dmRecipientAllowed } from "../src/dms/permission.ts";
 import { avatarSource } from "../src/components/avatar-source.ts";
-import { commentPlaceholder, snapshotFollowing, followLabel, publicHandle } from "../src/community/social-display.ts";
+import { actingCompanion, commentPlaceholder, snapshotFollowing, followLabel, publicHandle } from "../src/community/social-display.ts";
 import { inlineToken, replaceComposerRange } from "../src/community/inline-token.ts";
 import { topicSuggestionInput } from "../src/community/topic-text.ts";
 
@@ -100,4 +100,12 @@ test("mock friend profile stays messageable across follow changes", async () => 
   assert.equal((await dms.read(sent.conversation.id)).items[0].body, "你好");
   assert.equal((await dms.list("inbox")).items.length, 1);
   assert.equal((await createSocialPreview().dms.list("inbox")).items.length, 0);
+});
+
+test("acting as a companion is known by any of its ids; the user is never taken for one", () => {
+  const owned = [{ companionId: "c1", identityId: "i1", socialTwinId: "t1" }, { companionId: "c2", identityId: "i2" }];
+  for (const id of ["c1", "i1", "t1"]) assert.equal(actingCompanion(owned, { kind: "COMPANION", id }), owned[0]);
+  assert.equal(actingCompanion(owned, { kind: "COMPANION", id: "other" }), undefined);
+  assert.equal(actingCompanion(owned, { kind: "OWNER", id: "c1" }), undefined);
+  assert.equal(actingCompanion(undefined, { kind: "COMPANION", id: "c1" }), undefined);
 });

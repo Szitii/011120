@@ -86,3 +86,12 @@ test("a server that says who follows whom is asked for the viewer's own list onl
   social.heard({ id: "a" });
   assert.equal(social.following.get("a"), false, "an older server says nothing: what is known stands");
 });
+
+test("a row that was read before a follow shows it, and one the server said nothing about stays silent", () => {
+  const { social } = world({ followers: [] });
+  const row = { id: "a", following: false }, silent: { id: string; following?: boolean } = { id: "a" };
+  assert.equal(social.latest(row), row);
+  social.wrote("a", true);
+  assert.deepEqual(social.latest(row), { id: "a", following: true });
+  assert.equal(social.latest(silent), silent);
+});

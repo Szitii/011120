@@ -1,7 +1,7 @@
 import { useContext, useEffect, useState } from "react";
 import { Text, View } from "react-native";
 import type { ChatClient } from "../chat/client";
-import { CommunityButton, useCommunityStyles } from "../community/components";
+import { CommunityButton, useCommunityStyles } from "../components/kit";
 import { PageInFront } from "../state/KeptPage";
 import { useAppIsActive } from "../state/useAppIsActive";
 import type { Wallet } from "../../../contracts/chat";

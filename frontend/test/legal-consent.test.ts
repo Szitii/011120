@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import * as contract from "../../contracts/legal.ts";
 import type { LegalStatus } from "../../contracts/legal.ts";
-import { ApiProblemError, RealApiAdapter, safeClientMessage } from "../src/adapters/real-api.ts";
+import { ApiProblemError, safeClientMessage } from "../src/api/errors.ts";
+import { RealApiAdapter } from "../src/adapters/real-api.ts";
 import {
   agreesToAll, agreeToPapers, consentBoxes, legalAnswers, putOffPapers, settleLegal, versionsOf,
   type LegalApi, type LegalVersion,

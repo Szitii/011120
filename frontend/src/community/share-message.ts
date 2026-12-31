@@ -1,4 +1,5 @@
 import type { ChatSendInput, ChatShare, ChatShareInput } from "../../../contracts/chat.ts";
+import type { CommunityComment, CommunityPost } from "../../../contracts/community.ts";
 
 export type CommunityShareTarget = {
   kind: "post" | "comment";
@@ -12,6 +13,19 @@ export type CommunityShare = CommunityShareTarget & {
   excerpt: string;
   imagePath?: string;
 };
+
+/** What is passed on of a post, or of a comment under it. */
+export function shareOf(post: CommunityPost, comment?: CommunityComment): CommunityShare {
+  return {
+    kind: comment ? "comment" : "post",
+    postId: post.id,
+    commentId: comment?.id,
+    parentCommentId: comment?.parentCommentId ?? undefined,
+    author: (comment ?? post).author.displayName,
+    excerpt: (comment ?? post).body,
+    imagePath: comment ? undefined : post.media?.find(media => media.kind === "IMAGE")?.path,
+  };
+}
 
 const marker = "\n\n[011120 社区转发 v1] ";
 const idPattern = /^[\w-]{1,128}$/;

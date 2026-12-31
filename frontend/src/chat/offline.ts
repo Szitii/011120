@@ -16,12 +16,6 @@ const queues = new WeakMap<LocalStorage, Map<string, Queue>>();
 export const offlineKey = (owner: string, channel: "chat" | "dm") =>
   `companion:offline:${channel}:v1:${encodeURIComponent(owner)}`;
 
-// A missing list endpoint is not evidence that every conversation was revoked.
-export function inboxAccessDenied(error: unknown) {
-  const status = (error as { status?: number } | null)?.status;
-  return status === 401 || status === 403;
-}
-
 export function accessLost(error: unknown) {
   return [401, 403, 404].includes((error as { status?: number } | null)?.status ?? 0);
 }
