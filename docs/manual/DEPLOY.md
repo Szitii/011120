@@ -562,7 +562,7 @@ JSON
 
 `.github/CODEOWNERS` 写着哪个目录归谁：PR 动到对方的目录时，GitHub 自动请对方看。
 
-**依赖的新版本**：`.github/dependabot.yml` 合并进 main 以后，GitHub 每周看一次，有新版本就开 PR：根目录的 npm 包一个，镜像的每样一个。App 的包要跟着 Expo 一起升，所以只开修漏洞的。照平常的 PR 看，检查绿了再合并；`pg`、Claude SDK 和历法库的版本由测试锁着，要在那个 PR 里一起改 `backend/test/persistence-contract.test.ts`。
+**依赖的新版本**：`.github/dependabot.yml` 合并进 main 以后，GitHub 每周看一次，有新版本就开 PR：根目录的 npm 包一个，镜像的每样一个。App 的包要跟着 Expo 一起升，所以只开修漏洞的。照平常的 PR 看，检查绿了再合并；`pg`、Claude SDK 和历法库的版本由测试锁着，要在那个 PR 里一起改 `backend/test/persistence-contract.test.ts`。`@types/node` 的大版本跟着镜像里的 Node 走，Dependabot 不提它，换 Node 大版本时一起改。
 
 三个镜像用的版本都写死，同一个提交构建两次才是同一个东西：Node 在 `Dockerfile`、`Dockerfile.admin` 和 `Dockerfile.web`（两处），要一起改，测试会查；Tailscale 在 `Dockerfile.admin`。Node 只自动开小版本的 PR，换大版本由人决定。
 

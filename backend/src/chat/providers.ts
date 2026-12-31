@@ -169,10 +169,16 @@ const worthAnotherKey = (status: number | undefined): boolean => status === unde
 const BENCH_MS = 5 * 60_000;
 /** The connection was never made, so nothing was asked and nothing is billed. One that broke later may have been. */
 const NEVER_ASKED = new Set(["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "UND_ERR_CONNECT_TIMEOUT"]);
-/** The code Node gives a call that got no answer (fetch hides it in the cause); undefined for any other error. */
+/**
+ * The code Node gives a call that got no answer; undefined for any other error. fetch hides it in the cause, the Claude
+ * SDK another cause or two further in: the innermost says what happened.
+ */
 export const networkCode = (error: unknown): string | undefined => {
-  const code = ((error as { cause?: { code?: unknown } } | null)?.cause?.code ?? (error as { code?: unknown } | null)?.code);
-  return typeof code === "string" && /^[A-Z][A-Z0-9_]{2,40}$/.test(code) ? code : undefined;
+  let found: string | undefined;
+  for (let at = error as { code?: unknown; cause?: unknown } | null | undefined, depth = 0; at != null && depth < 5; at = at.cause as typeof at, depth += 1) {
+    if (typeof at.code === "string" && /^[A-Z][A-Z0-9_]{2,40}$/.test(at.code)) found = at.code;
+  }
+  return found;
 };
 const MOMENT_MS = 800;
 /** A provider that asks to be left alone for longer than this is not asked again within the call. */
@@ -193,7 +199,8 @@ const againIn = (error: unknown): number | undefined => {
  * five minutes, so replies do not each wait for the same refusal first.
  *
  * With no other key left, a provider that is busy (429), failed (5xx) or could not be reached is asked
- * once more after a moment: one hiccup must not cost the Owner the reply. (The Claude SDK does that itself.)
+ * once more after a moment: one hiccup must not cost the Owner the reply. (The Claude SDK does that itself, also
+ * for an answer that broke off half-way, which may be billed twice.)
  */
 export function createModelCaller(catalog: ChatCatalog, deps: {
   readonly fetch?: typeof fetch;
