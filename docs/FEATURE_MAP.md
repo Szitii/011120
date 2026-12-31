@@ -165,6 +165,7 @@ App：`onboarding/BringCompanionScreen.tsx`（外壳：走到哪一步、返回�
 | 页面跳转、返回 | `App.tsx`、`shell/useNavigation.ts`（开着哪些页面、怎样去下一页）、`state/navigation.ts`（每一步改成什么样）、`shell/useKeptPages.ts`（哪些页面留在后面不卸掉）、`state/KeptPage.tsx`（怎样留着）、`shell/routes.ts`（点了什么去哪一页）、`shell/useBack.ts`（返回到哪、离开前先问的页面）、`state/back-handlers.ts`（按返回时问谁）；网页 `state/web-back.ts`，iPhone 从左边滑 `state/EdgeSwipeBack.tsx` | — | — |
 | 外壳自己的抽屉（一次开一个）、提示条（一条接一条） | `shell/useSheets.ts`、`shell/useToasts.ts` | — | — |
 | 外壳量出来的四边：状态栏、底栏各占多少 | `shell/useScreenEdges.ts` | — | — |
+| 网页版在电脑上居中成一列 | `state/web-frame.ts`、`frontend/public/index.html` | — | — |
 | 避开状态栏、导航条和键盘 | `components/SafeArea.tsx`（安卓是 `SafeArea.android.tsx`）、`components/KeyboardSafeFormView.tsx`、`chat/useChatKeyboard.ts` | — | — |
 | 断网、超时、限流等出错提示 | `api/errors.ts`（有哪几种错、各说什么）、`components/PageStates.tsx`（加载中和出错的页面）、`state/ConnectionBanner.tsx`、`state/request-deadline.ts` | — | — |
 | 重试不会做两遍：同一件事用同一个键 | `utils/keys.ts`、`state/useCommandKeys.ts` | 请求头由 `base/fields.ts` 的 `retryKey` 和 `base/route.ts` 的 `idempotencyHash` 读 | — |

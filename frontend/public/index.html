@@ -20,6 +20,9 @@
       /* Lists scroll inside the app; the page itself neither scrolls nor reloads when pulled down. */
       body { overflow: hidden; overscroll-behavior: none; }
       #root { display: flex; height: 100%; flex: 1; }
+      /* On a tablet or a computer: one column in the middle. The transform keeps the sheets in it, which are drawn next to #root.
+         The app is told the same two numbers (WEB_FRAME in src/theme/layoutTokens.ts). */
+      @media (min-width: 600px) { body { max-width: 430px; margin: 0 auto; transform: translateX(0); } }
       /* A field being typed in is shown by the app's own styles and the caret. */
       input:focus, textarea:focus { outline: none; }
       /* Until the program is there. Words after a while: a slow network, or a browser too old to run it. */

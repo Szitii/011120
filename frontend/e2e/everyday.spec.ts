@@ -39,6 +39,23 @@ test("布置小家：换成简约搭配保存，刷新后还在；浏览器里�
   }
 });
 
+for (const [where, width, height] of [["手机浏览器", 390, 664], ["矮的电脑窗口", 1366, 625]] as const) {
+  test(`布置小家（${where}）：下面放不下的，滚下去就够得着`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await signIn(page);
+    await button(page, "布置小家").click();
+    const last = button(page, "存为新搭配");
+    await expect(last).toBeVisible();
+    await expect(last).not.toBeInViewport({ ratio: 1 });
+    await page.mouse.move(width / 2, height - 40);
+    // The drawer scrolls first, then the page.
+    await expect(async () => {
+      await page.mouse.wheel(0, 400);
+      await expect(last).toBeInViewport({ ratio: 1, timeout: 300 });
+    }).toPass({ timeout: 5_000 });
+  });
+}
+
 test("创作广场：试一试官方窗户，直接应用到小家", async ({ page }) => {
   await signIn(page);
   await tab(page, "社区").click();

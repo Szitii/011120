@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentRef } from "react";
 import { Animated, PanResponder, Platform, useWindowDimensions, type LayoutChangeEvent, type View } from "react-native";
 import { useWebHorizontalSwipe } from "../components/useWebHorizontalSwipe";
+import { frameLeft } from "../state/web-frame";
 import { animateWithMotion, MOTION_SPRING, REDUCED_MOTION_FADE_MS } from "../theme/motionTokens";
 import { createPageMotion, USE_IOS_PAGE_SLIDE } from "./page-curl";
 import { BACK_GESTURE_DISTANCE, clamp, computeCurlAngleDeg, dragAxis, GRAB_SLOP_PX, isBackSwipe, otherPageSlot, turnsOver, uMaxForAngle,
@@ -415,7 +416,7 @@ export function usePageTurn({ diary, bookOpen, startId, reducedMotion, menuOpen,
         touchRelYRef.current = null;
         const { pageX, pageY } = evt.nativeEvent;
         const touch = evt.nativeEvent.touches?.[0];
-        touchStartX.current = touch?.pageX ?? pageX;
+        touchStartX.current = (touch?.pageX ?? pageX) - frameLeft();
         nativeTouchStart.current = Platform.OS !== "web" && evt.nativeEvent.touches?.length === 1 && touch
           ? { id: touch.identifier, x: touch.pageX, y: touch.pageY }
           : undefined;

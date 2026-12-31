@@ -59,6 +59,7 @@ E2E_LIVE=1 npm run e2e -- journeys
 - iPhone 需要 iOS 16.4 或更高版本（代码里有更旧的 Safari 不认识的正则写法）。运行不了的浏览器会停在首屏，几秒后显示说明。只在 Chrome 里试过。
 - 登录状态存在浏览器里，与手机上一样保持登录。退出登录会清掉。
 - 浏览器的返回键（安卓从屏幕边缘滑）和 App 里安卓的返回键一样，一层一层退，退完才离开（`src/state/web-back.ts`）。新页面照常用 `BackHandler`，不用另写。
+- 窗口有 600 宽（平板、电脑）时，界面居中成 430 宽的一列（`WEB_FRAME`，`public/index.html` 里写着同样两个数）。`useWindowDimensions` 给的是这一列的宽度；拿触摸的 `pageX` 去摆弹层、和宽度比时，要先减去 `frameLeft()`；按窗口高矮排版时用 `useWebHeight()`，安装包里是 `undefined`（都在 `src/state/web-frame.ts`）。
 - 图标、主屏幕名称和首屏在 `public/`。
 
 本机预览：`npm run export:web:ci`，再 `WEB_CONNECT="<接口地址> <Supabase 地址>" node --experimental-strip-types web/server.ts dist-web-ci`，打开 `http://localhost:8080`。

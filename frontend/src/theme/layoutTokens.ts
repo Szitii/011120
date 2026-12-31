@@ -40,6 +40,12 @@ export const CHROME = {
   scrollBottomClearance: 96,
 } as const;
 
+/** 网页版：窗口到了 `from` 这么宽（平板、电脑），界面居中成 `width` 宽的一列；public/index.html 里写着同样两个数 */
+export const WEB_FRAME = { from: 600, width: 430 } as const;
+
+/** 网页版的小家：房间以外占的高度（顶部一行、房间下面两行按钮、底栏），和房间最窄多宽（再窄，顶上家机的名字就显示不出来）。窗口矮时房间按这两个数缩小，下面的按钮不被底栏盖住 */
+export const WEB_HOME = { aroundRoom: 256, minRoomWidth: 308 } as const;
+
 
 export const SOFT_SURFACE_SHADOW = {
   shadowOffset: { width: 0, height: 2 },
