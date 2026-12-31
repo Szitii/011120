@@ -37,7 +37,7 @@ test("电脑上：四个主页面都在中间一列，不拉满整屏", async ({
 
 test("矮的窗口（笔记本、带工具栏的手机浏览器）：不用滚动，小家的按钮就在底栏上面", async ({ page }) => {
   await signIn(page);
-  for (const [width, height, names] of [[1366, 760, ["聊天", "日记"]], [1366, 625, ["聊天", "日记"]], [1366, 600, ["聊天"]], [390, 664, ["聊天", "日记"]]] as const) {
+  for (const [width, height, names] of [[1366, 760, ["聊天", "日记"]], [1366, 625, ["聊天", "日记"]], [1366, 600, ["聊天"]], [390, 664, ["聊天", "日记"]], [375, 549, ["聊天"]]] as const) {
     await page.setViewportSize({ width, height });
     await expect(async () => {
       const dock = (await page.getByRole("tablist").last().boundingBox())!.y;

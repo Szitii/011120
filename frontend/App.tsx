@@ -1,5 +1,6 @@
 import "./src/errors/global-handlers";
 import "./src/state/web-back";
+import "./src/state/web-keyboard";
 import { paintAroundFrame } from "./src/state/web-frame";
 import { LegalConsentScreen } from "./src/auth/LegalConsentScreen";
 import { useLegalConsent } from "./src/auth/useLegalConsent";

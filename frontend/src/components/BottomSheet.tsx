@@ -142,7 +142,8 @@ export function BottomSheet({
     if (!viewport) return;
     const update = () => {
       const editing = document.activeElement?.matches("input, textarea, [contenteditable=true]");
-      const overlap = Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop);
+      // The sheet is as high as this; an iPhone counts its keyboard, or a part of it, out of innerHeight already.
+      const overlap = Math.max(0, document.documentElement.clientHeight - viewport.height - viewport.offsetTop);
       if (viewport.scale !== 1) setKeyboardInset(0);
       else if (editing || overlap === 0) setKeyboardInset(overlap);
     };
@@ -158,6 +159,11 @@ export function BottomSheet({
       window.removeEventListener("resize", update);
     };
   }, [visible, avoidKeyboard]);
+
+  // The sheet became lower: the field being typed in may be out of what is left of it.
+  useEffect(() => {
+    if (Platform.OS === "web" && keyboardInset > 0) document.activeElement?.scrollIntoView({ block: "nearest" });
+  }, [keyboardInset]);
 
   const translateY = reducedMotion ? 0 : slideProgress.interpolate({ inputRange: [0, 1], outputRange: [36, 0] });
 

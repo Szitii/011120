@@ -46,7 +46,8 @@ import type { HomeScope } from "./keys";
 
 const HOME_MAX_WIDTH = 560;
 /** The room is as wide as the page and a quarter higher than wide: a narrower page in a low window makes room for what is under it. */
-const homeWidthIn = (height: number) => Math.max(WEB_HOME.minRoomWidth, (height - WEB_HOME.aroundRoom) * .8) + 2 * SPACING.concentricPadding;
+const homeWidthIn = (height: number) => 2 * SPACING.concentricPadding + Math.max(WEB_HOME.minRoom,
+  Math.min(WEB_HOME.nameRoom, (height - WEB_HOME.aroundRoomAndChat) * .8), (height - WEB_HOME.aroundRoom) * .8);
 
 export function PrivateHomeScreen({
   chatClient,
@@ -390,7 +391,8 @@ export function PrivateHomeScreen({
           />}
         </View>
       ) : (
-      <ScrollView ref={homeScroll} scrollEnabled={!editingRoom || Platform.OS === "web"} style={styles.scroll}
+      <ScrollView ref={homeScroll} scrollEnabled={!editingRoom || Platform.OS !== "android"} alwaysBounceVertical={!editingRoom}
+        automaticallyAdjustKeyboardInsets={editingRoom} keyboardShouldPersistTaps="handled" style={styles.scroll}
         contentContainerStyle={[styles.content, webHeight !== undefined && { maxWidth: homeWidthIn(webHeight) }, editingRoom && styles.editingScrollContent]} showsVerticalScrollIndicator={false}>
         {editingRoom && (
           <View style={styles.editorHeader}>
