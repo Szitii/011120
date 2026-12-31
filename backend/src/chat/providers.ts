@@ -180,13 +180,15 @@ export const networkCode = (error: unknown): string | undefined => {
   }
   return found;
 };
+/** Whether a call failed before the provider heard of it. */
+export const neverAsked = (error: unknown): boolean => statusOf(error) === undefined && NEVER_ASKED.has(networkCode(error) ?? "");
 const MOMENT_MS = 800;
 /** A provider that asks to be left alone for longer than this is not asked again within the call. */
 const LONGEST_WAIT_MS = 5_000;
 /** How long to wait before the same call is made once more, or undefined when that would not help. */
 const againIn = (error: unknown): number | undefined => {
   const status = statusOf(error);
-  if (status === undefined ? !NEVER_ASKED.has(networkCode(error) ?? "") : status !== 429 && status < 500) return undefined;
+  if (status === undefined ? !neverAsked(error) : status !== 429 && status < 500) return undefined;
   const asked = error instanceof ProviderError ? error.retryAfterMs ?? MOMENT_MS : MOMENT_MS;
   return asked > LONGEST_WAIT_MS ? undefined : Math.max(asked, MOMENT_MS);
 };

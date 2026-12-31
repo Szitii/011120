@@ -1230,12 +1230,19 @@ it("speaks through a platform model: books, calls, settles, and asks the cheap m
   const [, inputTokens, outputTokens, cost, ok] = failing.settled[0]!;
   assert.deepEqual([outputTokens, ok], [2000, false], "a call without an answer may have been billed: it is charged its reservation");
   assert.ok((inputTokens as number) > 0 && (cost as number) >= 1);
-  // One the company answered with an error was not, whichever way in it came from (the last is the Claude SDK's error).
-  for (const error of [new ProviderError("other", 500), new ProviderError("other", 429), new ProviderError("other", 402), Object.assign(new Error("overloaded"), { status: 529 })]) {
+  // One the company answered with an error was not, whichever way in it came from (the last of these is the Claude SDK's
+  // error); nor was one that never got there: a night without a network must not use up the day.
+  const unreachable = (code: string) => Object.assign(new TypeError("fetch failed"), { cause: { code } });
+  for (const error of [unreachable("ECONNREFUSED"), unreachable("ENOTFOUND"), unreachable("EAI_AGAIN"), unreachable("UND_ERR_CONNECT_TIMEOUT"),
+    Object.assign(new Error("Connection error."), { cause: unreachable("ECONNREFUSED") }), new ProviderError("other", 500), new ProviderError("other", 429), new ProviderError("other", 402), Object.assign(new Error("overloaded"), { status: 529 })]) {
     const refused = bookingPort();
     await assert.rejects(new PlatformChatModel(catalog, async () => { throw error; }).reply(turn(), { port: refused.port, signal }));
     assert.deepEqual(refused.settled.map(settled => settled.slice(1)), [[0, 0, 0, false]], error.message);
   }
+  // One that broke off after it was sent may have been.
+  const broken = bookingPort();
+  await assert.rejects(new PlatformChatModel(catalog, async () => { throw unreachable("UND_ERR_SOCKET"); }).reply(turn(), { port: broken.port, signal }));
+  assert.ok((broken.settled[0]![3] as number) >= 1);
   // What it read from its cache goes into the ledger with the call, none of it (0) too, and into the reply's line; where it did not say, nothing does.
   for (const cached of [700, 0, undefined]) {
     const known = bookingPort(), told: unknown[] = [];
