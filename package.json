@@ -32,7 +32,7 @@
   },
   "dependencies": {
     "@anthropic-ai/sdk": "1.25.0",
-    "lunar-typescript": "1.9.0",
+    "lunar-typescript": "1.9.1",
     "pg": "^8.23.1"
   }
 }
